@@ -12,6 +12,9 @@ void test_i18n(void) {
     char b[64];
     CHECK(!strcmp(TRF(b, sizeof b, settings_version, TS("version", "1.2")), "\xe7\x89\x88\xe6\x9c\xac 1.2"));   /* 版本 1.2 */
     yc_tr_set_locale(YC_TR_EN_US);
+    /* Buffered translations also permit zero caller variables on every C compiler. */
+    CHECK(!strcmp(TRF(b, sizeof b, settings_title), "Settings"));
+    CHECK(!strcmp(TRS(settings_title), "Settings"));
     CHECK(!strcmp(TRF(b, sizeof b, settings_version, TS("version", "0.2.0")), "Version 0.2.0"));
     /* plurals: English one and other */
     CHECK(!strcmp(TRF(b, sizeof b, picker_files, TN("n", 1)), "1 file"));
