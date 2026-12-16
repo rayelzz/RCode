@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>环境与远程访问 · RCode</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/manage.css">
+<script src="/manage.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside>
+    <header><img src="/icon.svg" alt="" width="33" height="33"><strong>RCode</strong></header>
+    <h2>工作环境</h2>
+    <nav id="hosts" aria-label="工作环境"></nav>
+    <button id="add" class="add">＋　添加 SSH 环境</button>
+    <footer>本机管理页面<span id="version"></span></footer>
+  </aside>
+  <main>
+    <div id="head"></div>
+    <div id="tabs" aria-label="环境管理"></div>
+    <div id="error" role="alert" hidden></div>
+    <div id="content"><p>正在核对管理身份…</p></div>
+  </main>
+</div>
+<div id="note" role="status" hidden></div>
+<dialog id="dialog"></dialog>
+</body>
+</html>

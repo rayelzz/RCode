@@ -1,0 +1,2876 @@
+/* The core thread: a libuv loop that takes CMD_* messages from the UI, owns
+ * every project, thread and agent, and answers with EV_* messages.
+ * See core_internal.h for how the core's files divide the work. */
+#include "base/util.h"
+#include "proto/link.h"
+#include "core/core_internal.h"
+#include "core/mcp/html.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+#include "os/trash.h"   /* yc_reveal */
+#include <signal.h>
+#include "os/daemon.h"
+#include "core/mcp/mcp.h"
+#include "proto/route.h"
+#include "os/env.h"
+#include "core/git/gitops.h"
+#include "core/res.h"
+#include "core/remote/access.h"
+#include "core/usage/usage.h"
+#include "core/sched.h"
+#include "core/store.h"
+#include "proto/wire.h"
+#include "os/proc.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+yc_queue *yc_core_out;
+void (*yc_core_wake)(void);
+
+static struct {
+    uv_thread_t thread;
+    uv_async_t async;
+    uv_timer_t flush;
+    yc_queue *in;
+    uv_mutex_t lock;   /* guards closed: a command sent from another thread after the loop let go of async is dropped */
+    bool closed;
+} L;
+
+/* ---- projects and threads ---- */
+
+/* a folder's path without trailing slashes ("/a/b/" is "/a/b"; "/" stays), malloc'd: a project's
+ * name is its last part, and a slash after it made the name "b/" */
+static char *folder_path(const char *path) {
+    char *p = yc_path_fwd_dup(path);   /* Windows' "C:\\a\\b" (the folder dialog's) as "C:/a/b": ycode's own form */
+    size_t n = strlen(p);
+    size_t keep = n >= 3 && p[1] == ':' && p[2] == '/' ? 3 : 1;   /* a drive's top stays "C:/" ("C:" is that drive's current folder) */
+    while (n > keep && (p[n - 1] == '/' || p[n - 1] == '\\')) p[--n] = 0;
+    return p;
+}
+
+/* F9: a conversation as Markdown, written on the pool (a temporary file renamed over it) */
+typedef struct { char *path, *text, *err; } export_job;
+
+static void export_work(void *u) {
+    export_job *j = u;
+    if (!yc_write_atomic(j->path, j->text, strlen(j->text))) j->err = yc_t("core-write-failed", j->path, NULL);
+}
+
+static void export_after(void *u, bool ran) {
+    export_job *j = u;
+    if (ran && !j->err) { char *ok = yc_t("core-exported", j->path, NULL); yc_toast(ok, 1); free(ok); }
+    else if (ran) yc_toast(j->err, 2);
+    free(j->path); free(j->text); free(j->err);
+    free(j);
+}
+
+static void export_thread(yc_thread *t, const char *path) {
+    if (!yc_path_absolute(path)) return;   /* an absolute path (the save dialog's) */
+    export_job *j = calloc(1, sizeof *j);
+    if (!j) abort();
+    j->path = yc_strdup(path);
+    j->text = yc_thread_markdown(t->title, t->agent, t->items, t->nitems);
+    yc_sched(&(yc_task_opts){ .lane = YC_LANE_IO, .prio = YC_PRIO_VISIBLE, .flags = YC_TASK_KEEP }, export_work, export_after, j);
+}
+
+/* a folder made a project, named (NULL: by its folder); NULL when it is one already */
+static void load_project(void *u, const yc_project_row *r);
+static void load_thread(void *u, const yc_thread_row *r);
+static void emit_thread_all(yc_thread *t);
+
+/* 12-10: the set-aside project on that folder (removed from the list, its threads kept) shown again with its threads */
+static yc_project *take_back_project(const char *path, const char *name) {
+    int64_t id = yc_store_take_back_project(path);
+    if (!id) return NULL;
+    if (name) yc_store_rename_project(id, name);
+    yc_store_load_project(id, &(yc_store_load_cb){ load_project, load_thread }, NULL);
+    yc_project *p = yc_project_get(id);
+    if (!p) return NULL;
+    yc_emit_project(p);
+    for (yc_thread *t = CORE.threads; t; t = t->next) if (t->project == id && !t->parent) emit_thread_all(t);
+    return p;
+}
+
+yc_project *yc_add_project_named(const char *raw, const char *name) {
+    if (!raw || !*raw) return NULL;
+    char *path = folder_path(raw);
+    for (yc_project *p = CORE.projects; p; p = p->next)
+        if (!strcmp(p->path, path)) { yc_toast(YC_T("core-already-project"), 0); free(path); return NULL; }
+    yc_project *back = take_back_project(path, name);
+    if (back) { free(path); return back; }
+    yc_project *p = calloc(1, sizeof *p);
+    if (!p) abort();
+    p->name = yc_strdup(name ? name : yc_basename(path));
+    p->path = path;
+    p->id = yc_store_add_project(p->name, p->path);
+    if (p->id <= 0) { yc_toast(YC_T("core-project-still-going"), 0); free(p->name); free(p->path); free(p); return NULL; }   /* (not added: no project, not another's) */
+    for (yc_project *o = CORE.projects; o; o = o->next) if (o->sort_order >= p->sort_order) p->sort_order = o->sort_order + 1;   /* last (the row's too) */
+    p->next = CORE.projects;
+    CORE.projects = p;
+    yc_emit_project(p);
+    return p;
+}
+
+void yc_project_rename(int64_t id, const char *name) {   /* J7: a bot's home, named after it */
+    yc_project *p = yc_project_get(id);
+    if (!p || !name || !*name || (p->name && !strcmp(p->name, name))) return;
+    yc_replace(&p->name, name);
+    yc_store_rename_project(id, name);
+    yc_emit_project(p);
+}
+
+void yc_project_move(int64_t id, const char *raw) {
+    yc_project *p = yc_project_get(id);
+    if (!p || !raw || !*raw) return;
+    char *path = folder_path(raw);
+    if ((!p->path || strcmp(p->path, path)) && yc_store_move_project(id, path)) {   /* (a project on that folder already: left as it was) */
+        yc_replace(&p->path, path);
+        yc_emit_project(p);
+    }
+    free(path);
+}
+
+/* a tile's name (CMD_PROJECT_ICON "=text"): 1..YC_TILE_LABEL characters of UTF-8, no control characters */
+static bool tile_label_ok(const char *s) {
+    size_t len = strlen(s);
+    if (!len || len > 4 * YC_TILE_LABEL || yc_utf8_trim(s, len) != len) return false;
+    int chars = 0;
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
+        if (*c < 0x20 || *c == 0x7f) return false;
+        if ((*c & 0xc0) != 0x80) chars++;
+    }
+    return chars <= YC_TILE_LABEL;
+}
+
+static void cmd_add_project(const char *raw) { yc_add_project_named(raw, NULL); }
+
+static void unlink_thread(yc_thread *t) {
+    for (yc_thread **pp = &CORE.threads; *pp; pp = &(*pp)->next)
+        if (*pp == t) { *pp = t->next; return; }
+}
+
+static void delete_thread(yc_thread *t) {
+    for (yc_thread *x = CORE.threads, *nx; x; x = nx) {   /* its sub-agents' conversations go with it */
+        nx = x->next;
+        if (x->parent == t->id) { delete_thread(x); nx = CORE.threads; }
+    }
+    yc_wt_forget(t);   /* one being made: cancelled, rolled back */
+    yc_translate_thread_gone(t->id);   /* its translations running: stopped */
+    unlink_thread(t);
+    yc_msg *g = yc_msg_new(EV_THREAD_GONE);
+    g->thread = t->id;
+    g->project = t->project;   /* (its project's summary counted again) */
+    yc_emit(g);
+    yc_thread_free(t);
+}
+
+/* the data folder's own id (B1): in its file "install-id", made once */
+const char *yc_install_id(void) {
+    static char id[9];
+    if (id[0]) return id;
+    char *path = yc_printf("%s/install-id", CORE.data_dir);
+    size_t n = 0;
+    char *have = yc_read_file(path, 64, &n);
+    if (have && n >= 8) { memcpy(id, have, 8); id[8] = 0; }
+    free(have);
+    bool ok = strlen(id) == 8;
+    for (int i = 0; ok && i < 8; i++) ok = (id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f');
+    if (!ok) {
+        unsigned char r[4];
+        if (uv_random(NULL, NULL, r, sizeof r, 0, NULL) != 0) { uint64_t x = (uint64_t)(yc_now() * 1e6); memcpy(r, &x, 4); }
+        yc_snprintf(id, sizeof id, "%02x%02x%02x%02x", r[0], r[1], r[2], r[3]);
+        FILE *f = fopen(path, "wb");
+        if (f) { fputs(id, f); fclose(f); }
+    }
+    free(path);
+    return id;
+}
+
+char *yc_checkpoint_prefix(const yc_thread *t) {
+    return t->refs_ns ? yc_printf("refs/ycode/%s/checkpoints/%lld", t->refs_ns, (long long)t->id)
+                      : yc_printf("refs/ycode/checkpoints/%lld", (long long)t->id);
+}
+
+char *yc_checkpoint_ref(const yc_thread *t, int turn) {
+    char *p = yc_checkpoint_prefix(t);
+    char *r = yc_printf("%s/%d", p, turn);
+    free(p);
+    return r;
+}
+
+/* B9: a parent keeps its newest YC_SUB_KEEP sub-agent conversations; older ones (not running) go with their items */
+void yc_prune_children(int64_t parent) {
+    for (;;) {
+        int n = 0;
+        yc_thread *oldest = NULL;
+        for (yc_thread *x = CORE.threads; x; x = x->next)
+            if (x->parent == parent) { n++; if (x->status != TH_RUNNING && (!oldest || x->id < oldest->id)) oldest = x; }
+        if (n <= YC_SUB_KEEP || !oldest) return;
+        yc_thread_delete(oldest);
+    }
+}
+
+void yc_thread_delete(yc_thread *t) {
+    /* 侧聊也可能有自己的子任务；删除时走每条会话原有的清理流程。 */
+    if (!t->fork.side && !t->parent) {
+        for (yc_thread *x = CORE.threads; x;) {
+            if (x->fork.side && x->fork.source == t->id) { yc_thread_delete(x); x = CORE.threads; }
+            else x = x->next;
+        }
+    }
+    yc_project *p = yc_project_get(t->project);
+    if (p) yc_job_drop_refs(t, p->path);   /* B1: its checkpoints go with it (the refs are the repository's, worktrees share them) */
+    yc_store_delete_thread(t->id);
+    yc_html_drop(t->id,NULL);
+    yc_purge_kick();   /* C7: its rows a step at a time */
+    delete_thread(t);
+    yc_term_reclaim();
+}
+
+/* keep (12-10, the person removing it from the list): its threads' rows kept, set aside with it until its folder is added
+ * again; else (a bot's folder, the bot deleted) deleted with it */
+void yc_remove_project(int64_t id, bool keep) {
+    for (yc_thread *x = CORE.threads, *nx; x; x = nx) {
+        nx = x->next;
+        if (x->project == id) { if (!keep) yc_html_drop(x->id,NULL); delete_thread(x); nx = CORE.threads; }   /* (out of memory only) from the start: its sub-agents went with it, nx may be one */
+    }
+    for (yc_project **pp = &CORE.projects; *pp; pp = &(*pp)->next)
+        if ((*pp)->id == id) {
+            yc_project *p = *pp;
+            *pp = p->next;
+            yc_projsum_forget(p);
+            free(p->name); free(p->path); free(p->icon); free(p);
+            break;
+        }
+    if (keep) yc_store_set_aside_project(id);
+    else { yc_store_delete_project(id); yc_purge_kick(); }
+    yc_msg *g = yc_msg_new(EV_PROJECT_GONE);
+    g->project = id;
+    yc_emit(g);
+    yc_term_reclaim();   /* its folder's shells, its worktrees' */
+}
+
+/* CMD_PROJECT_MOVE (batch 14 D1): `id` before `before` (0: last); every project numbered again from 1, the ones whose
+ * place changed told (EV_PROJECT i3) */
+static int by_order(const void *a, const void *b) {
+    const yc_project *x = *(yc_project *const *)a, *y = *(yc_project *const *)b;
+    return x->sort_order != y->sort_order ? (x->sort_order < y->sort_order ? -1 : 1) : (x->id < y->id ? -1 : x->id > y->id);
+}
+
+/* RK_PROJECT_ICON's extra, on the loop: "folder \t choice" (choice "" none made: found in the folder) */
+char *yc_project_icon_extra(int64_t id) {
+    yc_project *p = yc_project_get(id);
+    return p ? yc_printf("%s\t%s", p->path ? p->path : "", p->icon ? p->icon : "") : NULL;
+}
+
+static void move_project(int64_t id, int64_t before) {
+    int n = 0;
+    for (yc_project *p = CORE.projects; p; p = p->next) n++;
+    yc_project *moved = yc_project_get(id);
+    if (!moved || n < 2 || before == id) return;
+    yc_project **list = malloc((size_t)n * sizeof *list);
+    int64_t *ids = malloc((size_t)n * sizeof *ids);
+    if (!list || !ids) abort();
+    int k = 0;
+    for (yc_project *p = CORE.projects; p; p = p->next) list[k++] = p;
+    yc_qsort(list, (size_t)n, sizeof *list, by_order);
+    int from = 0;
+    while (list[from] != moved) from++;
+    memmove(&list[from], &list[from + 1], (size_t)(n - 1 - from) * sizeof *list);
+    int to = n - 1;   /* (before none, or not found: last) */
+    for (int i = 0; i < n - 1; i++) if (list[i]->id == before) { to = i; break; }
+    memmove(&list[to + 1], &list[to], (size_t)(n - 1 - to) * sizeof *list);
+    list[to] = moved;
+    for (int i = 0; i < n; i++) ids[i] = list[i]->id;
+    yc_store_project_order(ids, n);
+    for (int i = 0; i < n; i++)
+        if (list[i]->sort_order != i + 1) { list[i]->sort_order = i + 1; yc_emit_project(list[i]); }
+    free(list);
+    free(ids);
+}
+
+static const char *default_agent(void) {
+    static char last[64];   /* the person's last new thread's (catalog.c), while it can start */
+    char *pick = yc_prefs_agent();
+    const yc_agent *pa = pick ? yc_agent_find(pick) : NULL;
+    char **pargv = pa && !pa->disabled ? yc_agent_argv(pa, NULL) : NULL;
+    if (pargv) { yc_argv_free(pargv); yc_snprintf(last, sizeof last, "%s", pick); free(pick); return last; }
+    free(pick);
+    static const char *prefer[] = { "claude-code", "codex-cli", "omp", NULL };
+    for (int i = 0; prefer[i]; i++) {
+        const yc_agent *a = yc_agent_find(prefer[i]);
+        char **argv = a && !a->disabled ? yc_agent_argv(a, NULL) : NULL;
+        if (argv) { yc_argv_free(argv); return prefer[i]; }
+    }
+    for (int i = 0; yc_agent_nth(i); i++) {
+        const yc_agent *a = yc_agent_nth(i);
+        if (a->disabled) continue;
+        char **argv = yc_agent_argv(a, NULL);
+        if (argv) { yc_argv_free(argv); return a->id; }
+    }
+    return NULL;
+}
+
+static void cmd_prompt(yc_thread *t, const char *text, const char *files_json);
+
+/* ---- the queue: messages for after the running turn (msg.h CMD_QUEUE) ---- */
+
+static uv_timer_t queue_timer;   /* a turn ended: the next message goes on the next loop pass (not inside the driver's callback) */
+static uv_timer_t throttle_timer;   /* J58: the reports held after a turn ended (wake_at), started when their time comes */
+static struct { unsigned throttled, asks, answered, cap_waits; } chain_n;   /* J57, J58, G46: counts for RK_STATS (tests) */
+
+static void queue_emit(yc_thread *t) {
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *arr = yyjson_mut_arr(d), *kept = yyjson_mut_arr(d);
+    for (int i = 0; i < t->nqueue; i++) {
+        yyjson_mut_val *o = yyjson_mut_obj(d), *k = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_int(d, o, "id", t->queue[i].id);
+        yyjson_mut_obj_add_strcpy(d, o, "text", t->queue[i].text);
+        yyjson_mut_obj_add_strcpy(d, k, "text", t->queue[i].text);
+        if (t->queue[i].files) { yyjson_mut_obj_add_strcpy(d, o, "files", t->queue[i].files); yyjson_mut_obj_add_strcpy(d, k, "files", t->queue[i].files); }
+        if (t->queue[i].cards) yyjson_mut_obj_add_strcpy(d, k, "cards", t->queue[i].cards);   /* J60: kept with it */
+        if (t->queue[i].reports) yyjson_mut_obj_add_int(d, k, "reports", t->queue[i].reports);
+        yyjson_mut_arr_append(arr, o);
+        yyjson_mut_arr_append(kept, k);
+    }
+    yyjson_mut_doc_set_root(d, kept);
+    char *saved = t->nqueue ? yyjson_mut_write(d, 0, NULL) : NULL;
+    if (t->id > 0) yc_store_set_queue(t->id, saved);   /* a small write: it survives a quit */
+    free(saved);
+    yyjson_mut_doc_set_root(d, arr);
+    yc_msg *m = yc_msg_new(EV_QUEUE);
+    m->thread = t->id;
+    m->s1 = yyjson_mut_write(d, 0, NULL);
+    m->i1 = t->queue_held;
+    yc_emit(m);
+    yyjson_mut_doc_free(d);
+    yc_chain_save(t);
+}
+
+/* J56: what the dispatch chain keeps of a thread in memory, into its row when it changed (a small write) */
+void yc_chain_save(yc_thread *t) {
+    if (t->id <= 0) return;
+    int packed = (t->queue_held ? 1 : 0) | (t->report_quiet ? 2 : 0) | (t->cap_wait ? 4 : 0) | (t->driven_turns & 0xffff) << 3;
+    if (packed == t->chain_saved) return;
+    t->chain_saved = packed;
+    yc_store_set_chain(t->id, t->queue_held, t->report_quiet, t->driven_turns, t->cap_wait);
+}
+
+static int msg_from;            /* YC_FROM_*: who the message cmd_message or cmd_prompt takes now is from (the person's by default) */
+static const char *msg_cards;   /* J60: its cards (a JSON array) when it comes from another thread, NULL the person's own */
+static bool continuing;         /* J50: the message cmd_prompt takes now is "continue" itself (no notice put before it) */
+const char *yc_answer_reason;   /* J52: why ycode answered a request itself (core_internal.h) */
+/* J50: what an agent cut off when the app went is told, with "continue" or before the next message (agent-facing: English) */
+#define YC_CONTINUE_NOTICE "[From ycode: the app was restarted while you were working. Tools that were running were cut off, and " \
+                           "approvals asked then have expired; ask again if you still need them.]"
+#define YC_CONTINUE_TEXT "Continue where you left off. The app was restarted: tools that were running were cut off, and approvals " \
+                         "asked then have expired; ask again if you still need them."
+static bool queue_add(yc_thread *t, const char *text, const char *files, bool front) {
+    if (t->nqueue == YC_QUEUE) { yc_toast(YC_T("core-queue-full"), 0); return false; }
+    int k = front ? 0 : t->nqueue;
+    if (front) memmove(&t->queue[1], &t->queue[0], sizeof t->queue[0] * (size_t)t->nqueue);
+    t->queue[k].id = ++t->queue_ids;
+    t->queue[k].text = yc_strdup(text);
+    t->queue[k].files = files && *files && strcmp(files, "[]") ? yc_strdup(files) : NULL;
+    t->queue[k].reports = 0;
+    t->queue[k].from = msg_from;
+    t->queue[k].cards = msg_cards ? yc_strdup(msg_cards) : NULL;
+    t->nqueue++;
+    queue_emit(t);
+    return true;
+}
+
+static int queue_find(yc_thread *t, int id) {
+    for (int i = 0; i < t->nqueue; i++) if (t->queue[i].id == id) return i;
+    return -1;
+}
+
+static void queue_drop(yc_thread *t, int i) {
+    free(t->queue[i].text);
+    free(t->queue[i].files);
+    free(t->queue[i].cards);
+    memmove(&t->queue[i], &t->queue[i + 1], sizeof t->queue[0] * (size_t)(t->nqueue - i - 1));
+    t->nqueue--;
+}
+
+static bool turn_runs(const yc_thread *t) { return t->status == TH_RUNNING || t->status == TH_STARTING; }
+static void limit_done(yc_thread *t);
+
+/* the first queued message, as a prompt of its own */
+static bool prompt_is_report;   /* G41: the message cmd_prompt sends now is reports (its item says so: title "report") */
+
+static void queue_start(yc_thread *t) {
+    if (!t->nqueue || turn_runs(t)) return;
+    if (yc_sendtr_blocked(t)) { if (!t->queue_held) { t->queue_held = true; queue_emit(t); } return; }   /* TS4: one not sent yet goes first */
+    if (t->queue[0].reports > 0 && !yc_autos_wake_ok(t)) return;   /* J51: its run at a cap: not woken (held, the note says) */
+    char *text = t->queue[0].text, *files = t->queue[0].files, *cards = t->queue[0].cards;
+    bool report = t->queue[0].reports > 0;
+    int from = t->queue[0].from;
+    t->queue[0].text = t->queue[0].files = t->queue[0].cards = NULL;
+    queue_drop(t, 0);
+    queue_emit(t);
+    prompt_is_report = report;
+    msg_from = report ? YC_FROM_AGENT : from;
+    msg_cards = cards;
+    cmd_prompt(t, text, files);
+    prompt_is_report = false;
+    msg_from = YC_FROM_OWNER;
+    msg_cards = NULL;
+    free(text);
+    free(files);
+    free(cards);
+}
+
+/* G41: the reports of the threads it started, for the thread that started them. One not sent yet takes the next ones
+ * (REPORT_MERGE of them, REPORT_BYTES at most: the same merge as the bot's messages that come together); started at
+ * once when the thread is idle and its queue is not held (a person's stop holds it: the reports wait for their next
+ * message). A full queue drops the report (said in a toast) */
+#define REPORT_MERGE 8
+#define REPORT_BYTES (32u << 10)
+static void on_queue(uv_timer_t *h);
+
+/* J58: how long reports wait after the thread's turn ended (YCODE_REPORT_THROTTLE_SECS in tests) */
+static double report_throttle(void) {
+    const char *e = getenv("YCODE_REPORT_THROTTLE_SECS");
+    return e && *e ? atof(e) : YC_REPORT_THROTTLE;
+}
+
+/* J58: the held reports whose time came, started; the timer set again for the next */
+static void on_throttle(uv_timer_t *h) {
+    (void)h;
+    double now = yc_now(), next = 0;
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (!t->wake_at) continue;
+        if (t->wake_at <= now + 0.01) { t->wake_at = 0; if (!t->queue_held) queue_start(t); }
+        else if (!next || t->wake_at < next) next = t->wake_at;
+    }
+    if (next) uv_timer_start(&throttle_timer, on_throttle, (uint64_t)((next - now) * 1000) + 1, 0);
+}
+
+static void queue_report(yc_thread *t, const char *text, const char *card, bool urgent);
+static void queue_card(yc_thread *t, const char *text, const yc_card *card, bool urgent) {
+    char *c = card ? yc_card_json(card, 0) : NULL;
+    queue_report(t, text, c, urgent);
+    free(c);
+}
+void yc_queue_report(yc_thread *t, const char *text, const yc_card *card) { queue_card(t, text, card, false); }
+void yc_queue_report_json(yc_thread *t, const char *text, const char *card) { queue_report(t, text, card, false); }
+void yc_queue_ask(yc_thread *t, const char *text, const yc_card *card) { chain_n.asks++; queue_card(t, text, card, true); }
+void yc_queue_now(yc_thread *t, const char *text, const yc_card *card) { queue_card(t, text, card, true); }
+
+/* J60: a card's JSON with base added to its body's place (merged after another message's text) */
+static char *card_rebase(const char *json, size_t base) {
+    if (!base) return yc_strdup(json);
+    yyjson_doc *d = yyjson_read(json, strlen(json), 0);
+    yyjson_mut_doc *m = d ? yyjson_doc_mut_copy(d, NULL) : NULL;
+    yyjson_doc_free(d);
+    yyjson_mut_val *o = m ? yyjson_mut_doc_get_root(m) : NULL;
+    if (!yyjson_mut_is_obj(o)) { yyjson_mut_doc_free(m); return yc_strdup(json); }
+    yyjson_mut_val *at = yyjson_mut_obj_get(o, "body_at");
+    if (at) yyjson_mut_set_uint(at, yyjson_mut_get_uint(at) + base);
+    char *r = yyjson_mut_write(m, 0, NULL);
+    yyjson_mut_doc_free(m);
+    return r ? r : yc_strdup(json);
+}
+
+void yc_chain_stats(unsigned *throttled, unsigned *asks, unsigned *answered, unsigned *cap_waits) {
+    *throttled = chain_n.throttled; *asks = chain_n.asks; *answered = chain_n.answered; *cap_waits = chain_n.cap_waits;
+}
+void yc_chain_answered(void) { chain_n.answered++; }
+
+/* urgent: woken at once (J57's ask); else a report that comes within report_throttle() of the thread's turn's end waits
+ * till then (J58: the ones that come together wake it once). A turn of its own going: merged as before */
+static void queue_report(yc_thread *t, const char *text, const char *card, bool urgent) {   /* card: its JSON (body_at in text), NULL none */
+    int at = -1;
+    for (int i = t->nqueue - 1; i >= 0 && at < 0; i--)
+        if (t->queue[i].reports > 0 && t->queue[i].reports < REPORT_MERGE && strlen(t->queue[i].text) + strlen(text) + 2 <= REPORT_BYTES) at = i;
+    if (at >= 0) {
+        size_t base = strlen(t->queue[at].text) + 2;   /* J60: its body's place in the merged text */
+        char *m = yc_printf("%s\n\n%s", t->queue[at].text, text);
+        free(t->queue[at].text);
+        t->queue[at].text = m;
+        t->queue[at].reports++;
+        char *c = card ? card_rebase(card, base) : NULL;
+        if (c) {   /* appended to its cards: "[a,b]" + c -> "[a,b,c]" */
+            const char *old = t->queue[at].cards;
+            char *both = old && strlen(old) >= 2 ? yc_printf("%.*s%s%s]", (int)(strlen(old) - 1), old, strlen(old) > 2 ? "," : "", c) : yc_printf("[%s]", c);
+            free(t->queue[at].cards);
+            t->queue[at].cards = both;
+            free(c);
+        }
+        queue_emit(t);
+    } else {
+        char *c = card ? yc_strdup(card) : NULL, *arr = c ? yc_printf("[%s]", c) : NULL;
+        msg_cards = arr;
+        bool added = queue_add(t, text, NULL, false);
+        msg_cards = NULL;
+        free(arr);
+        free(c);
+        if (!added) return;
+        t->queue[t->nqueue - 1].reports = 1;
+    }
+    if (turn_runs(t) || t->queue_held) return;
+    double now = yc_now(), until = t->ended_at > 0 ? t->ended_at + report_throttle() : 0;
+    if (!urgent && until > now) {   /* J58: held till then (counted once a wait) */
+        if (!t->wake_at) chain_n.throttled++;
+        t->wake_at = until;
+        if (!uv_is_active((uv_handle_t *)&throttle_timer) || uv_timer_get_due_in(&throttle_timer) > (uint64_t)((until - now) * 1000) + 1)
+            uv_timer_start(&throttle_timer, on_throttle, (uint64_t)((until - now) * 1000) + 1, 0);
+        return;
+    }
+    t->wake_at = 0;
+    t->queue_due = true;
+    uv_timer_start(&queue_timer, on_queue, 0, 0);
+}
+
+/* J60: a card's JSON object: who it comes from (its thread, role, agent, the model and thinking in effect there), how a report's
+ * turn ended and how long it took, its context, worktree and files, and where its body is in the text */
+static void card_now(yyjson_mut_doc *d, yyjson_mut_val *o, const yc_thread *f, const char *id, const char *key) {
+    yyjson_doc *cd = f->config_now ? yyjson_read(f->config_now, strlen(f->config_now), 0) : NULL;
+    const char *v = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(cd), id));
+    if (v) yyjson_mut_obj_add_strcpy(d, o, key, v);
+    yyjson_doc_free(cd);
+}
+
+/* J54: a token count for an agent to read: 980, 9.8K, 1.2M */
+static void tokens_en(char *out, size_t cap, long long n) {
+    if (n < 1000) yc_snprintf(out, cap, "%lld", n);
+    else if (n < 1000000) yc_snprintf(out, cap, "%.1fK", n / 1000.0);
+    else yc_snprintf(out, cap, "%.1fM", n / 1000000.0);
+}
+
+/* J54: a thread's facts for the agent that drives it, a line (English): its model and thinking, its context, what it spent in
+ * all, how long its last turn took; NULL nothing known */
+char *yc_thread_facts(const yc_thread *t) {
+    yc_buf b = { 0 };
+    yyjson_doc *cd = t->config_now ? yyjson_read(t->config_now, strlen(t->config_now), 0) : NULL;
+    const char *model = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(cd), "model"));
+    const char *effort = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(cd), "thought_level"));
+    char x[160], a[24], s[24];
+    if (model) { yc_snprintf(x, sizeof x, "model %s", model); yc_buf_puts(&b, x); }
+    if (effort) { yc_snprintf(x, sizeof x, "%seffort %s", b.len ? ", " : "", effort); yc_buf_puts(&b, x); }
+    yyjson_doc_free(cd);
+    int used = 0, size = 0;
+    if (t->usage && sscanf(t->usage, "%d %d", &used, &size) == 2 && used > 0 && size > 0) {
+        tokens_en(a, sizeof a, used); tokens_en(s, sizeof s, size);
+        yc_snprintf(x, sizeof x, "%scontext %s of %s (%d%%)", b.len ? ", " : "", a, s, (int)((long long)used * 100 / size));
+        yc_buf_puts(&b, x);
+    }
+    if (yc_spent_tokens(&t->spent) > 0) {
+        tokens_en(a, sizeof a, yc_spent_tokens(&t->spent));
+        char usd[32] = "";
+        if (t->spent.usd >= 0) yc_snprintf(usd, sizeof usd, " (%.2f USD)", t->spent.usd);
+        yc_snprintf(x, sizeof x, "%sthis thread spent %s tokens%s", b.len ? ", " : "", a, usd);
+        yc_buf_puts(&b, x);
+    }
+    if (t->last_turn_secs > 0) {
+        yc_snprintf(x, sizeof x, "%sthe turn took %dm %ds", b.len ? ", " : "", t->last_turn_secs / 60, t->last_turn_secs % 60);
+        yc_buf_puts(&b, x);
+    }
+    if (!b.len) { yc_buf_free(&b); return NULL; }
+    char *r = yc_buf_take(&b);
+    yc_buf_free(&b);
+    return r;
+}
+
+char *yc_card_json(const yc_card *c, size_t base) {
+    const yc_thread *f = c->from;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *o = yyjson_mut_obj(d);
+    yyjson_mut_doc_set_root(d, o);
+    yyjson_mut_obj_add_str(d, o, "kind", c->kind);
+    if (f) {
+        yyjson_mut_obj_add_int(d, o, "thread", f->id);
+        if (f->title) yyjson_mut_obj_add_strcpy(d, o, "title", f->title);
+        if (f->role) yyjson_mut_obj_add_strcpy(d, o, "role", f->role);
+        if (f->agent) yyjson_mut_obj_add_strcpy(d, o, "agent", f->agent);
+        card_now(d, o, f, "model", "model");
+        card_now(d, o, f, "thought_level", "effort");
+        int used = 0, size = 0;
+        if (f->usage && sscanf(f->usage, "%d %d", &used, &size) == 2 && used > 0) {
+            yyjson_mut_obj_add_int(d, o, "used", used);
+            yyjson_mut_obj_add_int(d, o, "size", size);
+        }
+    }
+    if (c->end >= 0) {
+        const char *end = c->waiting ? "waiting" : c->end == YC_END_STOPPED ? "stopped" : c->end == YC_END_ERROR ? "error" : "done";
+        yyjson_mut_obj_add_str(d, o, "end", end);
+        if (f && f->last_turn_secs > 0) yyjson_mut_obj_add_int(d, o, "secs", f->last_turn_secs);
+        if (f && f->worktree) {   /* (its branch only when it has a worktree of its own: else the folder's, not news) */
+            yyjson_mut_obj_add_strcpy(d, o, "worktree", f->worktree);
+            if (f->branch) yyjson_mut_obj_add_strcpy(d, o, "branch", f->branch);
+        }
+    }
+    if (c->files >= 0) yyjson_mut_obj_add_int(d, o, "files", c->files);
+    if (f && c->end >= 0) {   /* J54: what its turn spent, and the thread in all (tokens; money when the agent said it) */
+        if (yc_spent_tokens(&f->turn_spent) > 0) yyjson_mut_obj_add_int(d, o, "turn_tokens", yc_spent_tokens(&f->turn_spent));
+        if (f->turn_spent.usd >= 0) yyjson_mut_obj_add_real(d, o, "turn_usd", f->turn_spent.usd);
+        if (yc_spent_tokens(&f->spent) > 0) yyjson_mut_obj_add_int(d, o, "spent_tokens", yc_spent_tokens(&f->spent));
+        if (f->spent.usd >= 0) yyjson_mut_obj_add_real(d, o, "spent_usd", f->spent.usd);
+    }
+    yyjson_mut_obj_add_int(d, o, "ended", (int64_t)time(NULL));   /* R7: the core's time */
+    yyjson_mut_obj_add_uint(d, o, "body_at", (uint64_t)(c->body_at + base));
+    yyjson_mut_obj_add_uint(d, o, "body_len", (uint64_t)c->body_len);
+    if (c->cut) yyjson_mut_obj_add_uint(d, o, "cut", (uint64_t)c->cut);
+    char *s = yyjson_mut_write(d, 0, NULL);
+    yyjson_mut_doc_free(d);
+    return s;
+}
+
+static void on_queue(uv_timer_t *h) {
+    (void)h;
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (t->queue_due) { t->queue_due = false; if (!t->queue_held) queue_start(t); }
+        else if (t->cap_wait && !turn_runs(t)) { t->cap_wait = false; yc_chain_save(t); queue_start(t); }   /* G46: room now, or waits again */
+    }
+}
+
+/* G46: agents working at once; a thread an agent started waits (its message first in its queue) while
+ * agents.startedAtOnce of them work. The person's own messages never wait */
+#define STARTED_AT_ONCE 6
+static int agents_working(void) {
+    int n = 0;
+    for (yc_thread *t = CORE.threads; t; t = t->next) n += turn_runs(t) && !t->asking;   /* J57: one waiting on its driver yields its place */
+    return n;
+}
+int yc_agents_working(void) { return agents_working(); }
+bool yc_agents_room(void) {   /* G46: room for one more agent at work */
+    int at_once = yc_setting_int("agents.startedAtOnce", STARTED_AT_ONCE);
+    return at_once <= 0 || agents_working() < at_once;
+}
+void yc_queue_room(void) {   /* G46: a place freed (J57: an agent asking its driver): a thread waiting for room may go */
+    for (yc_thread *o = CORE.threads; o; o = o->next)
+        if (o->cap_wait) { uv_timer_start(&queue_timer, on_queue, 0, 0); break; }
+}
+
+void yc_queue_turn_ended(yc_thread *t, bool ok) {
+    for (yc_thread *o = CORE.threads; o; o = o->next)   /* one ended: a thread waiting for room may go */
+        if (o->cap_wait) { uv_timer_start(&queue_timer, on_queue, 0, 0); break; }
+    if (!t->nqueue) return;
+    if (!ok) { t->queue_held = true; queue_emit(t); return; }   /* stopped or failed: the person says when to go on */
+    t->queue_due = true;
+    uv_timer_start(&queue_timer, on_queue, 0, 0);
+}
+
+static void files_of(const char *json, yc_files *f) { yc_files_parse(json, f); }
+
+static void files_free(yc_files *f) { yc_files_clear(f); }
+
+/* into the running turn: shown as the person's (no turn of its own); false when the agent cannot take it now */
+static bool steer(yc_thread *t, const char *text, const char *files_json) {
+    if (!t->drv || !t->driver->steer || text[0] == '/') return false;   /* a command would replace the agent's task */
+    char lang[24];
+    if (msg_from == YC_FROM_OWNER && !msg_cards && yc_sendtr_wanted(t, text, lang, sizeof lang)) {   /* TS2: translated first */
+        yc_item *s = yc_item_new(t, IT_STEER);
+        yc_buf_puts(&s->text, text);
+        if (files_json && strcmp(files_json, "[]")) s->input = yc_strdup(files_json);
+        yc_item_emit(t, s);
+        yc_item_save(t, s);
+        yc_sendtr_start(t, s->seq, lang);   /* then yc_steer_item */
+        return true;
+    }
+    yc_files f;
+    files_of(files_json, &f);
+    bool ok = t->driver->steer(t, text, &f);
+    files_free(&f);
+    if (!ok) return false;
+    yc_item *s = yc_item_new(t, IT_STEER);
+    yc_buf_puts(&s->text, text);
+    if (files_json && strcmp(files_json, "[]")) s->input = yc_strdup(files_json);
+    yc_item_emit(t, s);
+    yc_item_save(t, s);
+    return true;
+}
+
+void yc_ev_steer_failed(yc_thread *t, const char *text) {
+    char *as_written = NULL;   /* TS2: one translated first went as its translation: queued as the person wrote it */
+    for (int i = t->nitems - 1; i >= 0; i--) {   /* its row says where it went */
+        yc_item *s = &t->items[i];
+        if (s->kind != IT_STEER || s->status != 0 || !s->text.p) continue;
+        char *sent = NULL;
+        bool mine = !strcmp(s->text.p, text) ||
+                    (s->detail && yc_send_state(s->detail, strlen(s->detail), &sent) == YC_SEND_DONE && sent && !strcmp(sent, text));
+        free(sent);
+        if (!mine) continue;
+        if (strcmp(s->text.p, text)) as_written = yc_strndup(s->text.p, s->text.len);
+        s->status = TS_SKIPPED;
+        yc_item_emit(t, s);
+        break;
+    }
+    queue_add(t, as_written ? as_written : text, NULL, true);
+    free(as_written);
+    if (!turn_runs(t)) { t->queue_due = true; uv_timer_start(&queue_timer, on_queue, 0, 0); }
+}
+
+bool yc_steer_item(yc_thread *t, int seq, const char *text) {
+    yc_item *s = yc_item_get(t, seq);
+    if (!s) return false;
+    bool ok = false;
+    if (turn_runs(t) && t->drv && t->driver->steer) {
+        yc_files f;
+        files_of(s->input, &f);
+        ok = t->driver->steer(t, text, &f);
+        files_free(&f);
+    }
+    if (ok) return true;
+    s = yc_item_get(t, seq);   /* (not taken: its row says so, and it waits first in the queue, as written) */
+    if (!s) return false;
+    s->status = TS_SKIPPED;
+    yc_item_emit(t, s);
+    yc_item_save(t, s);
+    char *as_written = yc_strndup(s->text.p ? s->text.p : "", s->text.len), *files = yc_strdup(s->input);
+    queue_add(t, as_written, files, true);
+    free(as_written);
+    free(files);
+    if (!turn_runs(t)) { t->queue_due = true; uv_timer_start(&queue_timer, on_queue, 0, 0); }
+    return false;
+}
+
+static void cmd_queue(yc_thread *t, int op, int id, const char *text) {
+    int i = queue_find(t, id);
+    switch (op) {
+    case YC_QUEUE_REMOVE: if (i >= 0) { queue_drop(t, i); queue_emit(t); } break;
+    case YC_QUEUE_EDIT: if (i >= 0 && text && *text) { yc_replace(&t->queue[i].text, text); queue_emit(t); } break;
+    case YC_QUEUE_SEND_NOW:   /* into the running turn when the agent takes it, else first; started at once when idle */
+        if (i < 0) break;
+        if (turn_runs(t) && steer(t, t->queue[i].text, t->queue[i].files)) { queue_drop(t, i); queue_emit(t); break; }
+        if (i > 0) {
+            char *qt = t->queue[i].text, *qf = t->queue[i].files;
+            t->queue[i].text = t->queue[i].files = NULL;
+            queue_drop(t, i);
+            queue_add(t, qt, qf, true);
+            free(qt); free(qf);
+        }
+        t->queue_held = false;
+        if (!turn_runs(t)) queue_start(t);
+        else queue_emit(t);
+        break;
+    case YC_QUEUE_RESUME:
+        t->queue_held = false;
+        queue_emit(t);
+        if (!turn_runs(t)) queue_start(t);
+        break;
+    }
+}
+
+/* CMD_PROMPT: while a turn runs, steered into it (asked, and the agent can) or queued; else a turn of its own */
+/* ---- J15–J18: the threads a thread sends out and drives ---- */
+#define DRIVEN_TURNS_MAX 10   /* turns it may send one without the person speaking in it meanwhile; past it refused */
+
+static void cmd_message(yc_thread *t, const char *text, const char *files_json, bool want_steer);
+static void cmd_cancel(yc_thread *t);
+
+/* J10: the roles the person named in this message (ids, a line each; at most YC_MENTIONS_MAX), and what the agent is
+ * told of them with it */
+static void named_set(yc_thread *t, const char *lines) {
+    t->nnamed = 0;
+    t->named_used = 0;
+    t->named_started = 0;
+    free(t->named_note);
+    t->named_note = NULL;
+    for (const char *p = lines; p && *p && t->nnamed < YC_MENTIONS_MAX;) {
+        size_t n = strcspn(p, "\n");
+        if (n && n < sizeof t->named[0]) {
+            char id[40];
+            yc_snprintf(id, sizeof id, "%.*s", (int)n, p);
+            if (yc_role_name(id) || yc_agent_find(id)) yc_snprintf(t->named[t->nnamed++], sizeof t->named[0], "%s", id);
+        }
+        p += n;
+        if (*p) p++;
+    }
+    if (t->nnamed) {
+        const char *ids[YC_MENTIONS_MAX];
+        for (int i = 0; i < t->nnamed; i++) ids[i] = t->named[i];
+        t->named_note = yc_role_named_note(ids, t->nnamed);
+    }
+}
+
+void yc_thread_named_started(yc_thread *t, const char *who) {
+    for (int i = 0; t && who && i < t->nnamed; i++) if (!strcmp(t->named[i], who)) t->named_started |= 1u << i;
+}
+
+static const char *named_name(const char *id) {   /* a role's or an agent's name */
+    const char *r = yc_role_name(id);
+    const yc_agent *a = r ? NULL : yc_agent_find(id);
+    return r ? r : a && a->name ? a->name : id;
+}
+
+/* J12: a named role's thread started by ycode itself with the person's words (nobody drives it: the person's own,
+ * shown as from t; not reported) */
+static void direct_dispatch(yc_thread *t, const char *who, const char *text) {
+    const char *agent = yc_role_agent(who);
+    bool role = agent != NULL;
+    if (!agent) agent = who;
+    if (!yc_agent_find(agent) || !text || !*text) return;
+    char *choices = role ? yc_printf("{\"role\":\"%s\"}", who) : NULL;
+    yc_thread *c = yc_new_thread(t->project, agent, role ? yc_role_worktree(who) : true, text, t->id, choices, NULL);
+    free(choices);
+    if (!c) return;
+    c->report_quiet = true;
+    yc_chain_save(c);
+    yc_emit_thread(c);   /* (its origin, set after it was first sent) */
+    char *note = yc_t("core-named-sent-direct", named_name(who), NULL);
+    yc_add_note(t, IT_INFO, note);
+    free(note);
+}
+
+/* J12: what the main agent cannot do (dispatch): ycode's tools off, it is itself sent out, an ACP agent without MCP */
+static bool can_dispatch(const yc_thread *t) {
+    return yc_setting_bool("agents.ycodeTools", true) && !t->driven && !t->origin && yc_acp_takes_mcp(t);
+}
+
+void yc_named_turn_ended(yc_thread *t) {
+    for (int i = 0; i < t->nnamed; i++) {
+        if (t->named_started & (1u << i)) continue;
+        yc_item *n = yc_item_new(t, IT_INFO);   /* "not sent to X", its link sends it (CMD_DIRECT) */
+        char *text = yc_t("core-named-not-sent", named_name(t->named[i]), NULL);
+        yc_buf_puts(&n->text, text);
+        free(text);
+        n->title = yc_printf("direct:%s", t->named[i]);
+        n->output = yc_strdup(t->named_text ? t->named_text : "");
+        yc_item_emit(t, n);
+        yc_item_save(t, n);
+    }
+    t->nnamed = 0;   /* (said once: the next message names its own) */
+}
+
+bool yc_thread_named(const yc_thread *t, const char *who) {
+    for (int i = 0; t && who && i < t->nnamed; i++) if (!strcmp(t->named[i], who)) return true;
+    return false;
+}
+
+/* the person spoke in t: the threads it drives may be sent more again (J17) */
+static void person_spoke(yc_thread *t) {
+    for (yc_thread *x = CORE.threads; x; x = x->next) if (x->driven == t->id && x->driven_turns) { x->driven_turns = 0; yc_chain_save(x); }
+}
+
+/* J16: false when it may not be sent more (the cap: the driver told, the thread is not touched) */
+void yc_driven_send(yc_thread *t, const char *text, bool want_steer) {
+    t->driven_turns++;
+    yc_chain_save(t);
+    yc_card c = { .kind = YC_CARD_MORE, .from = yc_thread_get(t->driven), .end = -1, .files = -1, .body_len = strlen(text) };
+    char *one = yc_card_json(&c, 0), *arr = yc_printf("[%s]", one);   /* J60: from the thread that drives it */
+    msg_from = YC_FROM_AGENT;
+    msg_cards = arr;
+    cmd_message(t, text, NULL, want_steer);
+    msg_from = YC_FROM_OWNER;
+    msg_cards = NULL;
+    free(arr);
+    free(one);
+}
+
+void yc_driven_stop(yc_thread *t) { cmd_cancel(t); }
+
+bool yc_driven_may_send(const yc_thread *t) { return t->driven_turns < DRIVEN_TURNS_MAX; }
+
+/* J18: the person takes it: its own again, its driver told once (its last report) and not reported to after */
+/* J53: the person's words to a thread another drives, kept for its driver (passed on with its next report, mcp.c) */
+static void said_add(yc_thread *t, const char *text) {
+    if (!text || !*text) return;
+    size_t had = t->said ? strlen(t->said) : 0;
+    if (had >= YC_SAID_MAX) return;
+    size_t room = YC_SAID_MAX - had - (had ? 2 : 0), n = strlen(text);
+    size_t take = yc_utf8_cut(text, n, room > 8 ? room - 8 : 0);
+    char *both = yc_printf("%s%s%.*s%s", had ? t->said : "", had ? "\n\n" : "", (int)take, text, take < n ? " [\xe2\x80\xa6]" : "");
+    free(t->said);
+    t->said = both;
+}
+
+static void take_over(yc_thread *t) {
+    if (!t->driven) return;
+    yc_thread *was = yc_thread_get(t->driven);
+    t->driven = 0;
+    t->driven_turns = 0;
+    t->report_quiet = true;
+    t->taken = t->turn > 0 ? t->turn : 1;   /* J53: from here it is the person's; "give it back" tells its driver what happened */
+    free(t->said);
+    t->said = NULL;
+    yc_store_set_taken(t->id, t->taken);
+    yc_chain_save(t);
+    yc_store_set_driven(t->id, 0);
+    if (was) {
+        char *text = yc_printf("The person took over thread %lld (\"%s\"): it does not report to you any more, and send_to_thread "
+                               "will not reach it.", (long long)t->id, t->title ? t->title : "");
+        yc_card c = { .kind = YC_CARD_TAKEN, .from = t, .end = -1, .files = -1, .body_len = strlen(text) };
+        yc_queue_now(was, text, &c);   /* (the person's doing: not held, J58) */
+        free(text);
+        yc_emit_summary(was);
+    }
+    yc_emit_thread(t);
+}
+
+/* J53: "give it back": driven again by the thread that started it, which is told what happened while it was the person's
+ * (their messages, its turns, its last reply). Its items are in (the core's deferral) */
+static void hand_back(yc_thread *t) {
+    yc_thread *d = t->taken && t->origin > 0 ? yc_thread_get(t->origin) : NULL;
+    if (!d) return;
+    int said = 0, users = 0;
+    const yc_item *last = NULL;
+    for (int i = 0; i < t->nitems; i++) {
+        const yc_item *it = &t->items[i];
+        if (it->kind == IT_USER && ++users >= t->taken) said++;
+        if (it->kind == IT_TEXT && users >= t->taken) last = it;
+    }
+    int turns = t->turn - t->taken + 1;
+    size_t n = last ? yc_utf8_cut(last->text.p, last->text.len, YC_SAID_MAX) : 0;
+    char *head = yc_printf("[A report from ycode: the person gave thread %lld (\"%s\") back to you. It is not a message of the person.] "
+                           "While it was theirs the person sent it %d message%s and it worked %d turn%s.%s", (long long)t->id,
+                           t->title ? t->title : "", said, said == 1 ? "" : "s", turns < 0 ? 0 : turns, turns == 1 ? "" : "s",
+                           last ? " Its last reply:\n\n" : "");
+    char *text = yc_printf("%s%.*s", head, (int)n, last ? last->text.p : "");
+    yc_card c = { .kind = YC_CARD_BACK, .from = t, .end = -1, .files = -1, .body_at = strlen(head), .body_len = n };
+    t->driven = d->id;
+    t->taken = 0;
+    t->driven_turns = 0;
+    t->report_quiet = false;
+    yc_store_set_taken(t->id, 0);
+    yc_store_set_driven(t->id, d->id);
+    yc_chain_save(t);
+    yc_queue_now(d, text, &c);   /* (the person's doing: not held, J58) */
+    free(head);
+    free(text);
+    yc_emit_thread(t);
+    yc_emit_summary(d);
+}
+
+static void cmd_message(yc_thread *t, const char *text, const char *files_json, bool want_steer) {
+    if (!text || !*text) return;
+    if (turn_runs(t)) {
+        if (want_steer && steer(t, text, files_json)) return;
+        queue_add(t, text, files_json, false);
+        return;
+    }
+    t->queue_held = false;   /* a message of the person's own: what waits goes on after it */
+    if (t->limit_until) limit_done(t);   /* and the turn that hit its limit does not go on by itself */
+    if (t->nqueue) queue_emit(t);
+    cmd_prompt(t, text, files_json);
+}
+
+/* the error item's word on going on: called off or done */
+static void limit_done(yc_thread *t) {
+    yc_item *e = t->limit_item ? yc_item_get(t, t->limit_item) : NULL;
+    t->limit_until = 0;
+    t->limit_item = 0;
+    yc_save_resume(t);
+    if (!e) return;
+    yc_replace(&e->input, "{\"continue_at\":0}");
+    yc_item_emit(t, e);
+    yc_item_save(t, e);
+}
+
+/* Its limit has reset (and a margin): it goes on as a retry would, unless something was sent since. A turn
+ * with output gets "continue", one with none its message again (cindy's usage-limit-auto-continue). */
+static void check_limits(void) {
+    static int64_t margin = -1;
+    if (margin < 0) { const char *m = getenv("YCODE_LIMIT_MARGIN"); margin = m ? atoll(m) : YC_LIMIT_MARGIN; }
+    int64_t now = (int64_t)time(NULL);
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (!t->limit_until || now < t->limit_until + margin || turn_runs(t)) continue;
+        const yc_item *e = yc_item_get(t, t->limit_item);
+        int last_user = -1;
+        bool output = false;
+        for (int i = 0; i < t->nitems; i++) if (t->items[i].kind == IT_USER) last_user = i;
+        for (int i = last_user + 1; i < t->nitems; i++) output |= t->items[i].kind == IT_TEXT || t->items[i].kind == IT_TOOL || t->items[i].kind == IT_HTML;
+        bool latest = e && t->nitems && t->items[t->nitems - 1].seq <= e->seq + 1;   /* nothing after the error but a note */
+        char *again = !output && last_user >= 0 ? yc_strdup(t->items[last_user].text.p) : NULL;
+        char *files = !output && last_user >= 0 ? yc_strdup(t->items[last_user].input) : NULL;
+        limit_done(t);
+        msg_from = t->turn_from;   /* (going on: the turn's own) */
+        if (latest) cmd_message(t, again ? again : "Continue where you left off.", files, false);
+        msg_from = YC_FROM_OWNER;
+        free(again);
+        free(files);
+    }
+}
+
+static void marks_emit(yc_thread *t) {
+    yc_msg *m = yc_msg_new(EV_MARKS);
+    m->thread = t->id;
+    m->i1 = t->pinned;
+    m->i2 = t->archived;
+    m->ver = (uint64_t)(t->snooze_until > 0 ? t->snooze_until : 0);
+    /* park() 把最近交接的会话放在末尾。列表只需要两个不同的 Agent 标识。 */
+    if (t->parked) {
+        yyjson_doc *doc = yyjson_read(t->parked, strlen(t->parked), 0);
+        yyjson_val *sessions = yyjson_doc_get_root(doc), *key, *entry;
+        const char *recent = NULL, *older = NULL;
+        size_t i, n;
+        if (yyjson_is_obj(sessions)) yyjson_obj_foreach(sessions, i, n, key, entry) {
+            const char *id = yc_jstr(entry, "agent");
+            if (!id || !*id || (t->agent && !strcmp(id, t->agent)) || (recent && !strcmp(id, recent))) continue;
+            older = recent;
+            recent = id;
+        }
+        m->s1 = yc_strdup(recent);
+        m->s2 = yc_strdup(older);
+        yyjson_doc_free(doc);
+    }
+    yc_emit(m);
+}
+
+static void cmd_mark(yc_thread *t, int what, int64_t value) {
+    if (t->parent) return;   /* a sub-agent's conversation is not in the list */
+    if (what == YC_MARK_PIN) t->pinned = value != 0;
+    else if (what == YC_MARK_ARCHIVE) { t->archived = value != 0; if (t->archived) t->pinned = false; }
+    else if (what == YC_MARK_SNOOZE) t->snooze_until = value > (int64_t)time(NULL) ? value : 0;
+    else return;
+    yc_store_set_marks(t->id, t->pinned, t->archived, t->snooze_until);
+    marks_emit(t);
+    if (what == YC_MARK_ARCHIVE && !t->fork.side)
+        for (yc_thread *x = CORE.threads; x; x = x->next)
+            if (x->fork.side && x->fork.source == t->id) cmd_mark(x, what, value);
+}
+
+/* An idle agent that can resume its session, nothing of it waiting: ended (msg.h YC_HIBERNATE_SECONDS) */
+static void check_hibernation(void) {
+    static double after;
+    if (!after) { const char *s = getenv("YCODE_HIBERNATE_SECONDS"); after = s && atof(s) > 0 ? atof(s) : YC_HIBERNATE_SECONDS; }
+    double now = yc_now();
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (!t->drv || t->status != TH_IDLE || !t->idle_since || now - t->idle_since < after || !t->session) continue;
+        if (t->driver != &YC_DRIVER_CLAUDE && t->driver != &YC_DRIVER_CODEX) continue;   /* an ACP agent may not resume */
+        bool busy = t->pending || t->bg || t->nqueue || t->limit_until;
+        for (int k = 0; k < t->nsubs && !busy; k++) busy = !t->subs[k].ended_ms;
+        if (busy) continue;
+        yc_config_keep(t);   /* G7: it starts again as it was (mode, model, thinking) */
+        t->driver->shutdown(t);   /* the next message starts it again on t->session */
+        t->idle_since = 0;
+    }
+}
+
+/* a snooze past its time: back in the list */
+static void check_snoozes(void) {
+    int64_t now = (int64_t)time(NULL);
+    for (yc_thread *t = CORE.threads; t; t = t->next)
+        if (t->snooze_until && now >= t->snooze_until) { t->snooze_until = 0; yc_store_set_marks(t->id, t->pinned, t->archived, 0); marks_emit(t); }
+}
+
+static void cmd_force_stop(yc_thread *t) {
+    if (!turn_runs(t)) return;
+    if (t->drv) { yc_config_keep(t); t->driver->shutdown(t); }   /* the process group; the next message starts it again on the same session */
+    yc_bg_gone(t);   /* its background tasks went with it: said */
+    yc_ev_turn_ended(t, "cancelled", NULL);
+}
+
+/* a stop that did not take: past YC_STOP_GRACE the thread is unresponsive (EV_STATUS i2), it can be stopped by force */
+static void check_stops(void) {
+    static double grace;
+    if (!grace) { const char *g = getenv("YCODE_STOP_GRACE"); grace = g && atof(g) > 0 ? atof(g) : YC_STOP_GRACE; }
+    double now = yc_now();
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (!t->cancel_at || t->unresponsive) continue;
+        if (!turn_runs(t)) { t->cancel_at = 0; continue; }
+        if (now - t->cancel_at < grace) continue;
+        t->unresponsive = true;
+        yc_msg *m = yc_msg_new(EV_STATUS);
+        m->thread = t->id;
+        m->i1 = t->status;
+        m->i2 = 1;
+        yc_emit(m);
+    }
+}
+
+/* A thread, made when its first message is sent (a draft until then is the UI's): it is made, then the
+ * message goes as a prompt would. With no message (the self tests), only made. */
+/* name_from: the message its worktree's branch is named from (NULL: prompt) */
+static yc_thread *cmd_new_thread(int64_t project_id, const char *agent, bool worktree, const char *prompt, const char *files_json, const char *choices,
+                                 const char *wt_opts, const char *name_from) {
+    yc_project *p = yc_project_get(project_id);
+    if (!p) return NULL;
+    const char *bot_agent = yc_bot_agent(p->id);   /* a bot's folder: its threads run its agent, in its folder */
+    if (bot_agent && yc_agent_find(bot_agent)) { agent = bot_agent; worktree = false; wt_opts = NULL; }
+    const char *bot_role = yc_bot_role(p->id);   /* step 6: as its role (its persona the system prompt) */
+    if (bot_role && yc_role_agent(bot_role) && yc_agent_find(yc_role_agent(bot_role))) agent = yc_role_agent(bot_role);
+    /* batch 8: the draft's executor a role ("role": its id in the choices): its agent, its starting choices under the
+     * draft's own */
+    char *role = NULL, *named_first = NULL;
+    if (choices && *choices == '{') {
+        yyjson_doc *cd = yyjson_read(choices, strlen(choices), 0);
+        const char *r = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(cd), "role"));
+        bool here = r && (yc_role_sessions(r) || (bot_role && !strcmp(bot_role, r)));   /* J7: one only for its home, only there */
+        if (here && yc_role_agent(r) && yc_agent_find(yc_role_agent(r))) { role = yc_strdup(r); agent = yc_role_agent(r); }
+        named_first = yc_strdup(yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(cd), "named")));   /* J10: its first message's */
+        yyjson_doc_free(cd);
+    }
+    const char *aid = agent && yc_agent_find(agent) ? agent : default_agent();
+    if (!aid || yc_agent_find(aid)->disabled) {
+        free(role); free(named_first);
+        yc_toast(YC_T("core-unknown-agent"), 2);
+        return NULL;
+    }
+    int64_t id = yc_store_add_thread(p->id, YC_T("core-new-thread"), aid);
+    yc_thread *t = yc_thread_alloc(id, p->id);
+    t->updated = (int64_t)time(NULL);
+    t->title = yc_strdup(YC_T("core-new-thread"));
+    t->agent = yc_strdup(aid);
+    t->driver = yc_agent_find(aid)->driver;
+    if (choices && *choices == '{' && strlen(choices) < 4096) t->want_config = role ? yc_role_want(role, choices) : yc_strdup(choices);   /* the draft's choices */
+    if (!role && bot_role && yc_role_name(bot_role)) role = yc_strdup(bot_role);
+    if (role) { t->role = role; yc_store_set_role(t->id, role); }
+    bool bot_home = false;   /* the bot page's draft: its main conversation when it has none */
+    if (choices && *choices == '{') {
+        yyjson_doc *cd = yyjson_read(choices, strlen(choices), 0);
+        bot_home = yyjson_is_true(yyjson_obj_get(yyjson_doc_get_root(cd), "bot_home"));
+        yyjson_doc_free(cd);
+    }
+    if (named_first) { named_set(t, named_first); free(named_first); if (t->nnamed) yc_replace(&t->named_text, prompt); }
+    t->refs_ns = yc_strdup(yc_install_id());
+    yc_store_set_refs_ns(t->id, t->refs_ns);
+    char *existing = NULL;   /* step 4: a worktree there already (the draft picked it): the thread runs in it, ycode makes nothing */
+    if (!worktree && wt_opts) {
+        yyjson_doc *od = yyjson_read(wt_opts, strlen(wt_opts), 0);
+        const char *e = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(od), "existing"));
+        if (yc_path_absolute(e)) existing = yc_strdup(e);   /* an absolute path (git's list) */
+        yyjson_doc_free(od);
+    }
+    if (existing) t->worktree = existing;   /* (saved with the thread below) */
+    if (worktree) yc_wt_create(t, wt_opts, name_from ? name_from : prompt);   /* on the pool: the thread shows at once, its first message waits for it */
+    yc_save_thread(t);
+    t->next = CORE.threads;
+    CORE.threads = t;
+    yc_emit_thread(t);
+    if (t->wt_state) yc_emit_worktree(t);
+    else yc_thread_branch_later(t);
+    yc_emit_checkpoints(t);
+    if (bot_home) yc_bot_home_claim(t);   /* (before its message: a queue carried over goes after it) */
+    if (prompt && *prompt) cmd_prompt(t, prompt, files_json);
+    return t;
+}
+
+void yc_bot_send(yc_thread *t, const char *text, int from) {   /* an automation's message into a bot's main conversation */
+    msg_from = from;
+    cmd_message(t, text, NULL, false);
+    msg_from = YC_FROM_OWNER;
+}
+
+void yc_thread_take_queue(yc_thread *to, yc_thread *from) {
+    for (int i = 0; i < from->nqueue && to->nqueue < YC_QUEUE; i++) {
+        to->queue[to->nqueue] = from->queue[i];
+        to->queue[to->nqueue].id = ++to->queue_ids;
+        to->nqueue++;
+        from->queue[i].text = from->queue[i].files = NULL;
+    }
+    for (int i = 0; i < from->nqueue; i++) { free(from->queue[i].text); free(from->queue[i].files); }   /* (past YC_QUEUE: dropped) */
+    from->nqueue = 0;
+    queue_emit(from);
+    queue_emit(to);
+    if (!turn_runs(to) && to->nqueue && !to->queue_held) { to->queue_due = true; uv_timer_start(&queue_timer, on_queue, 0, 0); }
+}
+
+/* an automation's run (bot/auto.c): a thread in the bot's folder, titled after it, its prompt sent */
+yc_thread *yc_bot_new_thread(int64_t project, const char *title, const char *prompt) { return yc_bot_new_thread_as(project, title, prompt, YC_FROM_AUTO); }
+
+yc_thread *yc_bot_new_thread_as(int64_t project, const char *title, const char *prompt, int from) {
+    yc_thread *t = cmd_new_thread(project, NULL, false, NULL, NULL, NULL, NULL, NULL);
+    if (!t) return NULL;
+    if (title && *title) yc_ev_title(t, title);
+    msg_from = from;
+    cmd_message(t, prompt, NULL, false);
+    msg_from = YC_FROM_OWNER;
+    return t;
+}
+
+/* a thread made by the core itself (an agent's start_thread, mcp.c): origin the thread that asked (G40), choices its
+ * options from the first turn (G45: its permission mode, capped by the asker's) */
+static void cmd_prompt(yc_thread *t, const char *text, const char *files_json);
+
+yc_thread *yc_new_thread(int64_t project, const char *agent, bool worktree, const char *prompt, int64_t origin, const char *choices,
+                         const char *wt_opts) {
+    yc_project *p = yc_project_get(project);
+    if (!p) return NULL;
+    /* made first without the message, so its origin is set before anything can ask for it (the branch's name from it) */
+    yc_thread *t = cmd_new_thread(project, agent, worktree, NULL, NULL, choices, wt_opts, prompt);
+    if (!t) return NULL;
+    t->origin = origin;
+    yc_store_set_origin(t->id, origin);
+    yc_thread *o = origin > 0 ? yc_thread_get(origin) : NULL;   /* sent out from a bot's home: in its page's activity */
+    if (o && yc_bot_of_project(o->project)) yc_bot_activity_changed(yc_bot_of_project(o->project));
+    msg_from = YC_FROM_AGENT;   /* (an agent's start_thread: not the person's words) */
+    char *arr = NULL;
+    if (o && prompt) {   /* J60: the task's card, from the thread that started it */
+        yc_card c = { .kind = YC_CARD_TASK, .from = o, .end = -1, .files = -1, .body_len = strlen(prompt) };
+        char *one = yc_card_json(&c, 0);
+        arr = yc_printf("[%s]", one);
+        free(one);
+    }
+    msg_cards = arr;
+    if (prompt && *prompt) cmd_prompt(t, prompt, NULL);
+    msg_from = YC_FROM_OWNER;
+    msg_cards = NULL;
+    free(arr);
+    return t;
+}
+
+/* A thread that has talked to its agent switched to another (research/ycode-多账号与多供应商设计.html 4): the old agent
+ * ends, its session parked by its continuation (where its CLI keeps sessions). The new one:
+ *   - the same continuation (another account or provider of the same CLI, the same sessions): the session goes on,
+ *     nothing handed over, rewinding as before;
+ *   - one it left before: that parked session goes on, and the next message carries what happened since;
+ *   - else: a session of its own, the next message carrying the conversation so far (handoff.c).
+ * The turns before a handoff cannot be rewound (no one session has them). */
+#define PARKED_MAX 8   /* continuations a thread keeps a session of; past it the oldest goes */
+
+/* parked[key] = {agent, session, seq, usage}, or taken out (session NULL): the JSON object kept in t->parked */
+static void park(yc_thread *t, const char *key, const char *agent, const char *session, int seq) {
+    yyjson_doc *d = t->parked ? yyjson_read(t->parked, strlen(t->parked), 0) : NULL;
+    yyjson_mut_doc *md = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *o = yyjson_mut_obj(md);
+    size_t i, n, kept = 0, total = yyjson_obj_size(yyjson_doc_get_root(d));
+    yyjson_val *k, *v;
+    if (yyjson_is_obj(yyjson_doc_get_root(d))) yyjson_obj_foreach(yyjson_doc_get_root(d), i, n, k, v) {
+        if (!strcmp(yyjson_get_str(k), key)) continue;
+        if (session && total - kept >= PARKED_MAX) { total--; continue; }   /* the oldest go: room for the new one */
+        yyjson_mut_obj_add(o, yyjson_val_mut_copy(md, k), yyjson_val_mut_copy(md, v));
+        kept++;
+    }
+    if (session) {
+        yyjson_mut_val *e = yyjson_mut_obj(md);
+        yyjson_mut_obj_add_strcpy(md, e, "agent", agent);
+        yyjson_mut_obj_add_strcpy(md, e, "session", session);
+        yyjson_mut_obj_add_int(md, e, "seq", seq);
+        if (t->usage) yyjson_mut_obj_add_strcpy(md, e, "usage", t->usage);
+        yyjson_mut_obj_add(o, yyjson_mut_strcpy(md, key), e);
+    }
+    yyjson_mut_doc_set_root(md, o);
+    free(t->parked);
+    t->parked = yyjson_mut_obj_size(o) ? yyjson_mut_write(md, 0, NULL) : NULL;
+    yyjson_mut_doc_free(md);
+    yyjson_doc_free(d);
+}
+
+/* the session parked for key and the item it saw last; NULL none */
+static char *parked_session(yc_thread *t, const char *key, int *seq) {
+    yyjson_doc *d = t->parked ? yyjson_read(t->parked, strlen(t->parked), 0) : NULL;
+    yyjson_val *e = yyjson_obj_get(yyjson_doc_get_root(d), key);
+    char *s = yc_strdup(yc_jstr(e, "session"));
+    *seq = (int)yyjson_get_int(yyjson_obj_get(e, "seq"));
+    yc_handoff_usage(t, s ? yc_jstr(e, "usage") : NULL);
+    yyjson_doc_free(d);
+    return s;
+}
+
+/* batch 8 J3: a continuation with its role ("#role"; none: as before, so sessions parked then still match): two roles
+ * of one profile are two sessions, their backgrounds kept apart */
+static char *role_key(const yc_agent *a, const char *role) {
+    if (!a) return NULL;
+    return role && *role ? yc_printf("%s#%s", yc_agent_continuation(a), role) : yc_strdup(yc_agent_continuation(a));
+}
+
+/* "role:<id>" as an agent: the role's agent, *role its id; else the agent, *role NULL */
+static const yc_agent *agent_or_role(const char *who, const char **role) {
+    *role = NULL;
+    if (who && !strncmp(who, "role:", 5)) { *role = who + 5; return yc_agent_find(yc_role_agent(who + 5)); }
+    return yc_agent_find(who);
+}
+
+static void switch_agent(yc_thread *t, const yc_agent *a, const char *role) {
+    if (t->status == TH_RUNNING || t->status == TH_STARTING || t->parent) { yc_toast(YC_T("core-agent-busy"), 0); return; }
+    const yc_agent *was = yc_agent_find(t->agent);
+    char *from_owned = role_key(was, t->role), *to_owned = role_key(a, role);
+    const char *was_role_name = yc_role_name(t->role);   /* (the role's record outlives the switch: roles.c's) */
+    const char *from_key = from_owned, *to_key = to_owned;
+    if (t->drv) yc_agent_stop(t);   /* (its background sub-agents go with it: their rows settled) */
+    /* 一次交接未确认就再次切走，不能把尚未送达的历史记为已读。 */
+    int last = t->handoff_from >= 0 ? t->handoff_from : t->next_seq - 1;
+    bool same = from_key && !strcmp(from_key, to_key) && t->session;
+    if (!same && t->session && from_key) park(t, from_key, t->agent, t->session, last);
+    const char *note_id;
+    if (same) {   /* its session goes on under the new account or provider: nothing to hand over */
+        note_id = "core-agent-switched-same";
+    } else {
+        int seen = 0;
+        char *back = parked_session(t, to_key, &seen);
+        free(t->session);
+        t->session = back;   /* NULL: a session of its own */
+        free(t->resume_at); t->resume_at = NULL;
+        yc_save_resume(t);
+        if (back) park(t, to_key, NULL, NULL, 0);   /* in use again: no longer parked */
+        t->handoff_from = back ? seen : 0;   /* back: what happened since it left; else all of it */
+        t->handoff_turn = t->turn > 0 ? t->turn : 1;
+        yc_store_set_handoff(t->id, t->handoff_turn);
+        note_id = back ? "core-agent-switched-back" : "core-agent-switched";
+    }
+    free(t->want_config); t->want_config = NULL;
+    if (t->id > 0) yc_store_set_want(t->id, NULL);   /* the old agent's choices do not go to the new one */
+    yc_config_now_clear(t);   /* J59: nor what it had in effect */
+    yc_replace(&t->role, role && *role ? role : NULL);
+    if (t->id > 0) yc_store_set_role(t->id, t->role);
+    if (t->role) { char *w = yc_role_want(t->role, NULL); if (w && strcmp(w, "{}")) { t->want_config = w; w = NULL; } free(w); }
+    free(t->config_json); t->config_json = NULL;   /* the old agent's options: the new one reports its own */
+    yc_replace(&t->agent, a->id);
+    t->driver = a->driver;
+    yc_store_set_parked(t->id, t->handoff_from, t->parked);
+    const char *was_name = was_role_name ? was_role_name : was ? was->name : "?", *to_name = yc_role_name(t->role);
+    char *note = yc_t(note_id, was_name, to_name ? to_name : a->name);   /* (a role's name when it is one) */
+    yc_add_note(t, IT_INFO, note);
+    free(note);
+    yc_save_thread(t);
+    yc_emit_thread(t);
+    marks_emit(t);
+    yc_emit_checkpoints(t);   /* nothing before a handoff can be rewound natively */
+    free(from_owned);
+    free(to_owned);
+}
+
+/* model: one of that agent's models picked with it (the model menu's other profiles), set when its session starts */
+static void agent_next_emit(yc_thread *t) {
+    yc_msg *m = yc_msg_new(EV_AGENT_NEXT);
+    m->thread = t->id;
+    m->s1 = yc_strdup(t->agent_next);
+    m->s2 = yc_strdup(t->agent_next_model);
+    yc_emit(m);
+}
+
+/* the row's "agent \t model \t choices" */
+static void agent_next_save(yc_thread *t) {
+    char *v = t->agent_next ? yc_printf("%s\t%s\t%s", t->agent_next, t->agent_next_model ? t->agent_next_model : "",
+                                        t->agent_next_config ? t->agent_next_config : "") : NULL;
+    if (t->id > 0) yc_store_set_agent_next(t->id, v);
+    free(v);
+}
+
+/* G20: the agent (and model) chosen for the next message, NULL none: kept on the thread (and its row) until it is sent.
+ * Another agent's choices start anew; none: the thread's own agent's options again (the window showed the next one's) */
+static void agent_next_set(yc_thread *t, const char *agent, const char *model) {
+    bool other = !agent || !t->agent_next || strcmp(agent, t->agent_next);
+    if (other) { free(t->agent_next_config); t->agent_next_config = NULL; }
+    yc_replace(&t->agent_next, agent);
+    yc_replace(&t->agent_next_model, agent ? model : NULL);
+    agent_next_save(t);
+    agent_next_emit(t);
+    yc_res_invalidate_kind(RK_AGENTOPTS);
+    if (!agent && t->config_json) {   /* undone: its session's options as they are */
+        yc_msg *m = yc_msg_new(EV_CONFIG);
+        m->thread = t->id;
+        m->s1 = yc_strdup(t->config_json);
+        yc_emit(m);
+    }
+}
+
+/* a choice for the next agent (while a switch is chosen): kept with the switch, given to its session's start */
+static void agent_next_put(yc_thread *t, const char *id, const char *value) {
+    if (!id || !value) return;
+    if (!strcmp(id, "model")) yc_replace(&t->agent_next_model, value);
+    yyjson_doc *d = t->agent_next_config ? yyjson_read(t->agent_next_config, strlen(t->agent_next_config), 0) : NULL;
+    yyjson_mut_doc *m = d ? yyjson_doc_mut_copy(d, NULL) : yyjson_mut_doc_new(NULL);
+    yyjson_doc_free(d);
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(m);
+    if (!yyjson_mut_is_obj(root)) { root = yyjson_mut_obj(m); yyjson_mut_doc_set_root(m, root); }
+    yyjson_mut_obj_remove_key(root, id);
+    if (yyjson_mut_obj_size(root) < 16) yyjson_mut_obj_add_strcpy(m, root, id, value);   /* at most a few options a session */
+    free(t->agent_next_config);
+    t->agent_next_config = yyjson_mut_write(m, 0, NULL);
+    yyjson_mut_doc_free(m);
+    agent_next_save(t);
+    yc_res_invalidate_kind(RK_AGENTOPTS);
+}
+
+/* the switch chosen, done now that a message goes (G20): nothing ended before it was needed */
+static void agent_next_apply(yc_thread *t) {
+    if (!t->agent_next) return;
+    /* 手机可以接手当前会话，但它的模型选择不覆盖桌面的默认偏好。 */
+    bool remember=!yc_remote_web(yc_requester);
+    const char *role = NULL;
+    char *next = yc_strdup(t->agent_next);
+    const yc_agent *a = agent_or_role(next, &role);
+    char *model = t->agent_next_model && *t->agent_next_model ? yc_strdup(t->agent_next_model) : NULL;
+    char *choices = t->agent_next_config ? yc_strdup(t->agent_next_config) : NULL;   /* (agent_next_set lets them go) */
+    bool other_role = (role ? 1 : 0) != (t->role ? 1 : 0) || (role && t->role && strcmp(role, t->role));
+    agent_next_set(t, NULL, NULL);
+    if (a && (strcmp(t->agent, a->id) || other_role)) {
+        switch_agent(t, a, role);
+        if (remember && !role) yc_prefs_set_agent(a->id);   /* the person's agent now: a new thread's too */
+    }
+    free(next);
+    yyjson_doc *cd = choices ? yyjson_read(choices, strlen(choices), 0) : NULL;   /* what was chosen for it: its start takes them */
+    size_t i, n;
+    yyjson_val *k, *v;
+    if (yyjson_is_obj(yyjson_doc_get_root(cd))) yyjson_obj_foreach(yyjson_doc_get_root(cd), i, n, k, v)
+        if (yyjson_is_str(v) && strcmp(yyjson_get_str(k), "model")) {
+            yc_want_put(t, yyjson_get_str(k), yyjson_get_str(v));
+            if (remember) yc_prefs_pending(t, yyjson_get_str(k), yyjson_get_str(v));   /* the person's, kept once the new agent takes it */
+        }
+    yyjson_doc_free(cd);
+    free(choices);
+    if (model) { yc_want_put(t, "model", model); if (remember) yc_prefs_pending(t, "model", model); }
+    free(model);
+}
+
+static void cmd_set_agent(yc_thread *t, const char *agent, const char *model) {
+    const char *role = NULL;   /* batch 8: "role:<id>", the role's agent with it */
+    const yc_agent *a = agent_or_role(agent, &role);
+    if (!a || a->disabled) return;
+    bool same_role = (role ? 1 : 0) == (t->role ? 1 : 0) && (!role || !strcmp(role, t->role));
+    if (t->session || t->drv || t->turn) {   /* it has talked: the next message's (G20), its own again: none */
+        if (t->parent) return;
+        if (t->agent && !strcmp(t->agent, a->id) && same_role) { agent_next_set(t, NULL, NULL); if (model && *model) yc_want_put(t, "model", model); }
+        else agent_next_set(t, agent, model);
+        return;
+    }
+    if (!t->agent || strcmp(t->agent, a->id) || !same_role) {
+        if (!t->agent || strcmp(t->agent, a->id)) yc_config_now_clear(t);   /* J59: another agent's options */
+        yc_replace(&t->agent, a->id);
+        t->driver = a->driver;
+        yc_replace(&t->role, role);
+        if (t->id > 0) yc_store_set_role(t->id, t->role);
+        if (role) { char *w = yc_role_want(role, t->want_config); free(t->want_config); t->want_config = w; }
+        yc_save_thread(t);
+        yc_emit_thread(t);
+    }
+    if (model && *model) yc_want_put(t, "model", model);
+}
+
+/* 点击供应商图标时，下一条消息要使用选择器里显示的模型和档位。
+ * 回到原会话只撤销待切换项，保留该会话的实时配置。 */
+static void cmd_pick_provider(yc_thread *t, const char *id, const char *model) {
+    const yc_agent *a = yc_agent_find(id);
+    if (!a || a->disabled || t->parent) return;
+    if (t->agent && !strcmp(t->agent, id)) {
+        if (t->agent_next) agent_next_set(t, NULL, NULL);
+        return;
+    }
+    char *json = yc_catalog_options(id, model, NULL);
+    yyjson_doc *d = json ? yyjson_read(json, strlen(json), 0) : NULL;
+    const char *selected = NULL, *level = NULL;
+    size_t i, n;
+    yyjson_val *o;
+    yyjson_arr_foreach(yyjson_doc_get_root(d), i, n, o) {
+        const char *category = yc_jstr(o, "category");
+        if (!category) continue;
+        if (!strcmp(category, "model")) selected = yc_jstr(o, "currentValue");
+        if (!strcmp(category, "thought_level")) level = yc_jstr(o, "currentValue");
+    }
+    cmd_set_agent(t, id, selected);
+    if (level && *level) {
+        if (t->agent_next) agent_next_put(t, "thought_level", level);
+        else yc_want_put(t, "thought_level", level);
+    }
+    yyjson_doc_free(d);
+    free(json);
+}
+
+/* a bot's agent changed (its role's): the threads of its home follow it, as CMD_SET_AGENT would (which the window
+ * cannot send for them): one that has not talked at once, one that has from its next message (G20). Another role's
+ * thread there (J7: a role that works in other threads) keeps its own; a thread not loaded only has its choice
+ * kept (its items are not read for it) */
+void yc_bot_threads_follow(int64_t project, const char *role) {
+    const yc_agent *a = role ? yc_agent_find(yc_role_agent(role)) : NULL;
+    if (!a) return;
+    char *who = yc_printf("role:%s", role);
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (t->project != project || t->parent || (t->role && strcmp(t->role, role))) continue;
+        bool same = t->agent && !strcmp(t->agent, a->id) && t->role;
+        if (same && !t->agent_next) continue;
+        if (t->loaded) cmd_set_agent(t, who, NULL);
+        else if (same) agent_next_set(t, NULL, NULL);
+        else if (!t->agent_next || strcmp(t->agent_next, who)) agent_next_set(t, who, NULL);
+    }
+    free(who);
+}
+
+/* ---- prompts ---- */
+
+typedef struct { char *text; yc_files files; bool handoff; unsigned gen; int64_t thread; } pending_prompt;   /* gen: t->turn_gen when sent */
+
+static void pending_free(pending_prompt *p) {
+    yc_files_clear(&p->files);
+    free(p->text);
+    free(p);
+}
+
+void yc_pending_free(void *p) { if (p) pending_free(p); }
+
+static void prompt_after_checkpoint(int64_t thread, void *u);
+
+/* C3: its pictures read and encoded on the pool (yc_image_base64: YC_IMAGE_MAX each), then its checkpoint */
+static void encode_work(void *u) {
+    pending_prompt *p = u;
+    p->files.b64 = calloc((size_t)p->files.n + 1, sizeof(char *));
+    if (!p->files.b64) abort();
+    for (int i = 0; i < p->files.n; i++) {
+        char *shrunk = yc_image_mime(p->files.paths[i]) ? yc_attach_shrink(p->files.paths[i]) : NULL;   /* F12: one too large, smaller */
+        if (shrunk) { free(p->files.paths[i]); p->files.paths[i] = shrunk; }
+        p->files.b64[i] = yc_image_base64(p->files.paths[i]);
+    }
+}
+
+static void encode_after(void *u, bool ran) {
+    (void)ran;   /* dropped: the pictures go as their paths */
+    pending_prompt *p = u;
+    yc_thread *t = yc_thread_get(p->thread);
+    if (!t || p->gen != t->turn_gen) { pending_free(p); return; }   /* stopped meanwhile (G1) */
+    yc_job_checkpoint(t, t->turn - 1, prompt_after_checkpoint, p);
+}
+
+/* the message on its way: its pictures encoded (when it has any), its "before" checkpoint, then the agent */
+static void turn_checkpoint(yc_thread *t, pending_prompt *p);
+
+static void bot_ready(int64_t thread, void *u) {   /* a bot's AGENTS.md written again: the turn goes on (unless stopped meanwhile) */
+    pending_prompt *p = u;
+    yc_thread *t = yc_thread_get(thread);
+    if (t && p->gen == t->turn_gen && !CORE.quitting) turn_checkpoint(t, p);
+    else pending_free(p);
+}
+
+static void turn_go(yc_thread *t, pending_prompt *p) {
+    p->gen = t->turn_gen;
+    p->thread = t->id;
+    t->prompt_waiting = true;
+    if (yc_bot_before_turn(t, bot_ready, p)) return;
+    turn_checkpoint(t, p);
+}
+
+static void turn_checkpoint(yc_thread *t, pending_prompt *p) {
+    bool pictures = false;
+    for (int i = 0; i < p->files.n && !pictures; i++) pictures = yc_image_mime(p->files.paths[i]) != NULL;
+    if (pictures) yc_sched(&(yc_task_opts){ .lane = YC_LANE_IO, .prio = YC_PRIO_VISIBLE, .flags = YC_TASK_KEEP }, encode_work, encode_after, p);
+    else yc_job_checkpoint(t, t->turn - 1, prompt_after_checkpoint, p);
+}
+
+/* worktree.c: the thread's worktree is there (or it runs in the folder now): its waiting message goes; or it could
+ * not be made: the message waits on (CMD_WORKTREE), the thread idle meanwhile */
+void yc_wt_settled(yc_thread *t, bool ready) {
+    pending_prompt *p = t->wt_wait;
+    if (!ready) {
+        if (turn_runs(t)) yc_set_status(t, TH_IDLE);
+        yc_mcp_worktree_settled(t, false);
+        return;
+    }
+    yc_mcp_worktree_settled(t, true);
+    if (!p) return;
+    t->wt_wait = NULL;
+    if (!turn_runs(t)) yc_set_status(t, TH_STARTING);
+    turn_go(t, p);
+}
+
+/* the "before" checkpoint is in place: now the agent may start editing */
+static void prompt_after_checkpoint(int64_t thread, void *u) {
+    pending_prompt *p = u;
+    yc_thread *t = yc_thread_get(thread);
+    if (t && p->gen == t->turn_gen) {   /* else stopped meanwhile (G1): the turn has ended, the agent is not started */
+        t->prompt_waiting = false;
+        if (t->wt_state == YC_WT_MISSING && !t->wt_wait) {   /* its folder went (the checkpoint found it gone): waits for it */
+            t->wt_wait = p;
+            yc_set_status(t, TH_IDLE);
+            return;
+        }
+        if (!t->drv) yc_config_keep(t);   /* J59: an agent to start: what was in effect (a crash saw it not go) */
+        if (!CORE.quitting) {
+            const yc_files *files = p->files.n ? &p->files : NULL;
+            /* 附件、翻译、点名和中断说明都已确定，再为本轮留空间。Codex 在驱动里同时准备原生历史。 */
+            if (p->handoff) {
+                t->handoff_sent = true;
+                if (t->driver != &YC_DRIVER_CODEX) {
+                    char *full = yc_handoff_prepare(t, p->text, files, NULL, NULL);
+                    free(p->text);
+                    p->text = full;
+                }
+            }
+            if (p->text) t->driver->prompt(t, p->text, files);
+        }
+    }
+    pending_free(p);
+}
+
+/* the message the item seq is, as the agent gets it (text: its translation, or as written), with what goes around it:
+ * the conversation so far when its agent was switched, the roles named, the notice after the app went; then its turn
+ * goes on. The item is there and its turn begun (cmd_prompt). own_files: the item's (a message translated first) */
+static void prompt_send(yc_thread *t, int seq, const char *text, const char *files_json, bool own_files) {
+    int at = -1;
+    for (int i = t->nitems - 1; i >= 0 && at < 0; i--) if (t->items[i].seq == seq) at = i;
+    if (at < 0) return;
+    if (own_files) files_json = t->items[at].input;   /* (a translated one's input is its files: never cards, TS1) */
+    pending_prompt *p = calloc(1, sizeof *p);
+    if (!p) abort();
+    /* the first message since its agent was switched: the conversation so far goes with it (the item shows the message) */
+    if (t->fork.source && t->turn == 1 && !t->session) {
+        p->text = yc_fork_prompt(t, text);
+        t->handoff_sent = t->handoff_from >= 0;
+    } else {
+        p->text = yc_strdup(text);
+        p->handoff = t->handoff_from >= 0;
+    }
+    char *named_shown = NULL;   /* J10: the user item's output: the ids named, a line each, \x1f, what the agent was told */
+    if (t->named_note) {   /* J10: what the agent is told of the roles named (not in the person's own message shown) */
+        char *with = yc_printf("%s%s", p->text, t->named_note);
+        free(p->text);
+        p->text = with;
+        yc_buf nb = { 0 };
+        for (int i = 0; i < t->nnamed; i++) { yc_buf_puts(&nb, t->named[i]); yc_buf_puts(&nb, "\n"); }
+        yc_buf_puts(&nb, "\x1f");
+        yc_buf_puts(&nb, t->named_note);
+        named_shown = yc_buf_take(&nb);
+        yc_buf_free(&nb);
+        free(t->named_note);
+        t->named_note = NULL;
+    }
+    if (t->interrupted) {   /* J50: the first message after the app went: the agent told what happened first */
+        t->interrupted = false;
+        if (!continuing) {
+            char *with = yc_printf("%s\n\n%s", YC_CONTINUE_NOTICE, p->text);
+            free(p->text);
+            p->text = with;
+        }
+    }
+    yc_files_parse(files_json, &p->files);
+    if (named_shown) {   /* (J10: the named ones as chips, what the agent was told behind a link) */
+        yc_item *u = &t->items[at];
+        free(u->output);
+        u->output = named_shown;
+        yc_item_emit(t, u);
+        yc_item_save(t, u);
+    }
+    if (t->wt_state == YC_WT_PREPARING) { t->wt_wait = p; return; }   /* its folder is being made: sent when it is there (yc_wt_settled) */
+    turn_go(t, p);
+}
+
+void yc_prompt_send(yc_thread *t, int seq, const char *text) { prompt_send(t, seq, text, NULL, true); }
+
+/* TS4: a message of the person's not sent yet (its translation failed): this one waits in the queue, held */
+static void sendtr_hold(yc_thread *t, const char *text, const char *files_json) {
+    if (!queue_add(t, text, files_json, false)) return;
+    t->queue_held = true;
+    queue_emit(t);
+    yc_toast(YC_T("core-send-tr-held"), 0);
+}
+
+void yc_queue_release(yc_thread *t) {
+    if (!t->queue_held) return;
+    t->queue_held = false;
+    queue_emit(t);
+}
+
+static void cmd_prompt(yc_thread *t, const char *text, const char *files_json) {
+    if (!text || !*text) return;
+    if (t->status == TH_RUNNING || t->status == TH_STARTING) { yc_toast(YC_T("core-agent-busy"), 0); return; }
+    /* the person's own words may be translated before they go (translation-send.md TS1): not reports, nor from elsewhere */
+    bool translate = msg_from == YC_FROM_OWNER && !prompt_is_report && !msg_cards && !continuing;
+    if (translate && yc_sendtr_blocked(t)) { sendtr_hold(t, text, files_json); return; }
+    int at_once = yc_setting_int("agents.startedAtOnce", STARTED_AT_ONCE);
+    if (t->origin > 0 && at_once > 0 && agents_working() >= at_once) {   /* G46: it waits for room, first in its queue */
+        if (queue_add(t, text, files_json, true)) { t->cap_wait = true; chain_n.cap_waits++; yc_chain_save(t); }
+        return;
+    }
+    if (t->agent_next) {
+        bool busy = t->bg || t->pending;
+        for (int i = 0; i < t->nsubs && !busy; i++) busy = !t->subs[i].ended_ms;
+        if (busy) {
+            if (queue_add(t, text, files_json, true)) yc_queue_hold(t);
+            yc_toast(YC_T("core-handoff-busy"), 0);
+            return;
+        }
+    }
+    agent_next_apply(t);   /* G20: a switch chosen happens now */
+    if (t->wt_state == YC_WT_FAILED || ((t->wt_state == YC_WT_PREPARING || t->wt_state == YC_WT_MISSING || t->wt_state == YC_WT_SETUP_FAILED) && t->wt_wait)) { yc_toast(YC_T("core-worktree-not-ready"), 0); return; }
+    yc_item *u = yc_item_new(t, IT_USER);
+    yc_buf_puts(&u->text, text);
+    if (files_json && *files_json && strcmp(files_json, "[]")) u->input = yc_strdup(files_json);   /* shown as chips under the message */
+    else if (msg_cards) u->input = yc_strdup(msg_cards);   /* J60: a message from another thread: its cards (msgcard.c draws them) */
+    if (prompt_is_report) u->title = yc_strdup("report");   /* G41: from ycode, not the person */
+    else u->title = t->role ? yc_printf("role:%s", t->role) : yc_printf("agent:%s", t->agent);   /* batch 8 J5: who this turn was asked of */
+    yc_item_emit(t, u);
+    yc_item_save(t, u);
+    if (!strcmp(t->title, YC_T("core-new-thread")) || !strcmp(t->title, "New thread")) {   /* (the English one: threads made before the ids) */
+        size_t n = strcspn(text, "\n");
+        if (n > 60) { n = 60; while (n && ((unsigned char)text[n] & 0xC0) == 0x80) n--; }   /* at a character, not inside one */
+        char *title = yc_strndup(text, n);
+        yc_ev_title(t, title);
+        free(title);
+    }
+    t->text_seq = t->thought_seq = t->plan_seq = -1;
+    t->turn++;
+    t->turn_result = YC_TURN_UNKNOWN;
+    if (!t->parent && t->id > 0) { t->turn_open = t->turn; yc_store_set_turn_open(t->id, t->turn); }   /* J50 */
+    yc_autos_turn_began(t);   /* J51 */
+    t->turn_spent = YC_SPENT_NONE;   /* J54: what this turn spends, from here */
+    t->turn_from = prompt_is_report ? YC_FROM_AGENT : msg_from;
+    t->counts_dirty = true;
+    yc_set_status(t, TH_STARTING);
+    int seq = u->seq;
+    char lang[24];
+    if (translate && yc_sendtr_wanted(t, text, lang, sizeof lang)) { yc_sendtr_start(t, seq, lang); return; }   /* sent when done */
+    prompt_send(t, seq, text, files_json, false);
+}
+
+static void cmd_permission(yc_thread *t, int seq, const char *option) {
+    yc_item *it = yc_item_get(t, seq);
+    if (!it || it->kind != IT_PERMISSION || it->resolved || !it->token) return;
+    if (!option) t->turn_result = YC_TURN_DECLINED;
+    if (t->drv) t->driver->answer(t, it, option);
+    free(it->token);
+    it->token = NULL;
+    it->resolved = 1;
+    yc_permission_settled(t);
+    /* remember the chosen option's name */
+    const char *name = option ? option : "Cancelled";
+    yyjson_doc *d = it->input ? yyjson_read(it->input, strlen(it->input), 0) : NULL;
+    size_t i, n;
+    yyjson_val *o;
+    yyjson_arr_foreach(yyjson_doc_get_root(d), i, n, o) {
+        const char *oid = yc_jstr(o, "optionId");
+        if (!option || !oid || strcmp(oid, option)) continue;
+        const char *kind = yc_jstr(o, "kind");
+        if (kind && !strncmp(kind, "reject", 6)) t->turn_result = YC_TURN_DECLINED;
+        if (yc_jstr(o, "name")) name = yc_jstr(o, "name");
+    }
+    yyjson_doc *ad = option && !strncmp(option, "answers:", 8) ? yc_question_answers(it, option) : NULL;
+    if (ad) {   /* questions answered: what was answered, "a · b"; a secret one's not kept (the agent alone has it) */
+        yc_buf b = { 0 };
+        size_t i2, n2, j, m;
+        yyjson_val *k, *v, *x;
+        yyjson_doc *fd = it->text.len ? yyjson_read(it->text.p, it->text.len, 0) : NULL;
+        yyjson_obj_foreach(yyjson_doc_get_root(ad), i2, n2, k, v) {
+            bool secret = false;
+            size_t qi, qn;
+            yyjson_val *q;
+            yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(fd), YC_QUESTIONS_KEY), qi, qn, q)
+                if (yc_jstr(q, "id") && !strcmp(yc_jstr(q, "id"), yyjson_get_str(k))) secret = yyjson_get_bool(yyjson_obj_get(q, "secret"));
+            if (secret) { if (b.len) yc_buf_puts(&b, " \xc2\xb7 "); yc_buf_puts(&b, "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"); continue; }
+            if (yyjson_is_str(v)) { if (b.len) yc_buf_puts(&b, " \xc2\xb7 "); yc_buf_puts(&b, yyjson_get_str(v)); }
+            yyjson_arr_foreach(v, j, m, x) if (yyjson_is_str(x)) { if (b.len) yc_buf_puts(&b, " \xc2\xb7 "); yc_buf_puts(&b, yyjson_get_str(x)); }
+        }
+        yyjson_doc_free(fd);
+        char *all = yc_buf_take(&b);
+        yc_replace(&it->output, all);
+        free(all);
+        yyjson_doc_free(ad);
+    } else yc_replace(&it->output, name);
+    yc_remote_decision(t->id,seq,!option ? "已取消" : !strncmp(option,"answer",6) ? "已回答" : name);
+    yyjson_doc_free(d);
+    yc_item_emit(t, it);
+    yc_item_save(t, it);
+}
+
+/* Stop: nothing when no turn runs (a late one must not stop the next, G2). A turn whose prompt still
+ * waits for its checkpoint ends here, and the prompt is dropped when the checkpoint is done (G1) */
+static void cmd_cancel(yc_thread *t) {
+    if (t->wt_state == YC_WT_PREPARING) { yc_wt_cancel(t); return; }   /* its worktree being made: cancelled, rolled back */
+    for (int i = 0; i < t->nitems; i++)
+        if (t->items[i].kind == IT_PERMISSION && !t->items[i].resolved) cmd_permission(t, t->items[i].seq, NULL);
+    yc_sendtr_cancel(t);   /* TS4: what is being translated stops (failed: retried, or sent as written); its turn had not started */
+    if (!turn_runs(t)) return;
+    if (t->prompt_waiting) {
+        t->prompt_waiting = false;
+        t->turn_gen++;
+        yc_ev_turn_ended(t, "cancelled", NULL);
+        return;
+    }
+    if (t->drv) { t->driver->cancel(t); if (turn_runs(t) && !t->cancel_at) t->cancel_at = yc_now(); }
+    else if (t->status != TH_IDLE) yc_ev_turn_ended(t, "cancelled", NULL);
+}
+
+/* Back to the files and the conversation as they were after `turn`. Only
+ * when the agent can rewind its conversation as well; otherwise the history
+ * and the files would disagree, so nothing is touched. */
+static void revert_apply(yc_thread *t, int turn, bool keep_files);
+
+static void revert_fresh(yc_thread *t, int turn, bool keep_files);
+
+/* fresh: in a new session (G28), whatever the agent can do; else natively, which falls back to fresh when the agent
+ * fails to rewind */
+static void cmd_revert(yc_thread *t, int turn, bool keep_files, bool fresh) {
+    if (t->status == TH_RUNNING || t->status == TH_STARTING) { yc_toast(YC_T("core-stop-first"), 0); return; }
+    if (turn < 0 || turn >= t->turn || t->parent) return;
+    if (t->revert_turn >= 0) { yc_toast(YC_T("core-agent-busy"), 0); return; }   /* one asked, not answered yet */
+    bool native = t->driver->can_rollback(t) && !(t->handoff_turn && turn <= t->handoff_turn);   /* G20: the turns before a handoff */
+    if (fresh || !native) { revert_fresh(t, turn, keep_files); return; }
+    yc_bg_hold(t, true);   /* a background task it ends: its note after the turns cut, not among them */
+    int r = t->driver->rollback(t, turn);
+    if (r == YC_ROLLBACK_FAILED) { yc_toast(YC_T("core-rewind-fell-back"), 1); revert_fresh(t, turn, keep_files); return; }
+    if (r == YC_ROLLBACK_ASKED) { t->revert_turn = turn; t->revert_keep = keep_files; yc_bg_hold(t, false); return; }   /* yc_rollback_answered */
+    if (!t->drv) yc_agent_gone(t);   /* its agent ended to rewind (Claude): what it left running in the background settled */
+    revert_apply(t, turn, keep_files);
+    yc_bg_hold(t, false);
+}
+
+void yc_rollback_answered(yc_thread *t, bool ok) {
+    int turn = t->revert_turn;
+    t->revert_turn = -1;
+    if (turn < 0) return;
+    if (!ok) { yc_toast(YC_T("core-rewind-fell-back"), 1); revert_fresh(t, turn, t->revert_keep); return; }   /* G28: refused, a new session instead */
+    revert_apply(t, turn, t->revert_keep);
+}
+
+/* the conversation back to after `turn` (the agent rewound it too), the files as well unless kept */
+static void revert_apply(yc_thread *t, int turn, bool keep_files) {
+    /* the items of later turns go: they start at the (turn + 1)th user message */
+    int users = 0, cut = -1;
+    for (int i = 0; i < t->nitems; i++)
+        if (t->items[i].kind == IT_USER && ++users == turn + 1) { cut = i; break; }
+    if (cut >= 0) {
+        int seq = t->items[cut].seq;
+        /* 不能在原会话重新生成同号回复后，指向新的位置。旧分叉保留只读快照。 */
+        for (yc_thread *f = CORE.threads; f; f = f->next) {
+            if (f->fork.side || f->fork.detached || f->fork.source != t->id || f->fork.seq < seq) continue;
+            f->fork.detached = true;
+            if (!f->turn) f->fork.portable = true;
+            yc_store_fork(f->id, &f->fork, 0);
+            yc_emit_thread(f);
+        }
+        yc_store_delete_items_from(t->id, seq);
+        for (int k=cut;k<t->nitems;k++) if (t->items[k].kind==IT_HTML && t->items[k].input) {
+            yc_res_invalidate((yc_rkey){RK_HTML,t->id,t->items[k].seq,t->items[k].input});
+            yc_html_drop(t->id,t->items[k].input);
+        }
+        yc_translate_items_gone(t->id, seq);
+        yc_store_delete_checkpoints_after(t->id, turn);
+        if (t->review.turn > turn) yc_set_review(t, NULL);   /* that turn is gone */
+        yc_thread_truncate(t, cut);
+        yc_emit_truncate(t, seq);
+    }
+    t->turn = turn;
+    t->turn_result = YC_TURN_UNKNOWN;
+    t->counts_dirty = true;
+    yc_emit_summary(t);
+    if (!keep_files) yc_job_restore(t, turn);   /* kept: only the conversation went back */
+    yc_emit_checkpoints(t);
+}
+
+/* EV_CHECKPOINTS: the turns with checkpoints, how it can go back (YC_REVERT_*), the turn of the last handoff (the
+ * turns up to it are not rewound natively) */
+void yc_emit_checkpoints(yc_thread *t) {
+    yc_msg *c = yc_msg_new(EV_CHECKPOINTS);
+    c->thread = t->id;
+    c->i1 = t->turn;
+    c->i2 = t->parent || !t->driver ? 0 : (t->driver->can_rollback(t) ? YC_REVERT_NATIVE : 0) | YC_REVERT_FRESH;   /* a sub-agent's: not */
+    c->i3 = t->handoff_turn;
+    yc_emit(c);
+}
+
+/* G28: back to after `turn` on any agent. Its session goes, and the ones parked (they have the later turns too);
+ * the next message starts a new session carrying the conversation as it is then (handoff.c, worded as a restart);
+ * the turns up to `turn` are not rewound natively after (handoff_turn). The files as for a rewind */
+static void revert_fresh(yc_thread *t, int turn, bool keep_files) {
+    yc_bg_hold(t, true);   /* (as cmd_revert's) */
+    if (t->drv) yc_agent_stop(t);
+    free(t->session);
+    t->session = NULL;
+    free(t->resume_at);
+    t->resume_at = NULL;
+    yc_save_resume(t);
+    free(t->parked);
+    t->parked = NULL;
+    t->handoff_from = 0;
+    t->handoff_turn = turn;
+    if (t->id > 0) { yc_store_set_handoff(t->id, t->handoff_turn); yc_store_set_parked(t->id, t->handoff_from, NULL); }
+    revert_apply(t, turn, keep_files);
+    yc_add_note(t, IT_INFO, YC_T("core-reverted-fresh"));
+    yc_bg_hold(t, false);
+    yc_save_thread(t);
+    yc_emit_thread(t);
+    marks_emit(t);
+}
+
+/* F3: the items of before the search existed, indexed FTS_CHUNK at a time every FTS_TICK_MS (a small write on the loop
+ * each), until done; it goes on at the next start where it stopped */
+#define FTS_TICK_MS 200
+static uv_timer_t fts_timer;
+static void fts_tick(uv_timer_t *h) {
+    if (CORE.quitting || !yc_store_fts_backfill()) { uv_timer_stop(h); uv_close((uv_handle_t *)h, NULL); }
+}
+/* C7: deleted threads' and projects' rows, a step each PURGE_TICK_MS while some are left (at start: what the last run
+ * left), never all at once on the loop */
+#define PURGE_TICK_MS 100
+static uv_timer_t purge_timer;
+static bool purge_on, purge_inited;
+static void purge_tick(uv_timer_t *h) {
+    if (CORE.quitting || !yc_store_purge_step()) { uv_timer_stop(h); purge_on = false; }
+}
+void yc_purge_kick(void) {
+    if (purge_on || CORE.quitting) return;
+    if (!purge_inited) { uv_timer_init(&CORE.loop, &purge_timer); uv_unref((uv_handle_t *)&purge_timer); purge_inited = true; }
+    purge_on = true;
+    uv_timer_start(&purge_timer, purge_tick, PURGE_TICK_MS, PURGE_TICK_MS);
+}
+
+static void fts_backfill_start(void) {
+    uv_timer_init(&CORE.loop, &fts_timer);
+    uv_unref((uv_handle_t *)&fts_timer);   /* it never keeps the loop */
+    uv_timer_start(&fts_timer, fts_tick, FTS_TICK_MS, FTS_TICK_MS);
+}
+
+/* CMD_REVEAL: a folder in the file manager, on the IO lane (it is looked at first: only a folder) */
+static void reveal_work(void *u) {
+    uv_fs_t req;
+    bool dir = uv_fs_stat(NULL, &req, (const char *)u, NULL) == 0 && (req.statbuf.st_mode & 0170000) == 0040000;   /* (S_IFMT, S_IFDIR) */
+    uv_fs_req_cleanup(&req);
+    if (dir) yc_reveal((const char *)u);
+}
+static void reveal_after(void *u, bool ran) { (void)ran; free(u); }
+void yc_reveal_later(const char *path) {
+    yc_sched(&(yc_task_opts){ .lane = YC_LANE_IO, .prio = YC_PRIO_VISIBLE }, reveal_work, reveal_after, yc_strdup(path));
+}
+
+/* ---- dispatch ---- */
+
+/* ---- the login shell's environment: captured on a thread of its own (env_thread) ----
+ * Loading the database, listing and reading files, saving: none of these needs it, and they go on
+ * at once. What starts a program does (an agent, a shell, git, a formatter, the trash): such a
+ * command waits in ENV.held, in order, until the environment is there (on_env_ready). Files read
+ * meanwhile come without their changed lines (git), and are read again then. */
+static struct {
+    uv_thread_t thread;
+    uv_async_t ready;
+    bool apart, up;
+    bool cached;   /* V11: the one kept on disk was there: up at once, the shell's replaces it when it answers */
+    bool joined;   /* the shell's thread is done and joined, its handle let go */
+    char *cache;   /* <data>/env.cache */
+    yc_msg *held, *held_tail;
+    int nheld;   /* commands held (at most ENV_HELD_MAX) */
+} ENV;
+#define ENV_HELD_MAX 1024   /* B7: commands waiting for the environment; past it one is refused (a toast) */
+
+#define QUIT_GRACE_MS 2000   /* C4: saves, commits, checkpoints may finish within this; then they are stopped (a push stuck on the network) */
+static uv_timer_t quit_timer;
+static void quit_late(uv_timer_t *h) { (void)h; yc_sched_stop_all(); uv_close((uv_handle_t *)&quit_timer, NULL); }
+
+static void cmd_quit(void) {
+    if (CORE.quitting) return;
+    CORE.quitting = true;
+    uv_timer_init(&CORE.loop, &quit_timer);
+    uv_timer_start(&quit_timer, quit_late, QUIT_GRACE_MS, 0);
+    uv_unref((uv_handle_t *)&quit_timer);   /* it does not keep the loop: done sooner, the core ends sooner */
+    uv_timer_stop(&L.flush);
+    yc_flush_everything();
+    yc_catalog_shutdown();   /* a probe running: ended */
+    yc_toolbox_stop();
+    yc_textjob_shutdown();   /* a translation running: ended */
+    yc_translate_shutdown();
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (t->drv) { yc_config_keep(t); t->driver->shutdown(t); }   /* G7: a restart starts it as it was */
+        yc_bg_gone(t);   /* its background tasks end with it: a note each, seen at the next start */
+    }
+    yc_term_close_all();
+    yc_mcp_stop();
+    yc_mcp_lib_stop();
+    yc_mcp_oauth_stop();
+    yc_files_shutdown();
+    yc_themes_stop();   /* S6: its watch, so the loop can end */
+    yc_syntaxes_stop();   /* Y4: the same */
+    yc_usage_stop();      /* batch 13: its batch stops at the next file */
+    yc_quota_stop();
+    yc_sched_shutdown();   /* what waits goes (but saves, commits, checkpoints); running commands stop */
+    if (ENV.apart && !ENV.joined) {   /* quitting before the shell answered: wait for it, then let its handle go */
+        uv_thread_join(&ENV.thread);
+        ENV.joined = true;
+        ENV.up = true;
+        uv_close((uv_handle_t *)&ENV.ready, NULL);
+        for (yc_msg *m = ENV.held, *n; m; m = n) { n = m->next; yc_msg_free(m); }
+        ENV.held = ENV.held_tail = NULL;
+        ENV.nheld = 0;
+    }
+    if (L.in) uv_mutex_lock(&L.lock);   /* (set up by core_setup; a fuzz target's core has none) */
+    L.closed = true;
+    if (L.in) uv_mutex_unlock(&L.lock);
+    uv_close((uv_handle_t *)&L.async, NULL);
+    uv_close((uv_handle_t *)&L.flush, NULL);
+    uv_close((uv_handle_t *)&queue_timer, NULL);
+    uv_close((uv_handle_t *)&throttle_timer, NULL);
+    yc_clients_stop();   /* a core process: its clients' connections and the endpoint */
+}
+
+static void handle(yc_msg *m);
+
+/* A command, as its client's: what it causes goes back to that client (sched.h yc_requester, proto/route.h) */
+/* ---- J50: a turn cut off when the app went: found at start, said, and gone on with ---- */
+static void continue_turn(yc_thread *t);
+
+/* its items are in (stale_fix has made the tool that ran "skipped" and the question asked "expired"): what it was doing, a
+ * note with "Continue" (chat.c), its queue held for that; the thread driving it told (a report: it decides). Said once: a
+ * second restart before it went on finds the note already its last item */
+static void interrupted_found(yc_thread *t) {
+    if (!t->turn_open || t->interrupted) return;
+    t->interrupted = true;
+    t->queue_held = true;
+    if (t->nqueue) queue_emit(t); else yc_chain_save(t);
+    const yc_item *last = t->nitems ? &t->items[t->nitems - 1] : NULL;
+    if (last && last->kind == IT_INFO && last->title && !strcmp(last->title, "interrupted")) return;
+    int users = -1;
+    for (int i = 0; i < t->nitems; i++) if (t->items[i].kind == IT_USER) users = i;
+    const char *tool = NULL, *ask = NULL;
+    for (int i = users + 1; i < t->nitems; i++) {
+        const yc_item *it = &t->items[i];
+        if (it->kind == IT_TOOL && it->status == TS_SKIPPED && it->title) tool = it->title;
+        if (it->kind == IT_PERMISSION && it->resolved == 2 && it->title) ask = it->title;
+    }
+    char *note = ask ? yc_t("core-turn-interrupted-ask", ask, NULL) : tool ? yc_t("core-turn-interrupted-tool", tool, NULL) : yc_t("core-turn-interrupted", NULL, NULL);
+    yc_item *n = yc_item_new(t, IT_INFO);
+    n->title = yc_strdup("interrupted");
+    yc_buf_puts(&n->text, note);
+    yc_item_emit(t, n);
+    yc_item_save(t, n);
+    free(note);
+    yc_thread *d = t->driven > 0 && !t->report_quiet ? yc_thread_get(t->driven) : NULL;
+    if (d) {
+        char *doing = ask ? yc_printf(" (it was waiting for an approval: %s)", ask) : tool ? yc_printf(" (it was running: %s)", tool) : yc_strdup("");
+        char *text = yc_printf("[A report from ycode: thread %lld (\"%s\"), which you started, was cut off when ycode quit%s. It is not a "
+                               "message of the person.] To have it go on, send_to_thread it \"continue\"; if it is not needed, stop_thread "
+                               "it, or tell the person.", (long long)t->id, t->title ? t->title : "", doing);
+        yc_card c = { .kind = YC_CARD_INTERRUPTED, .from = t, .end = -1, .files = -1 };
+        yc_queue_report(d, text, &c);
+        free(text);
+        free(doing);
+    }
+    if (t->resume_auto) {   /* an automation's run its bot goes on with after a restart: continued now, as the automation */
+        t->resume_auto = false;
+        msg_from = YC_FROM_AUTO;
+        continue_turn(t);
+        msg_from = YC_FROM_OWNER;
+    }
+}
+
+/* "Continue" (the note's, or the person's): its session resumed as any next message's, told to go on; what waited after */
+static void continue_turn(yc_thread *t) {
+    if (!t->interrupted) return;
+    if (turn_runs(t)) return;
+    yc_card c = { .kind = YC_CARD_CONTINUE, .end = -1, .files = -1, .body_len = strlen(YC_CONTINUE_TEXT) };
+    char *one = yc_card_json(&c, 0), *arr = yc_printf("[%s]", one);
+    msg_cards = arr;
+    continuing = true;
+    cmd_message(t, YC_CONTINUE_TEXT, NULL, false);
+    continuing = false;
+    msg_cards = NULL;
+    free(arr);
+    free(one);
+}
+
+/* once, when the environment is here (agents may start): the turns cut off found (their items read first), and what
+ * waited in the queues of the others goes on (a person's stop or a failure still holds it: J50) */
+static void restart_chain(void) {
+    static bool done;
+    if (done) return;
+    done = true;
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (t->parent || t->id <= 0) continue;
+        if (t->turn_open) {
+            yc_msg *m = yc_msg_new(CMD_INTERRUPTED);
+            m->thread = t->id;
+            yc_core_handle(m);
+            yc_msg_free(m);
+        } else if (t->nqueue && !t->queue_held) { t->queue_due = true; uv_timer_start(&queue_timer, on_queue, 0, 0); }
+        else if (t->cap_wait) uv_timer_start(&queue_timer, on_queue, 0, 0);
+    }
+}
+
+void yc_core_handle(yc_msg *m) {
+    if (!yc_remote_current(m)) return;
+    uint32_t was = yc_requester;
+    yc_requester = m->from;
+    handle(m);
+    yc_requester = was;
+}
+
+static void handle(yc_msg *m) {
+    /* a thread's commands name the thread; a folder's (files, search, git, backups, run configurations,
+     * terminals) name its root (msg.h), whose folder is yc_root_path's */
+    yc_thread *t = m->thread > 0 ? yc_thread_get(m->thread) : NULL;
+    const char *folder = m->thread > 0 ? yc_root_path(m->thread) : NULL;
+    if (t && m->kind == CMD_PROMPT && t->fork.side && !t->turn) {
+        yc_thread *s = yc_thread_get(t->fork.source);
+        if (!s || s->archived || strcmp(yc_thread_cwd(t), yc_thread_cwd(s))) { yc_toast(YC_T("core-fork-failed"), 2); return; }
+        if (!s->loaded) { yc_thread_defer(s, m); return; }
+    }
+    if (t && !t->loaded && (m->kind == CMD_FORK || m->kind == CMD_PROMPT || m->kind == CMD_REVERT || m->kind == CMD_SET_AGENT || m->kind == CMD_EXPORT_THREAD ||
+                               m->kind == CMD_CONTINUE || m->kind == CMD_INTERRUPTED || m->kind == CMD_HANDBACK ||
+                               (m->kind == CMD_TRANSLATE && m->i1 >= YC_TRANSLATE_SEND_RETRY))) { yc_thread_defer(t, m); return; }   /* they need its items */
+    switch (m->kind) {
+    case CMD_REMOTE: yc_remote_command(m); break;
+    case CMD_HTML_THEME: yc_html_theme(m->i1 != 0, m->s1); break;
+    case CMD_ADD_PROJECT: cmd_add_project(m->s1); break;
+    case CMD_THREAD_SEEN: {   /* batch 14 D1: the person saw a turn's end: no longer "done, not seen" */
+        yc_thread *t = yc_thread_get(m->thread);
+        int turn = t && m->i1 > t->turn ? t->turn : m->i1;
+        if (t && turn > t->seen_turn) {
+            t->seen_turn = turn;
+            yc_store_thread_seen(t->id, turn);
+            yc_project_dirty(t->project);
+            yc_emit_summary(t);   /* (12-11: its "not seen" bit, which makes it one to review) */
+        }
+        break;
+    }
+    case CMD_PROJECT_MOVE: move_project(m->project, (int64_t)m->ver); break;
+    case CMD_TRANSLATE:
+        if (m->i1 == YC_TRANSLATE_SEND_RETRY || m->i1 == YC_TRANSLATE_SEND_ORIGINAL) yc_sendtr_cmd(t, m->seq, m->i1);   /* TS4 */
+        else yc_translate_cmd(m);
+        break;
+    case CMD_UPDATE: yc_update_cmd(m->i1); break;
+    case CMD_PROJECT_ICON: {   /* batch 14 D6: its picture chosen, its initials chosen, or found in its folder again; 12-10: a name */
+        yc_project *p = yc_project_get(m->project);
+        bool named = m->s1 && m->s1[0] == '=';
+        if (!p || (m->s1 && strcmp(m->s1, "-") && !named && !yc_path_absolute(m->s1))) break;
+        if (named && !tile_label_ok(m->s1 + 1)) break;
+        bool was_named = p->icon && p->icon[0] == '=';
+        yc_replace(&p->icon, m->s1);
+        yc_store_project_icon(p->id, p->icon);
+        yc_res_invalidate_kind(RK_PROJECT_ICON);
+        if (named || was_named) yc_emit_project(p);   /* (the name is EV_PROJECT's s3) */
+        break;
+    }
+    case CMD_REMOVE_PROJECT:
+        if (yc_bot_of_project(m->project)) yc_bot_delete(yc_bot_of_project(m->project));   /* a bot's: the bot goes with it */
+        else yc_remove_project(m->project, true);   /* (its threads kept: back when its folder is added again) */
+        break;
+    case CMD_BOT_CREATE: yc_bot_create(m->s1, m->s2, m->s3, m->s4); break;
+    case CMD_BOT_DELETE: yc_bot_delete((int64_t)m->ver); break;
+    case CMD_BOT_PAUSE: yc_bot_pause((int64_t)m->ver, m->i1 != 0); break;
+    case CMD_BOT_LIMITS: yc_bot_limits_set((int64_t)m->ver, m->s1); break;   /* J51 */
+    case CMD_BOT_PROJECTS: yc_bot_projects_set((int64_t)m->ver, m->s1); break;   /* J55 */
+    case CMD_BOT_HOME_NEW: yc_bot_home_new((int64_t)m->ver); break;
+    case CMD_BOT_MEMORY: yc_memory_command((int64_t)m->ver, m->i1, (int64_t)m->i2, m->s1, m->s2); break;
+    case CMD_AUTOMATION_SET: yc_auto_set((int64_t)m->ver, m->s1); break;
+    case CMD_AUTOMATION_DELETE: yc_auto_delete((int64_t)m->ver); break;
+    case CMD_AUTOMATION_RUN: yc_auto_run_now((int64_t)m->ver); break;
+    case CMD_CONFLICT_TAKE: yc_conflict_take_cmd((int64_t)m->ver, m->s1, m->i1, m->seq); break;   /* F7 */
+    case CMD_GIT_STASH: yc_stash_cmd((int64_t)m->ver, m->i1, m->s1); break;   /* F7's stash */
+    case CMD_EXPORT_THREAD: if (t) export_thread(t, m->s1); break;   /* F9 */
+    case CMD_THEME_NEW: yc_theme_new(); break;   /* S6 */
+    case CMD_THEMES_REVEAL: yc_themes_reveal(); break;
+    case CMD_SYNTAX: yc_syntax_cmd(m->i1); break;   /* Y4 */
+    case CMD_USAGE: yc_usage_refresh(m->i1 == 1); break;   /* batch 13 */
+    case CMD_QUOTA: yc_quota_refresh(m->s1); break;
+    case CMD_QUOTA_TEST: yc_quota_test(m->seq, m->s1); break;
+    case CMD_ROLE: yc_role_command(m->i1, m->s1, m->s2, m->s3, m->s4, m->i2, m->blob, m->nblob); break;   /* batch 8 */
+    case CMD_STORAGE: yc_storage_command(m->i1, (int64_t)m->ver, m->s1, m->seq); break;   /* worktree step 6 */
+    case CMD_BG_STOP: if (t && t->drv && t->driver->bg_stop && yc_bg_stoppable(t, m->s1)) t->driver->bg_stop(t, m->s1); break;   /* F5 */
+    case CMD_FORK: {
+        bool fresh;
+        yc_thread *x = yc_fork_create(t, m, &fresh);
+        m->base = x ? (uint64_t)x->id : 0;
+        yc_msg *reply = yc_msg_new(EV_FORKED);
+        reply->thread = m->thread;
+        reply->ver = m->ver;
+        if (x) {
+            reply->base = (uint64_t)x->id;
+            if (fresh && x->fork.side && m->s1 && *m->s1) {
+                named_set(x, m->s3);
+                yc_replace(&x->named_text, x->nnamed ? m->s1 : NULL);
+                cmd_prompt(x, m->s1, m->s2);
+            }
+        } else reply->s1 = yc_strdup(YC_T("core-fork-failed"));
+        yc_emit(reply);
+        break;
+    }
+    case CMD_NEW_THREAD: {   /* blob: the worktree's options (JSON, worktree.c), when it has one */
+        char *opts = m->blob && m->nblob && m->nblob < 4096 ? yc_strndup(m->blob, m->nblob) : NULL;
+        yc_thread *nt = cmd_new_thread(m->project, m->s1, m->i1 != 0, m->s2, m->s3, m->s4, opts, NULL);
+        m->base = nt ? (uint64_t)nt->id : 0;
+        if (nt && !yc_remote_web(m->from)) yc_prefs_new_thread(nt, m->s4);   /* the person's draft: its agent and choices, kept once its agent takes them */
+        free(opts);
+        break;
+    }
+    case CMD_DELETE_THREAD:
+        if (!t) break;
+        if (m->i1 == YC_DELETE_UNUSED_SIDE && (!t->fork.side || t->turn || t->turn_open || t->total_items || t->nqueue)) break;
+        if (m->i1 == 1 || m->i1 == 2) yc_wt_delete(t, m->i1 == 2);
+        yc_thread_delete(t);
+        break;
+    case CMD_SET_AGENT:
+        if (t && !yc_bot_of_project(t->project)) {
+            if (m->i1 == 1) cmd_pick_provider(t, m->s1, m->s2);
+            else cmd_set_agent(t, m->s1, m->s2);
+        }
+        break;
+    case CMD_PROMPT:   /* a sub-agent's is the agent's to write. J53 (was J15's refusal): one another drives hears the person, and
+                        * its driver is told (with its next report) */
+        if (t && t->driven && !t->parent) { said_add(t, m->s1); t->driven_turns = 0; yc_chain_save(t); }
+        if (t && !t->parent) {
+            if (t->fork.side && !t->turn) yc_fork_prepare_side(t, yc_thread_get(t->fork.source));
+            person_spoke(t);
+            named_set(t, m->s3);   /* J10: s3 the roles named, a line each */
+            yc_replace(&t->named_text, t->nnamed ? m->s1 : NULL);
+            if (t->nnamed && !can_dispatch(t)) {   /* J12: the agent cannot send them work: ycode does, with the person's words */
+                for (int i = 0; i < t->nnamed; i++) direct_dispatch(t, t->named[i], m->s1);
+                t->nnamed = 0;
+                free(t->named_note);
+                t->named_note = NULL;
+                break;
+            }
+            cmd_message(t, m->s1, m->s2, m->i1 == 1);
+        }
+        break;
+    case CMD_QUEUE: if (t) cmd_queue(t, m->i1, m->seq, m->s1); break;   /* (J53: a driven thread's queue the person's too) */
+    case CMD_HANDBACK: if (t) hand_back(t); break;   /* J53 */
+    case CMD_TAKEOVER: if (t) take_over(t); break;   /* J18 */
+    case CMD_DIRECT: if (t && m->s1) direct_dispatch(t, m->s1, m->s2); break;   /* J12: "send it to X directly" */
+    case CMD_CONTINUE: if (t) continue_turn(t); break;   /* J50 */
+    case CMD_INTERRUPTED: if (t) interrupted_found(t); break;   /* J50: (deferred at start until its items were in) */
+    case CMD_SKILL:   /* J31; J32 turned on or off */
+        if (m->i1 == YC_SKILL_ENABLE) yc_skill_enable(m->s1, m->i2 != 0);
+        else yc_skill_command(m->i1, m->s1, m->s2, m->i2, (int64_t)m->ver);
+        break;
+    case CMD_MCP: yc_mcp_command(m->i1, m->s1, m->s2, m->s3, m->i2, m->blob, m->nblob); break;   /* step 5 */
+    case CMD_FORCE_STOP: if (t) cmd_force_stop(t); break;
+    case CMD_NO_AUTO_CONTINUE: if (t && t->limit_until) limit_done(t); break;
+    case CMD_IMPORT_THREAD: yc_import_thread(m->s1, m->s2, m->s3, m->s4); break;
+    case CMD_THREAD_MARK: if (t) cmd_mark(t, m->i1, (int64_t)(uint32_t)m->seq); break;
+    case CMD_CANCEL: if (t) cmd_cancel(t); break;
+    case CMD_PERMISSION: if (t) cmd_permission(t, m->seq, m->s1); break;
+    case CMD_SET_CONFIG:
+        if (t && !yc_role_mode_allowed(t, m->s1, m->s2)) { yc_toast(YC_T("core-role-mode-ceiling"), 2); yc_emit_thread(t); break; }   /* batch 8 J1 */
+        if (t && t->agent_next) { agent_next_put(t, m->s1, m->s2); break; }   /* a switch chosen: the next agent's choice, its start takes it */
+        if (t && !yc_remote_web(m->from)) yc_prefs_pending(t, m->s1, m->s2);   /* the person's: kept once its agent takes it */
+        if (t && t->drv) t->driver->set_config(t, m->s1, m->s2);
+        else if (t) yc_want_put(t, m->s1, m->s2);   /* no session yet: its start takes it (an old thread shows its agent's last options) */
+        break;
+    case CMD_RENAME_THREAD:
+        if (!t || !m->s1 || !*m->s1) break;
+        yc_ev_title(t, m->s1);
+        if (t->driver && t->driver->rename) t->rename_pending = !(t->drv && t->driver->rename(t, t->title));   /* the agent's own list too */
+        break;
+    case CMD_REVERT: if (t) cmd_revert(t, m->i1, (m->seq & 1) != 0, (m->seq & 2) != 0); break;   /* seq: 1 keep the files, 2 in a new session */
+    case CMD_WORKTREE:
+        if (t && (m->i1 == YC_WT_SETUP_AGAIN || m->i1 == YC_WT_SETUP_SKIP)) yc_wt_command(t, m->i1);   /* step 6 */
+        else if (t && m->i1 >= YC_WT_APPLY) yc_wt_back(t, m->i1, m->seq == 1);   /* step 5 */
+        else if (t) yc_wt_command(t, m->i1);
+        break;
+    case CMD_REVEAL: if (m->s1 && *m->s1) yc_reveal_later(m->s1); break;
+    case CMD_REVIEWED: if (t && t->review.turn && (m->i1 == 0 || m->i1 == t->review.turn)) yc_set_review(t, NULL); break;
+    case CMD_ATTACH_IMAGE: yc_attach_image(m->thread, m->project, m->seq, m->blob, m->nblob, m->i1 == 1); m->blob = NULL; m->nblob = 0; break;   /* the bytes are its */
+    case CMD_REFRESH_AGENTS:
+        yc_agents_load();
+        yc_res_invalidate((yc_rkey){ RK_AGENTS, 0, 0, NULL });
+        yc_res_invalidate_kind(RK_AGENTOPTS);
+        yc_res_invalidate_kind(RK_QUOTA);
+        yc_catalog_probe_stale(true);
+        break;
+    case CMD_AGENT_ACCOUNT:
+        if (m->i1 == 2) yc_agent_provider_save(m->s1);
+        else if (m->i1 == 3) yc_agent_entry_save(m->s1);
+        else if (m->i1 == 4) yc_agent_import(m->from, m->s1, m->s2 && !strcmp(m->s2, "keys"));
+        else if (m->i1 == 5) yc_agent_toggle(m->s1, m->i2 == 1);
+        else yc_agent_account(m->i1 != 0, m->s1, m->s2, m->s3);
+        break;
+    case CMD_AGENT_AUTH: yc_agent_auth(m->s1, m->i1, m->s2, m->s3); break;
+    case CMD_PROVIDER_MODELS: yc_provider_models(m->seq, m->s1, m->s2, m->s3, m->s4); break;
+    case CMD_SUB: yc_res_sub(m->from ? (int)m->from : 1, yc_msg_key(m), m->i3 & RES_PRIO_MASK, m->ver, (m->i3 & RES_FRESH) != 0); break;
+    case CMD_UNSUB: yc_res_unsub(m->from ? (int)m->from : 1, yc_msg_key(m)); break;
+    case CMD_HELLO: {   /* a client's first command: everything it shows, then EV_HELLO (s2 its name, for its window's state) */
+        if (m->s2 && !strcmp(m->s2, "raise")) break;   /* a second launch that only raises the window: nothing to show it */
+        if (m->i1 != YC_PROTO_VERSION) yc_toast(YC_T("core-protocol"), 2);
+        yc_client_named(m->from ? m->from : 1, m->s2);
+        yc_greet(m->from ? m->from : 1, m->s2);
+        break;
+    }
+    case CMD_GIT_COMMIT: case CMD_GIT_PUSH: if (folder) yc_job_git(m->kind, yc_root_project(m->thread), m->thread, folder, m->s1, m->s2, m->i1); break;
+    case CMD_GIT_DISCARD: if (folder && m->s1) yc_job_git(m->kind, yc_root_project(m->thread), m->thread, folder, NULL, m->s1, 0); break;
+    case CMD_GIT_SWITCH: if (folder && m->s1) yc_job_git(m->kind, yc_root_project(m->thread), m->thread, folder, NULL, m->s1, m->i1); break;
+    case CMD_GIT_CANCEL: if (folder) yc_job_git_cancel(folder); break;
+    case CMD_GIT_PULL: case CMD_GIT_FETCH: case CMD_GIT_PR: if (folder) yc_job_git(m->kind, yc_root_project(m->thread), m->thread, folder, NULL, NULL, 0); break;
+    case CMD_GIT_MESSAGE: if (folder) yc_job_git(m->kind, yc_root_project(m->thread), m->thread, folder, NULL, m->s2, 0); break;
+    case CMD_GIT_STAGE: if (folder && m->s1) yc_job_stage(yc_root_project(m->thread), folder, m->s1, m->s2); break;
+    /* the terminals' commands carry a root in `thread` (termhost.c), not a thread */
+    case CMD_TERM_OPEN: yc_term_open(m->thread, m->i3, m->i1, m->i2, m->seq, m->ver, m->s1, m->s2, m->s3); break;
+    case CMD_TERM_DETACH: yc_term_detach(m->thread, m->i3); break;
+    case CMD_RUN_CONFIGS: if (folder) yc_term_run_configs(m->thread); break;
+    case CMD_TERM_INPUT: yc_term_input(m->thread, m->i3, m->s1, (size_t)m->i1); break;
+    case CMD_TERM_ACK: yc_term_ack(m->thread, m->i3, m->seq, m->ver); break;
+    case CMD_TERM_RESIZE: yc_term_resize(m->thread, m->i3, m->i1, m->i2); break;
+    case CMD_TERM_CLOSE: yc_term_close(m->thread, m->i3); break;
+    case CMD_FILE_OP: if (folder) yc_files_op(m->thread, m->i1, m->s1, m->s2); break;
+    case CMD_SEARCH_REPLACE: if (folder) yc_search_replace(m->thread, m->s1, m->s2, m->s3, m->i1); break;
+    case CMD_BACKUP_SAVE: if (folder) yc_backup_save(m->thread, m->s1, m->s2); break;
+    case CMD_FORMAT: if (folder && m->s1 && m->s2) yc_format(m->thread, m->seq, m->s1, m->s2); break;
+    case CMD_SAVE_FILE: if (folder && m->s2) yc_files_save(m->thread, m->s1, m->s2, (size_t)m->i1, m->s3); break;
+    case CMD_UI_STATE_SAVE: if (m->s1) { char *key = yc_window_key(m->from); yc_store_put_ui(key, m->s1); free(key); } break;   /* its window's */
+    case CMD_QUIT: if (m->from && !CORE.quitting) yc_clients_bye(); cmd_quit(); break;   /* a client's: every client goes */
+    case CMD_RAISE: yc_clients_raise(m->from, m->s1); break;
+    case CMD_PING: yc_emit(yc_msg_new(EV_PONG)); break;   /* to the client that asked */
+    case CMD_TOOLBOX: yc_toolbox_command(m); break;
+    case CMD_SETTINGS_SET: yc_settings_set(m->s1, m->s2, m->seq); break;
+    }
+}
+
+
+static bool needs_env(int kind) {
+    switch (kind) {
+    case CMD_SAVE_FILE: case CMD_BACKUP_SAVE: case CMD_UI_STATE_SAVE: case CMD_PING:
+    case CMD_RENAME_THREAD: case CMD_RUN_CONFIGS: case CMD_TERM_ACK: case CMD_QUIT: case CMD_SETTINGS_SET:
+    case CMD_REVIEWED: case CMD_SUB: case CMD_UNSUB: case CMD_HELLO: case CMD_ATTACH_IMAGE: case CMD_RAISE:   /* recorded at once; kinds that need it wait inside res.c */
+        return false;
+    default:
+        return true;
+    }
+}
+
+/* a file only its owner reads, written beside and renamed (the token, the pid) */
+static bool write_private(const char *path, const char *text) {
+    char *tmp = yc_printf("%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f != NULL;
+    if (f) {
+#ifndef _WIN32
+        chmod(tmp, 0600);
+#endif
+        ok = fputs(text, f) >= 0;
+        ok = fclose(f) == 0 && ok;
+    }
+    ok = ok && yc_rename(tmp, path);
+    if (!ok) remove(tmp);
+    free(tmp);
+    return ok;
+}
+
+/* a command, from the in-process queue or a client's connection (clients.c): handled, or kept for the environment */
+void yc_core_accept(yc_msg *m) {
+    m->next = NULL;
+    if (!ENV.up && !CORE.quitting && needs_env(m->kind)) {   /* kept for when the environment is there */
+        if (ENV.nheld >= ENV_HELD_MAX) { yc_toast(YC_T("core-busy-starting"), 2); yc_msg_free(m); return; }   /* B7: refused, said so */
+        ENV.nheld++;
+        if (ENV.held_tail) ENV.held_tail->next = m;
+        else ENV.held = m;
+        ENV.held_tail = m;
+        return;
+    }
+    if (!CORE.quitting || m->kind == CMD_QUIT) yc_core_handle(m);
+    yc_msg_free(m);
+}
+
+static void on_async(uv_async_t *a) {
+    (void)a;
+    for (yc_msg *m = yc_queue_take_all(L.in), *n; m; m = n) {
+        n = m->next;
+        yc_core_accept(m);
+    }
+}
+
+static void env_thread(void *arg) {
+    (void)arg;
+    yc_env_init();
+    yc_env_save_cache(ENV.cache);   /* V11: on this thread, not the loop's (a file written); the next start uses it */
+    uv_async_send(&ENV.ready);
+}
+
+static void env_arrived(void) {
+    ENV.up = true;
+    yc_res_invalidate((yc_rkey){ RK_AGENTS, 0, 0, NULL });   /* which agents are installed: PATH */
+    yc_res_env_ready();
+    yc_skills_catalog_refresh();
+    yc_catalog_probe_stale(false);   /* the agents with no catalog yet, or an old one: their models before a draft needs them */
+    for (yc_msg *m = ENV.held, *n; m; m = n) {   /* what waited, in order */
+        n = m->next;
+        if (!CORE.quitting) yc_core_handle(m);
+        yc_msg_free(m);
+    }
+    ENV.held = ENV.held_tail = NULL;
+    ENV.nheld = 0;
+    restart_chain();
+}
+
+/* V11: the shell answered after the kept environment was used: what depends on it again, when it differs (an agent
+ * installed since, PATH changed) */
+static void env_changed(void) {
+    yc_res_invalidate((yc_rkey){ RK_AGENTS, 0, 0, NULL });
+    yc_res_env_changed();
+    yc_skills_catalog_refresh();
+    yc_catalog_probe_stale(false);   /* (an agent installed since) */
+}
+
+static void on_env_ready(uv_async_t *a) {
+    (void)a;
+    if (ENV.joined) return;
+    uv_thread_join(&ENV.thread);
+    ENV.joined = true;
+    uv_close((uv_handle_t *)&ENV.ready, NULL);
+    if (!ENV.up) env_arrived();
+    else if (yc_env_changed()) env_changed();
+}
+
+/* ---- a core of its own process (research/ycode-core拆分设计.html 8): it stays while it has work, and for
+ * YC_CORE_LINGER after its last client went with nothing to do; then it ends ---- */
+#define YC_CORE_LINGER 600   /* seconds; YCODE_CORE_LINGER in tests */
+
+static struct { bool serving, retiring; double idle_since; double linger; } SERVE;
+
+/* a client of another build came: this core ends as soon as it has nothing to do, whoever is connected (they reconnect
+ * to a new core of their build) */
+void yc_core_retire(void) {
+    if (SERVE.retiring) return;
+    SERVE.retiring = true;
+    fprintf(stderr, "ycode core: a client of another build: retiring once idle\n");
+}
+
+/* work that must not stop when the windows go: a turn, a message waiting its turn, a limit to go on after, a
+ * question asked (it waits for its answer, however long), an agent's background task or sub-agent */
+int yc_core_work(void) {
+    int n = 0;
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        bool w = t->status == TH_RUNNING || t->status == TH_STARTING || t->pending || t->bg || t->limit_until || (t->nqueue && !t->queue_held);
+        for (int k = 0; k < t->nsubs && !w; k++) w = !t->subs[k].ended_ms;
+        n += w;
+    }
+    return n + (yc_term_busy() ? 1 : 0);
+}
+
+static bool busy(void) {
+    /* a bot's schedule that can fire keeps a core with no tray too (headless; docs/design/product/tray-resident.md) */
+    return yc_core_work() > 0 || yc_autos_resident();
+}
+
+static void check_linger(void) {
+    if (!SERVE.serving || CORE.quitting) return;
+#ifdef RCODE_HOST_ONLY
+    return;   /* 常驻服务的生命周期独立于 SSH 和网页连接。 */
+#endif
+    if (SERVE.retiring && !busy()) { fprintf(stderr, "ycode core: retired (another build's windows came)\n"); cmd_quit(); return; }
+    double now = yc_now();
+    /* the tray in process is a client for as long as the core runs: a resident core never lingers out (batch 11) */
+    if (yc_clients_count() > 0 || yc_clients_inproc() || busy()) { SERVE.idle_since = 0; return; }
+    if (!SERVE.idle_since) SERVE.idle_since = now;
+    if (now - SERVE.idle_since >= SERVE.linger) {
+        fprintf(stderr, "ycode core: no client and nothing to do for %.0f s: ending\n", SERVE.linger);
+        cmd_quit();
+    }
+}
+
+static void client_gone(void) { SERVE.idle_since = 0; check_linger(); }
+
+/* ---- J52: a request nobody is there to answer (a thread another drives, a run an automation started): refused after
+ * agents.unattendedAsk minutes (YCODE_UNATTENDED_SECS in tests), the agent told why and what to do, the conversation and
+ * the run saying so. The person's own threads wait for them as before ---- */
+#define UNATTENDED_SCAN 64   /* the last items looked at for requests (they are the turn's, at its end) */
+static bool unattended(const yc_thread *t) {
+    return t->driven > 0 || t->turn_from == YC_FROM_AUTO || t->turn_from == YC_FROM_CHANNEL || yc_autos_chain_bot(t, NULL);   /* (J51: a run's turns its reports woke) */
+}
+
+void yc_queue_hold(yc_thread *t) { if (!t->queue_held) { t->queue_held = true; queue_emit(t); } }
+
+/* J51: a request in an unattended run whose bot (or automation) has auto mode on, within its cap: allowed once, by ycode,
+ * said on its card; not one on the bot's "still ask" list, not a question (no "allow" to choose) */
+bool yc_permission_auto(yc_thread *t, yc_item *it) {
+    bool on = false;
+    int64_t bot = yc_autos_chain_bot(t, &on);
+    if (!bot || !on || !it->token) return false;
+    const char *opt = NULL;
+    yyjson_doc *d = it->input ? yyjson_read(it->input, strlen(it->input), 0) : NULL;
+    size_t i, n;
+    yyjson_val *o;
+    yyjson_arr_foreach(yyjson_doc_get_root(d), i, n, o) if (yc_jstr(o, "kind") && !strcmp(yc_jstr(o, "kind"), "allow_once")) { opt = yc_jstr(o, "optionId"); break; }
+    char *option = yc_strdup(opt);
+    yyjson_doc_free(d);
+    if (!option) return false;
+    char *words = yc_printf("%s %.*s", it->title ? it->title : "", (int)(it->text.p ? yc_utf8_cut(it->text.p, it->text.len, 4096) : 0), it->text.p ? it->text.p : "");
+    bool ask = yc_bot_still_ask(bot, words);
+    free(words);
+    if (ask) { free(option); return false; }
+    int seq = it->seq;
+    cmd_permission(t, seq, option);
+    free(option);
+    yc_item *x = yc_item_get(t, seq);
+    if (x) { yc_replace(&x->output, YC_T("core-auto-approved")); yc_item_emit(t, x); yc_item_save(t, x); }
+    yc_autos_approved(t);
+    return true;
+}
+static double unattended_secs(void) {
+    const char *e = getenv("YCODE_UNATTENDED_SECS");
+    if (e && atof(e) > 0) return atof(e);
+    int m = yc_setting_int("agents.unattendedAsk", 30);
+    return (m < 1 ? 1 : m > 1440 ? 1440 : m) * 60.0;
+}
+
+static void refuse_unanswered(yc_thread *t, yc_item *it, double secs) {
+    const char *opt = NULL;   /* its "reject once" (or "reject always"); none: cancelled */
+    yyjson_doc *d = it->input ? yyjson_read(it->input, strlen(it->input), 0) : NULL;
+    size_t i, n;
+    yyjson_val *o;
+    yyjson_arr_foreach(yyjson_doc_get_root(d), i, n, o) {
+        const char *k = yc_jstr(o, "kind");
+        if (k && !strcmp(k, "reject_once")) { opt = yc_jstr(o, "optionId"); break; }
+        if (k && !strcmp(k, "reject_always") && !opt) opt = yc_jstr(o, "optionId");
+    }
+    char *option = yc_strdup(opt);
+    yyjson_doc_free(d);
+    int mins = (int)(secs / 60 + 0.5);
+    char *why = yc_printf("Nobody answered within %d minute%s (nobody is at this thread: it is driven by another, or an automation's). "
+                          "Do it another way that needs no approval, or end your turn and say what you need.", mins < 1 ? 1 : mins, mins == 1 ? "" : "s");
+    yc_answer_reason = why;
+    cmd_permission(t, it->seq, option);
+    yc_answer_reason = NULL;
+    if (strcmp(t->driver->id, "claude") && turn_runs(t)) cmd_message(t, why, NULL, true);   /* (Claude has it in its "deny": the others told after) */
+    char m[16];
+    yc_snprintf(m, sizeof m, "%d", mins < 1 ? 1 : mins);
+    char *note = yc_t("core-unattended-refused", m, NULL);
+    yc_add_note(t, IT_INFO, note);
+    yc_autos_note(t, note);
+    free(note);
+    free(why);
+    free(option);
+}
+
+static void check_unattended(void) {
+    double now = yc_now(), secs = -1;
+    for (yc_thread *t = CORE.threads; t; t = t->next) {
+        if (!t->pending || !t->loaded || !unattended(t)) continue;
+        if (secs < 0) secs = unattended_secs();
+        for (int i = t->nitems - 1; i >= 0 && i >= t->nitems - UNATTENDED_SCAN; i--) {
+            yc_item *it = &t->items[i];
+            if (it->kind == IT_PERMISSION && !it->resolved && it->token && it->asked_at > 0 && now - it->asked_at >= secs) { refuse_unanswered(t, it, secs); break; }
+        }
+    }
+}
+
+static void prune_background(void) {   /* the background tasks just ended, past showing: their state freed */
+    for (yc_thread *t = CORE.threads; t; t = t->next) if (t->bgs) yc_bg_prune(t);
+}
+
+static void on_flush(uv_timer_t *h) { (void)h; yc_flush_all(); prune_background(); check_stops(); check_limits(); check_unattended(); check_snoozes(); check_hibernation(); yc_autos_tick(); yc_storage_tick(); check_linger(); yc_clients_tick(); }
+
+/* ---- startup: load the database and show it ---- */
+
+static void load_project(void *u, const yc_project_row *r) {
+    (void)u;
+    const char *name = r->name;
+    yc_project *p = calloc(1, sizeof *p);
+    if (!p) abort();
+    p->id = r->id;
+    p->sort_order = r->sort_order;
+    p->icon = yc_strdup(r->icon);
+    p->path = folder_path(r->path);   /* added before paths were trimmed: "b/" shows as "b" */
+    p->name = name && *name && name[strlen(name) - 1] != '/' ? yc_strdup(name) : yc_strdup(yc_basename(p->path));
+    yc_project **pp = &CORE.projects;
+    while (*pp) pp = &(*pp)->next;
+    *pp = p;
+}
+
+/* a thread's row: its counts, not its items (read when needed, state.c) */
+static void load_thread(void *u, const yc_thread_row *r) {
+    (void)u;
+    yc_thread *t = yc_thread_alloc(r->id, r->project);
+    t->updated = r->updated;
+    t->seen_turn = r->seen_turn;
+    if (!r->turn_open && r->final_reply) t->turn_result = YC_TURN_COMPLETE;
+    t->fork = r->fork;
+    t->fork.title = yc_strdup(r->fork.title);
+    t->title = yc_strdup(r->title ? r->title : "Thread");
+    t->title[yc_utf8_trim(t->title, strlen(t->title))] = 0;   /* one cut inside a character before 2026-12-07 (saved again with the thread) */
+    t->agent = yc_strdup(r->agent ? r->agent : "omp");
+    t->session = yc_strdup(r->session);
+    t->branch = yc_strdup(r->branch);
+    t->worktree = yc_path_fwd_dup(r->worktree);   /* (Windows: made with "\\" before 2026-12-08) */
+    t->turn = r->turns;
+    t->total_items = r->items;
+    t->last_seq = r->last_seq;
+    t->next_seq = r->last_seq + 1;
+    yc_review_get(r->review, &t->review);
+    if (t->review.turn && *yc_review_list(r->review)) t->review_list = yc_strdup(yc_review_list(r->review));
+    t->usage = yc_strdup(r->usage);
+    t->parent = r->parent;
+    t->parent_seq = r->parent_seq;
+    yyjson_doc *qd = r->queue ? yyjson_read(r->queue, strlen(r->queue), 0) : NULL;   /* what waited: held after a restart */
+    size_t qi, qn;
+    yyjson_val *q;
+    yyjson_arr_foreach(yyjson_doc_get_root(qd), qi, qn, q) {
+        if (t->nqueue == YC_QUEUE || !yc_jstr(q, "text")) continue;
+        t->queue[t->nqueue].id = ++t->queue_ids;
+        t->queue[t->nqueue].text = yc_strdup(yc_jstr(q, "text"));
+        t->queue[t->nqueue].files = yc_strdup(yc_jstr(q, "files"));
+        t->queue[t->nqueue].cards = yc_strdup(yc_jstr(q, "cards"));   /* J60 */
+        t->queue[t->nqueue].reports = (int)yyjson_get_int(yyjson_obj_get(q, "reports"));
+        t->nqueue++;
+    }
+    yyjson_doc_free(qd);
+    t->turn_open = r->turn_open;   /* J50: not 0, cut off when the app went (restart_chain) */
+    t->queue_held = t->nqueue > 0 && (r->queue_held || r->turn_open);   /* J50: only when the person stopped it, it failed, or it was cut off */
+    t->report_quiet = r->report_quiet;   /* J56 */
+    t->driven_turns = r->driven_turns;
+    t->cap_wait = r->cap_wait;
+    t->chain_saved = -1;
+    t->taken = r->taken;   /* J53 */
+    t->spent = t->turn_spent = YC_SPENT_NONE;   /* J54: its row's "in out cache_read cache_write usd" */
+    if (r->spent) {
+        long long a = 0, b = 0, c = 0, d = 0;
+        double usd = -1;
+        if (sscanf(r->spent, "%lld %lld %lld %lld %lf", &a, &b, &c, &d, &usd) >= 4 && a >= 0 && b >= 0 && c >= 0 && d >= 0)
+            t->spent = (yc_spent){ a, b, c, d, usd };
+    }
+    t->pinned = r->pinned;
+    t->archived = r->archived;
+    t->snooze_until = r->snooze_until;
+    t->handoff_turn = r->handoff;
+    t->handoff_from = r->handoff_from;
+    t->parked = yc_strdup(r->parked);
+    t->refs_ns = yc_strdup(r->refs_ns);
+    t->origin = r->origin;
+    t->resume_at = yc_strdup(r->resume_at);
+    t->limit_until = r->limit_until;
+    t->limit_item = r->limit_item;
+    if (r->role && *r->role) t->role = yc_strdup(r->role);
+    t->driven = r->driven;   /* (a role deleted since: its id kept, "a deleted role") */
+    if (r->agent_next && *r->agent_next) {   /* "agent \t model" */
+        const char *tab = strchr(r->agent_next, '\t');   /* (then "\t choices" since 2026-12-04) */
+        t->agent_next = tab ? yc_strndup(r->agent_next, (size_t)(tab - r->agent_next)) : yc_strdup(r->agent_next);
+        const char *tab2 = tab ? strchr(tab + 1, '\t') : NULL;
+        if (tab && tab[1] && tab[1] != '\t') t->agent_next_model = tab2 ? yc_strndup(tab + 1, (size_t)(tab2 - tab - 1)) : yc_strdup(tab + 1);
+        if (tab2 && tab2[1] == '{' && strlen(tab2 + 1) < 4096) t->agent_next_config = yc_strdup(tab2 + 1);
+    }
+    t->wt_base = yc_strdup(r->worktree_base);
+    t->wt_id = r->worktree_id;
+    t->wt_state = r->worktree_id ? r->worktree_state : YC_WT_NONE;
+    if (r->want_config && *r->want_config == '{' && strlen(r->want_config) < 4096) t->want_config = yc_strdup(r->want_config);
+    if (r->config_now && *r->config_now == '{' && strlen(r->config_now) < 4096) t->config_now = yc_strdup(r->config_now);
+    t->loaded = false;
+    const yc_agent *a = yc_agent_find(t->agent);
+    t->driver = a ? a->driver : &YC_DRIVER_ACP;
+    yc_thread **pp = &CORE.threads;
+    while (*pp) pp = &(*pp)->next;
+    *pp = t;
+}
+
+static void core_main(void *arg) {
+    yc_sched_set_loop_thread();   /* the loop runs here (in process its handles were made on the UI's thread) */
+    yc_run_forbid_here();   /* the loop never waits on a command: they go on the pool (a debug build asserts) */
+    yc_env_prepare();
+    CORE.data_dir = yc_data_dir();
+    yc_mkdirs(CORE.data_dir);
+    /* V11: the environment of the last run first (no wait of 1-5 s for the shell), the shell asked as always meanwhile */
+    ENV.cache = yc_printf("%s/env.cache", CORE.data_dir);
+    ENV.cached = !getenv("YCODE_NO_ENV_CACHE") && yc_env_load_cache(ENV.cache);
+    uv_async_init(&CORE.loop, &ENV.ready, on_env_ready);
+    ENV.apart = uv_thread_create(&ENV.thread, env_thread, NULL) == 0;
+    if (!ENV.apart) { yc_env_init(); yc_env_save_cache(ENV.cache); ENV.joined = true; uv_close((uv_handle_t *)&ENV.ready, NULL); }
+    yc_install_id();   /* read (or made) now, before the loop runs: the refs of new threads are under it */
+    yc_agents_load();
+    yc_roles_load();   /* batch 8 */
+    yc_skills_sweep();   /* J31: what an install left half done */
+    yc_skills_off_load();   /* J32 */
+    yc_skills_catalog_refresh();   /* J32, J33 (again when the login shell's environment came: its agents. HOME is
+                                     * yc_home_dir's, never the captured one: that is still being written here) */
+    yc_mcp_lib_load();   /* step 5: ycode's MCP library */
+    char *db = yc_printf("%s/state.sqlite", CORE.data_dir);
+    if (!yc_store_open(db)) yc_toast(yc_store_newer() ? YC_T("core-db-newer") : YC_T("core-db-failed"), 2);
+    yc_agent_opts_load();
+    yc_catalog_load();
+
+    free(db);
+    yc_store_load(&(yc_store_load_cb){ load_project, load_thread }, NULL);
+    yc_mcp_own_refresh();   /* J43: Claude's own servers, for sessions that turn some off */
+    yc_bots_load();
+    yc_memory_load();
+    yc_autos_load();
+    yc_themes_start();   /* S6: <data>/themes made and watched */
+    yc_syntaxes_start();   /* Y4: <data>/syntaxes made and watched, the core's language set built */
+    yc_wt_startup();   /* worktrees the last run left half made: rolled back */
+    /* B9. The next one is read after the pruning: it deletes t's children (never t), and one of them may be next */
+    for (yc_thread *t = CORE.threads; t; t = t->next) if (!t->parent) yc_prune_children(t->id);
+    yc_attach_sweep();
+    yc_provider_sweep();
+    yc_update_start();   /* the in-app update: its first check a minute from now */
+    yc_meta_start();   /* models.dev's table from the cache (and a fetch when there is none or it is a week old) */
+    yc_usage_start();  /* batch 13: the usage statistics' index, a first look a little later */
+    yc_quota_start();  /* batch 13: the quotas' last answers, a timer for the ones shown */
+    yc_settings_load();
+    yc_toolbox_start();
+    fts_backfill_start();   /* F3: the conversations of before the search, indexed a few at a time */
+    yc_purge_kick();        /* C7: what the last run left deleted */
+    if (!ENV.apart || ENV.cached) env_arrived();   /* a client's first view is sent when it says hello (yc_greet) */
+    uv_run(&CORE.loop, UV_RUN_DEFAULT);   /* commands that need the environment wait for it there (on_env_ready) */
+    uv_run(&CORE.loop, UV_RUN_DEFAULT);   /* agents and shells finish exiting */
+    free(ENV.cache);   /* (its thread joined: at quitting, or when it answered) */
+    ENV.cache = NULL;
+    yc_update_at_exit();   /* a downloaded update put in place (by a process of its own) now that the core is done */
+    yc_remote_shutdown();
+    yc_store_close();
+    yc_settings_free();
+    yc_autos_free();
+    yc_bots_free();
+}
+
+/* a thread as a client first sees it (its first view, or its project taken back) */
+static void emit_thread_all(yc_thread *t) {
+    yc_emit_thread(t);
+    yc_emit_summary(t);   /* its items wait until the client looks at it (RK_ITEMS) */
+    yc_emit_usage(t);
+    if (t->nqueue) queue_emit(t);
+    if (t->pinned || t->archived || t->snooze_until || t->parked) marks_emit(t);
+    if (t->wt_state != YC_WT_NONE && t->wt_state != YC_WT_READY) yc_emit_worktree(t);
+    if (t->agent_next) agent_next_emit(t);
+    yc_emit_checkpoints(t);
+}
+
+/* A client's first view (research/ycode-core拆分设计.html 5.3), to it alone: settings (its language and theme from its
+ * first frame), the projects, each thread with its summary, usage, queue, marks and turns, its window's state (by
+ * its name: "local", or none, is the window's of before), then EV_HELLO with the epoch and its id. All in memory. */
+void yc_greet(uint32_t client, const char *name) {
+    if (yc_remote_hello(client)) return;
+#ifdef RCODE_C99_TOOLS
+    if (name && !strncmp(name,"tool:",5)) {
+        yc_msg *hello=yc_msg_new(EV_HELLO);
+        hello->to=yc_client_bit(client);
+        hello->i1=YC_PROTO_VERSION;
+        hello->i2=(int)client;
+        hello->ver=yc_res_epoch();
+        yc_emit(hello);
+        yc_toolbox_connect(client,name+5);
+        return;
+    }
+#endif
+    yc_route_only(yc_client_bit(client));
+    yc_settings_emit();
+    for (yc_project *p = CORE.projects; p; p = p->next) yc_emit_project(p);
+    yc_projsum_all();   /* their summaries, to it */
+    yc_bots_emit();
+    for (yc_thread *t = CORE.threads; t; t = t->next)
+        if (!t->parent) emit_thread_all(t);   /* B9: a sub-agent's conversation goes when its parent's items are looked at (yc_items_sub) */
+    (void)name;
+    char *key = yc_window_key(client);
+    char *ui_state = yc_store_get_ui(key);
+    free(key);
+    if (ui_state) {
+        yc_msg *u = yc_msg_new(EV_UI_STATE);
+        u->s1 = ui_state;
+        yc_emit(u);
+    }
+    yc_msg *h = yc_msg_new(EV_HELLO);
+    h->i1 = YC_PROTO_VERSION;
+    h->ver = yc_res_epoch();
+    h->i2 = (int)client;
+    h->i3 = (int)(yc_clients_alone_for() + 0.999);   /* it ran with no window before this one (EV_HELLO's i3) */
+    yc_emit(h);
+    yc_route_only(0);
+    if (!yc_remote_active(client) && (!name || strcmp(name, "raise"))) yc_toolbox_window(client, true);
+}
+
+/* the loop and what runs on it, before its thread (in process) or this one (a core process) runs it */
+static void core_setup(void) {
+    L.in = yc_queue_new();
+    uv_mutex_init(&L.lock);
+    yc_core_out = yc_queue_new();
+    uv_loop_init(&CORE.loop);
+    yc_sched_init(&CORE.loop);
+    yc_res_init();
+    yc_wire_on();   /* read YCODE_WIRE once, before the threads that ask */   /* before anything reaches the pool: it sets the pool's size */
+    uv_async_init(&CORE.loop, &L.async, on_async);
+    uv_timer_init(&CORE.loop, &queue_timer);
+    uv_timer_init(&CORE.loop, &throttle_timer);
+    uv_timer_init(&CORE.loop, &L.flush);
+    uv_timer_start(&L.flush, on_flush, 1000, 1000);
+    yc_projsum_init(&CORE.loop);   /* batch 14 D1: the projects' summaries, counted again at a turn's end */
+    yc_appends_init(&CORE.loop);   /* K1: streamed text as one EV_APPEND a thread a loop turn */
+    yc_mcp_start();   /* the agents' tools (core/mcp/mcp.c): a port of this computer only */
+}
+
+static bool inproc_start(yc_wake_fn wake) {
+    yc_core_wake = wake;
+    core_setup();
+    uv_thread_create(&L.thread, core_main, NULL);
+    return true;
+}
+
+static void inproc_send(yc_msg *cmd) {
+    if (!cmd->from) cmd->from = 1;   /* in process: the one client (in the resident process: the tray, also 1) */
+    if (yc_wire_on()) cmd = yc_wire_roundtrip(cmd);   /* YCODE_WIRE: every message as bytes and back */
+    uv_mutex_lock(&L.lock);
+    if (L.closed) yc_msg_free(cmd);   /* the core has quit: nobody takes it */
+    else { yc_queue_push(L.in, cmd); uv_async_send(&L.async); }
+    uv_mutex_unlock(&L.lock);
+}
+
+static yc_msg *inproc_take(void) { return yc_queue_take_all(yc_core_out); }
+
+static void inproc_stats(yc_queue_stats *events, yc_queue_stats *commands) {
+    if (events) yc_queue_get_stats(yc_core_out, events);
+    if (commands) yc_queue_get_stats(L.in, commands);
+}
+
+static void inproc_stop(void) {
+    inproc_send(yc_msg_new(CMD_QUIT));
+    uv_thread_join(&L.thread);
+}
+
+static int inproc_state(void) { return YC_LINK_LOCAL; }
+
+const yc_link_impl YC_LINK_INPROC = { inproc_start, NULL, inproc_stop, inproc_send, inproc_take, inproc_stats, inproc_state, NULL };
+
+/* `ycode --core`: the core as a process of its own (research/ycode-core拆分设计.html 9). The data folder's lock first
+ * (another core has it: exit 3, the window connects to that one); then the token and pid files, the endpoint, and the
+ * core as in process. 0 ready; else the exit status. with_inproc: the tray is a client in process too (batch 11). */
+static int serve_prepare(bool with_inproc) {
+    char *dir = yc_data_dir(), *run = yc_printf("%s/run", dir);
+    yc_mkdirs(run);
+    char *lock = yc_printf("%s/core.lock", run);
+    if (!yc_lock_take(lock)) { fprintf(stderr, "ycode core: another core has %s\n", dir); return 3; }
+    unsigned char r[32];
+    char tok[65];
+    if (uv_random(NULL, NULL, r, sizeof r, 0, NULL) != 0) { fprintf(stderr, "ycode core: no randomness for its token\n"); return 1; }
+    for (int i = 0; i < 32; i++) yc_snprintf(tok + i * 2, 3, "%02x", r[i]);
+    char *tpath = yc_printf("%s/core.token", run), *ppath = yc_printf("%s/core.pid", run);
+    char pid[32];
+    yc_snprintf(pid, sizeof pid, "%lld\n", (long long)yc_self_pid());
+    if (!write_private(tpath, tok) || !write_private(ppath, pid)) { fprintf(stderr, "ycode core: %s not writable\n", run); return 1; }
+    const char *lg = getenv("YCODE_CORE_LINGER");
+    SERVE.linger = lg && *lg ? atof(lg) : YC_CORE_LINGER;
+    SERVE.serving = true;
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);   /* a client gone mid-write: an error from the write, not the end of the core */
+    signal(SIGHUP, SIG_IGN);
+#endif
+    core_setup();   /* (yc_core_out: the tray's events in the resident process; else unused, kept for the code that counts it) */
+    char *endpoint = yc_core_endpoint(dir);
+    if (!yc_clients_listen(&CORE.loop, endpoint, tok, client_gone, with_inproc)) { fprintf(stderr, "ycode core: cannot listen on %s\n", endpoint); return 1; }
+    fprintf(stderr, "ycode core: pid %s on %s%s\n", pid, endpoint, with_inproc ? " (with the tray)" : "");
+    free(endpoint); free(tpath); free(ppath); free(lock); free(run); free(dir);
+    return 0;
+}
+
+/* returns when it ends (complete quit, or lingering out) */
+int yc_core_serve(void) {
+    int rc = serve_prepare(false);
+    if (rc) return rc;
+    core_main(NULL);
+    return 0;
+}
+
+/* ---- the resident process (batch 11, docs/design/product/tray-resident.md): the core serving on a thread of its own
+ * (its loop as in process), the tray on the main thread a client in process (YC_LINK_RESIDENT). The core ending, for
+ * whatever reason (a complete quit, an update retiring it), is told to the tray as EV_LINK down: it ends too. ---- */
+static int resident_rc;
+
+static void resident_main(void *arg) {
+    core_main(arg);
+    yc_msg *m = yc_msg_new(EV_LINK);
+    m->i1 = YC_LINK_DOWN;
+    if (yc_queue_push(yc_core_out, m) && yc_core_wake) yc_core_wake();
+}
+
+static bool resident_start(yc_wake_fn wake) {
+    yc_core_wake = wake;
+    resident_rc = serve_prepare(true);
+    if (resident_rc) return false;
+    uv_thread_create(&L.thread, resident_main, NULL);
+    return true;
+}
+
+int yc_core_resident_status(void) { return resident_rc; }
+
+const yc_link_impl YC_LINK_RESIDENT = { resident_start, NULL, inproc_stop, inproc_send, inproc_take, inproc_stats, inproc_state, NULL };
+
+/* J11: in a turn where the person named roles, the agent's start_thread for one of them is answered here (allowed),
+ * once per role named; the setting agents.namedNoAsk (on). ycode answering by the person's setting, not a mode of
+ * the agent's (shown as answered). Seen by the request's input: a JSON object with "task" and a "role" named (Claude
+ * gives the tool's input; Codex's MCP elicitation does not: asked as before) */
+bool yc_permission_named(yc_thread *t, yc_item *it) {
+    if (!t->nnamed || !yc_setting_bool("agents.namedNoAsk", true) || !it->text.p) return false;
+    const char *json = strchr(it->text.p, '{');
+    yyjson_doc *d = json ? yyjson_read(json, strlen(json), 0) : NULL;
+    yyjson_val *o = yyjson_doc_get_root(d);
+    const char *role = yyjson_get_str(yyjson_obj_get(o, "role"));
+    bool task = yyjson_is_str(yyjson_obj_get(o, "task"));
+    int k = -1;
+    for (int i = 0; role && task && i < t->nnamed; i++) if (!strcmp(t->named[i], role) && !(t->named_used & (1u << i))) k = i;
+    yyjson_doc_free(d);
+    if (k < 0) return false;
+    yyjson_doc *od = it->input ? yyjson_read(it->input, strlen(it->input), 0) : NULL;   /* its "allow once" */
+    const char *allow = NULL;
+    size_t i, n;
+    yyjson_val *x;
+    yyjson_arr_foreach(yyjson_doc_get_root(od), i, n, x) if (!allow && yc_jstr(x, "kind") && !strcmp(yc_jstr(x, "kind"), "allow_once")) allow = yc_jstr(x, "optionId");
+    char *opt = allow ? yc_strdup(allow) : NULL;
+    yyjson_doc_free(od);
+    if (!opt) return false;
+    t->named_used |= 1u << k;
+    cmd_permission(t, it->seq, opt);
+    free(opt);
+    return true;
+}

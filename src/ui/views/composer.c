@@ -1,0 +1,1578 @@
+/* 输入框支持附件和 @ 引用，底部显示模型、权限和执行者的其他选项。 */
+#include "ui/ui_internal.h"
+#include "ui/views/composer_picker.h"
+#include "base/util.h"   /* (strncasecmp under MSVC) */
+#include "text/fuzzy.h"
+#include "ui/res.h"
+#include "proto/link.h"
+#include "ui/look/brandicons.h"
+#include <cui/cui_app.h>
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <yyjson.h>
+
+#define MENTION_MAX 8
+
+/* ---- attachments ---- */
+
+#define ATTACH_MAX 16   /* a message's files; one more (dropped, picked, pasted) is refused with a note */
+#define QUOTES_MAX 8    /* a message's quotes; one more is refused with a note */
+#define INSERT_MAX 256  /* placeholders waiting to go in at the caret (16 of "[Image 99] "); past it the picture comes without one */
+
+static bool picture_file(const char *path);
+
+/* A picture gets a number and its placeholder ("[Image 3]") in the text, at the caret: one piece there (cui's atoms), so the
+ * message can say which picture it means; the same name goes just before the picture to the agent (the files JSON's
+ * label). Taking the placeholder out of the text takes the picture away, and the chip's x takes the placeholder with it.
+ * Numbers go on in the thread (not reused while it runs), so an earlier message's [Image 1] stays its own. */
+static void attach_tok(ui_thread *t, const char *path, const char *tok) {
+    for (int i = 0; i < t->nattach; i++) if (!strcmp(t->attach[i], path)) return;
+    if (t->nattach >= ATTACH_MAX) { yc_replace(&M.toast_text, TR(composer_attach_full)); M.toast_tone = 2; return; }
+    t->attach = realloc(t->attach, sizeof(char *) * (size_t)(t->nattach + 1));
+    t->attach_tok = realloc(t->attach_tok, sizeof(char *) * (size_t)(t->nattach + 1));
+    if (!t->attach || !t->attach_tok) abort();
+    t->attach_tok[t->nattach] = tok ? yc_strdup(tok) : NULL;
+    t->attach[t->nattach++] = yc_strdup(path);
+}
+
+static void attach(ui_thread *t, const char *path) {
+    for (int i = 0; i < t->nattach; i++) if (!strcmp(t->attach[i], path)) return;
+    if (!picture_file(path) || t->nattach >= ATTACH_MAX) { attach_tok(t, path, NULL); return; }
+    if (!t->attach_next)   /* the first in this run: past the numbers its loaded messages used */
+        for (int k = 0; k < t->nitems; k++) {
+            const char *in = t->items[k].kind == IT_USER ? t->items[k].input : NULL;
+            for (const char *l = in ? strstr(in, "\"label\"") : NULL; l; l = strstr(l + 7, "\"label\"")) {
+                const char *dig = l + 7 + strcspn(l + 7, "0123456789\"}");
+                if (*dig >= '0' && *dig <= '9' && atoi(dig) > t->attach_next) t->attach_next = atoi(dig);
+            }
+        }
+    char tok[48];
+    TRF(tok, sizeof tok, composer_image_token, TN("n", ++t->attach_next));
+    size_t have = t->insert ? strlen(t->insert) : 0;
+    if (have + strlen(tok) + 2 > INSERT_MAX) { attach_tok(t, path, NULL); return; }
+    attach_tok(t, path, tok);
+    char *ins = yc_printf("%s%s%s", t->insert ? t->insert : "", have ? " " : "", tok);
+    free(t->insert);
+    t->insert = ins;
+}
+
+/* a message's files back in the composer (edit it again): a picture's label is its placeholder, in the text already */
+bool ui_composer_attach_json(ui_thread *t, const char *files_json) {
+    if (!files_json) return true;
+    int before = t->nattach;
+    yyjson_doc *d = yyjson_read(files_json, strlen(files_json), 0);
+    size_t i, n;
+    yyjson_val *x;
+    yyjson_arr_foreach(yyjson_doc_get_root(d), i, n, x) {
+        const char *path = yyjson_is_str(x) ? yyjson_get_str(x) : yyjson_is_obj(x) ? yyjson_get_str(yyjson_obj_get(x, "path")) : NULL;
+        const char *label = yyjson_is_obj(x) ? yyjson_get_str(yyjson_obj_get(x, "label")) : NULL;
+        if (!path) continue;
+        if (label && strstr(ui_draft(t), label)) {
+            attach_tok(t, path, label);
+            const char *dig = label + strcspn(label, "0123456789");
+            if (atoi(dig) > t->attach_next) t->attach_next = atoi(dig);
+        } else attach_tok(t, path, NULL);
+    }
+    bool complete = yyjson_is_arr(yyjson_doc_get_root(d)) &&
+                    (size_t)(t->nattach - before) == yyjson_arr_size(yyjson_doc_get_root(d));
+    yyjson_doc_free(d);
+    return complete;
+}
+
+static void detach(ui_thread *t, int i) {
+    if (i < 0 || i >= t->nattach) return;
+    free(t->attach[i]);
+    free(t->attach_tok[i]);
+    memmove(&t->attach[i], &t->attach[i + 1], sizeof(char *) * (size_t)(t->nattach - i - 1));
+    memmove(&t->attach_tok[i], &t->attach_tok[i + 1], sizeof(char *) * (size_t)(t->nattach - i - 1));
+    t->nattach--;
+}
+
+static void detach_all(ui_thread *t) {
+    while (t->nattach) detach(t, 0);
+    free(t->insert);
+    t->insert = NULL;
+}
+
+/* 退出队列前先恢复整条消息，部分附件无法恢复时保留队列原件。 */
+bool ui_composer_edit_queued(cui_ctx *ui, ui_thread *t, const struct ui_queued *q) {
+    if (ui_draft_has(t) || t->nattach || t->nquotes || t->insert || *cui_preedit_text(ui, NULL)) {
+        kit_toast(ui, TR(chat_queue_edit_busy), 2);
+        return false;
+    }
+    if (strlen(q->text) >= UI_DRAFT_CAP) {
+        kit_toast(ui, TR(chat_queue_edit_long), 2);
+        return false;
+    }
+    yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "%s", q->text);
+    if (!ui_composer_attach_json(t, q->files)) {
+        ui_draft(t)[0] = 0;
+        detach_all(t);
+        kit_toast(ui, TR(chat_queue_edit_files), 2);
+        return false;
+    }
+    t->want_focus = t->caret_end = true;
+    return true;
+}
+
+/* the chip's x: its placeholder out of the text too (and one space beside it) */
+static void remove_attachment(ui_thread *t, int i) {
+    if (i < 0 || i >= t->nattach) return;
+    char *d = ui_draft(t), *at = t->attach_tok[i] ? strstr(d, t->attach_tok[i]) : NULL;
+    if (at) {
+        size_t n = strlen(t->attach_tok[i]);
+        if (at[n] == ' ') n++;
+        else if (at > d && at[-1] == ' ') { at--; n++; }
+        memmove(at, at + n, strlen(at + n) + 1);
+    }
+    detach(t, i);
+}
+
+/* the text edited: a picture whose placeholder is gone is taken away */
+static void drop_untold(ui_thread *t) {
+    for (int i = t->nattach - 1; i >= 0; i--)
+        if (t->attach_tok[i] && !strstr(ui_draft(t), t->attach_tok[i])) detach(t, i);
+}
+
+static char *attachments_json(ui_thread *t) {
+    if (!t->nattach) return NULL;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *arr = yyjson_mut_arr(d);
+    for (int i = 0; i < t->nattach; i++) {
+        if (!t->attach_tok[i]) { yyjson_mut_arr_add_strcpy(d, arr, t->attach[i]); continue; }
+        yyjson_mut_val *o = yyjson_mut_obj(d);   /* a picture: its placeholder goes with it */
+        yyjson_mut_obj_add_strcpy(d, o, "path", t->attach[i]);
+        yyjson_mut_obj_add_strcpy(d, o, "label", t->attach_tok[i]);
+        yyjson_mut_arr_append(arr, o);
+    }
+    yyjson_mut_doc_set_root(d, arr);
+    char *json = yyjson_mut_write(d, 0, NULL);
+    yyjson_mut_doc_free(d);
+    return json;
+}
+
+/* ---- quotes (t3code's "Cite"): a passage selected in the conversation, a chip over the text (where it is from, its first
+ * words; the whole as its tip, a click goes to it), sent before the message as a header line and "> " lines ---- */
+void ui_composer_add_quote(ui_thread *t, const char *text, int seq, int turn) {
+    if (!text || !*text) return;
+    if (t->nquotes >= QUOTES_MAX) { yc_replace(&M.toast_text, TR(composer_quotes_full)); M.toast_tone = 2; return; }
+    t->quotes = realloc(t->quotes, sizeof *t->quotes * (size_t)(t->nquotes + 1));
+    if (!t->quotes) abort();
+    t->quotes[t->nquotes++] = (ui_quote){ yc_strdup(text), seq, turn };
+    t->want_focus = true;
+}
+
+static void unquote(ui_thread *t, int i) {
+    if (i < 0 || i >= t->nquotes) return;
+    free(t->quotes[i].text);
+    memmove(&t->quotes[i], &t->quotes[i + 1], sizeof *t->quotes * (size_t)(t->nquotes - i - 1));
+    t->nquotes--;
+}
+
+static void unquote_all(ui_thread *t) { while (t->nquotes) unquote(t, 0); }
+
+void ui_composer_reply(ui_thread *t, const ui_item *item, int turn) {
+    if (t->nquotes && t->quotes[0].reply) unquote(t, 0);
+    int n = t->nquotes;
+    ui_composer_add_quote(t, item->text.p, item->seq, turn);
+    if (t->nquotes == n) return;
+    /* 沿用引用的正文快照、暂存和发送流程。其余引用的相对顺序不变。 */
+    ui_quote reply = t->quotes[n];
+    reply.reply = true;
+    memmove(t->quotes + 1, t->quotes, n * sizeof *t->quotes);
+    t->quotes[0] = reply;
+}
+
+/* what goes to the agent: each quote (its header, its lines as "> "), a blank line, then the text */
+static char *outgoing(ui_thread *t, const char *text) {
+    if (!t->nquotes) return yc_strdup(text);
+    yc_buf b = { 0 };
+    for (int q = 0; q < t->nquotes; q++) {
+        char head[96];
+        if (t->quotes[q].reply) TRF(head, sizeof head, chat_reply_header, TN("n", t->quotes[q].turn));
+        else if (t->quotes[q].source) yc_snprintf(head, sizeof head, "%s", TR(chat_side_quoted));
+        else TRF(head, sizeof head, composer_quote_header, TN("n", t->quotes[q].turn));
+        yc_buf_puts(&b, head);
+        yc_buf_puts(&b, "\n");
+        for (const char *p = t->quotes[q].text; *p;) {
+            size_t n = strcspn(p, "\n");
+            yc_buf_puts(&b, "> ");
+            yc_buf_append(&b, p, n);
+            yc_buf_puts(&b, "\n");
+            p += n;
+            if (*p == '\n') p++;
+        }
+        yc_buf_puts(&b, "\n");
+    }
+    yc_buf_puts(&b, text);
+    return yc_buf_take(&b);
+}
+
+char *ui_composer_outgoing(ui_thread *t) { return outgoing(t, ui_draft(t)); }
+
+void ui_fork_payload(ui_thread *t, yc_msg *m, const char *question) {
+    t->fork_draft = ui_composer_outgoing(t);
+    m->s2 = attachments_json(t);
+    if (*question) {
+        m->s1 = outgoing(t, question);
+        m->s3 = ui_named_in(question);
+    }
+}
+
+/* 只清理已确认的那一版。等待期间新输入的文字、引用和附件都保留。 */
+void ui_fork_consume(ui_thread *t, ui_thread *x) {
+    char *now = ui_composer_outgoing(t), *files = attachments_json(t);
+    yc_msg *m = t->fork_pending;
+    bool same = !strcmp(now, t->fork_draft) && !strcmp(files ? files : "", m->s2 ? m->s2 : "");
+    free(now); free(files);
+    if (!same) return;
+    if (!m->s1 && !x->nquotes && !x->nattach) {
+        ui_composer_attach_json(x, m->s2);
+        for (int i = 0; i < t->nquotes; i++) {
+            ui_quote *q = &t->quotes[i];
+            ui_composer_add_quote(x, q->text, q->seq, q->turn);
+            x->quotes[i].source = q->source ? q->source : t->id;
+        }
+    }
+    ui_draft(t)[0] = 0;
+    ui_composer_sent(t);
+}
+
+void ui_composer_sent(ui_thread *t) { ui_winter_sent(t); detach_all(t); unquote_all(t); }   /* the draft's message went (actions.c's first message too) */
+
+/* ---- pasted pictures and files (research/ycode-对话页优化设计.html 10) ----
+ * Paste in the text (CUI_COMPOSER_PASTE): files copied in a file manager are attached by path, as
+ * dropped ones; a picture's PNG goes to the core (the UI writes no file, R1), which keeps it in the
+ * data folder and answers with its path (EV_ATTACHED), attached then to the composer that asked:
+ * its thread, or for a draft its project's. The clipboard's text goes in as always. */
+#define PASTES 8   /* pictures on their way at once; past them the oldest's answer is not waited for */
+static struct { int seq; int64_t thread, project; } pastes[PASTES];
+static int npastes, paste_seq;
+
+static void paste_png(ui_thread *t, unsigned char *png, size_t n);
+static void paste_raw(ui_thread *t, unsigned char *raw, size_t n, int format);
+
+/* 只转发本机用户明确选择的文件，远端的历史消息不能指定本机读取路径。 */
+static void choose_file(ui_thread *t, const char *path) {
+    if (!ui_remote()) { attach(t,path); return; }
+    if (npastes >= PASTES || yc_link_state()!=YC_LINK_UP) { yc_replace(&M.toast_text,TR(composer_paste_failed)); M.toast_tone=2; return; }
+    pastes[npastes].seq = ++paste_seq;
+    pastes[npastes].thread = t->id;
+    pastes[npastes++].project = t->project;
+    yc_msg *m = yc_msg_new(CMD_REMOTE);
+    m->s1 = yc_strdup("upload");
+    m->s2 = yc_strdup(path);
+    m->thread = t->id;
+    m->project = t->project;
+    m->seq = paste_seq;
+    yc_replace(&M.toast_text,TR(remote_upload));
+    M.toast_tone = 0;
+    yc_core_send(m);
+}
+
+void ui_remote_upload_reset(void) {
+    if (npastes) { npastes=0; yc_replace(&M.toast_text,TR(composer_paste_failed)); M.toast_tone=2; }
+}
+
+static void paste(ui_thread *t) {
+    char *files = cui_app_clipboard_files(NULL);
+    if (files) {
+        for (char *line = files, *end; *line; line = end + 1) {
+            if (!(end = strchr(line, '\n'))) break;
+            *end = 0;
+            if (*line) choose_file(t, line);
+        }
+        free(files);
+        return;
+    }
+    size_t n = 0;
+    int format = 0;   /* U19: read here (the clipboard is the UI thread's), made PNG on the paste's thread */
+    unsigned char *raw = cui_app_clipboard_image_raw(NULL, YC_ATTACH_MAX, &n, &format);   /* NULL: none, or over the ceiling */
+    if (raw) paste_raw(t, raw, n, format);
+}
+
+static void paste_png(ui_thread *t, unsigned char *png, size_t n) { paste_raw(t, png, n, CUI_CLIP_PNG); }
+
+/* self test: a picture pasted as from the clipboard (png: malloc'd, handed over) */
+void ui_composer_test_paste_png(ui_thread *t, unsigned char *png, size_t n) { paste_png(t, png, n); }
+void ui_composer_test_paste_raw(ui_thread *t, unsigned char *raw, size_t n, int format) { paste_raw(t, raw, n, format); }
+
+static void paste_raw(ui_thread *t, unsigned char *raw, size_t n, int format) {
+    if (npastes == PASTES) { memmove(&pastes[0], &pastes[1], sizeof pastes[0] * (PASTES - 1)); npastes--; }
+    pastes[npastes].seq = ++paste_seq;
+    pastes[npastes].thread = t->id;
+    pastes[npastes++].project = t->project;
+    /* the thumbnail and the bytes to the core when it is PNG (ui_paste_drain, look/thumbs.c) */
+    if (!ui_paste_submit(paste_seq, t->id, t->project, raw, n, format)) ui_paste_failed(paste_seq);
+}
+
+/* a paste that could not be made PNG (or too many at once): no longer waited for, said */
+void ui_paste_failed(int seq) {
+    int k = 0;
+    while (k < npastes && pastes[k].seq != seq) k++;
+    if (k < npastes) { memmove(&pastes[k], &pastes[k + 1], sizeof pastes[0] * (size_t)(npastes - k - 1)); npastes--; }
+    yc_replace(&M.toast_text, TR(composer_paste_failed));
+    M.toast_tone = 2;
+}
+
+/* Text pasted from YC_PASTE_ATTACH long: out of the message (where it went, in part: the draft is 16 KB) and to
+ * the core as a .txt beside the pictures, attached like them; the agent reads the file. */
+static char paste_before[UI_DRAFT_CAP];
+static bool paste_big;
+
+static void paste_text(ui_thread *t, const char *text, size_t n) {
+    if (npastes == PASTES) { memmove(&pastes[0], &pastes[1], sizeof pastes[0] * (PASTES - 1)); npastes--; }
+    pastes[npastes].seq = ++paste_seq;
+    pastes[npastes].thread = t->id;
+    pastes[npastes++].project = t->project;
+    char *copy = malloc(n);
+    if (!copy) return;
+    memcpy(copy, text, n);
+    yc_msg *m = yc_msg_new(CMD_ATTACH_IMAGE);
+    m->project = t->project; m->thread = t->id; m->seq = paste_seq; m->i1 = 1;
+    m->blob = copy; m->nblob = n;
+    yc_core_send(m);
+}
+
+/* before the composer: Cmd+V with long text on the clipboard, the draft as it was kept (put back after) */
+static void paste_check(cui_ctx *ui, ui_thread *t) {
+    paste_big = false;
+    if (!cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_V)) return;
+    const char *clip = cui_get_clipboard_text(ui);
+    if (!clip || strlen(clip) < YC_PASTE_ATTACH) return;
+    memcpy(paste_before, ui_draft(t), sizeof paste_before);
+    paste_big = true;
+}
+
+static bool test_big_paste;
+void ui_composer_test_paste_text(ui_thread *t, const char *text) { paste_text(t, text, strlen(text)); test_big_paste = true; }
+bool ui_composer_test_pasted_big(void) { bool b = test_big_paste; test_big_paste = false; return b; }
+
+void ui_composer_attached(int64_t thread, int64_t project, int seq, const char *path, const char *error) {
+    int k = 0;
+    while (k < npastes && pastes[k].seq != seq) k++;
+    if (k == npastes) return;   /* not this window's, or given up on */
+    memmove(&pastes[k], &pastes[k + 1], sizeof pastes[0] * (size_t)(npastes - k - 1));
+    npastes--;
+    if (!path) { if (error) { yc_replace(&M.toast_text, error); M.toast_tone = 2; } return; }
+    ui_thumb_named(seq, path);
+    ui_thread *t = thread > 0 ? model_thread(thread) : model_draft(project, false);
+    if (t) attach(t, path);
+}
+
+bool ui_toolbox_insert(ui_thread *t, const char *text, const char *path) {
+    if (!t || !t->project || t->id < 0 || (path && t->nattach >= ATTACH_MAX)) return false;
+    if (text && *text) {
+        char *draft = ui_draft(t);
+        size_t n = strlen(text), used = strlen(draft);
+        if (n + used + 2 > UI_DRAFT_CAP) {
+            if (t->nattach >= ATTACH_MAX || npastes == PASTES) return false;
+            paste_text(t,text,n);
+        } else {
+            if (used) draft[used++] = '\n';
+            memcpy(draft + used, text, n + 1);
+        }
+    }
+    if (path && *path) choose_file(t,path);
+    t->caret_end = t->want_focus = true;
+    return true;
+}
+
+static void take_dropped_files(cui_ctx *ui, ui_thread *t) {
+    int n = cui_dropped_file_count(ui);
+    for (int i = 0; i < n; i++) choose_file(t, cui_dropped_file(ui, i));
+}
+
+/* ---- @ mentions ---- */
+
+/* the "@query" being typed at the end of the draft, or NULL */
+static char *mention_query(const char *draft, size_t *at) {
+    size_t n = strlen(draft);
+    size_t i = n;
+    while (i > 0 && draft[i - 1] != '@' && draft[i - 1] != ' ' && draft[i - 1] != '\n') i--;
+    if (i == 0 || draft[i - 1] != '@') return NULL;
+    if (i >= 2 && draft[i - 2] != ' ' && draft[i - 2] != '\n') return NULL;   /* an e-mail address, not a mention */
+    *at = i - 1;
+    return yc_strdup(draft + i);
+}
+
+/* The @ and / lists float over the conversation, right above the composer and as wide as it (a popover by the
+ * composer's rect of the last frame); they follow the draft: open while it has a query, closed when not. */
+static cui_rect composer_rect;   /* the composer last frame */
+
+static bool float_list(cui_ctx *ui, const char *id, bool shown) {
+    if (!shown || composer_rect.w <= 0) { if (cui_popover_is_open(ui, id)) cui_popover_close(ui, id); return false; }
+    if (!cui_popover_is_open(ui, id)) cui_popover_open(ui, id);
+    return kit_popover_begin_ex(ui, id, &(kit_popover_opts){ .placement = CUI_PLACE_TOP_START, .width = composer_rect.w, .pad = 6,
+                                                            .anchor = composer_rect, .keep_open = true });   /* (no gap: rows flush, as in the tree) */
+}
+
+/* the @ list: the roles and agents first (J10), then the folder's files ranked as quick open ranks them (text/fuzzy.c);
+ * rows of the tree's height, flush; ↑ ↓ to pick, Return to take it, Esc to put the list away until the query changes */
+#define MENTION_WHO 16    /* roles and agents listed before the files; past it typing narrows them */
+#define MENTION_ROW UI_TREE_ROW
+#define MENTION_ROWS 10   /* rows the list is high; more scroll */
+static struct { int64_t thread; int hits[MENTION_MAX], n, hl; char query[128], dismissed[160]; bool moved;
+                char who_id[MENTION_WHO][48], who_name[MENTION_WHO][80], who_agent[MENTION_WHO][64]; bool who_role[MENTION_WHO]; int nwho; } MN;
+
+/* J10: the roles (enabled, their agent here) and agents whose name starts with the query, before the files */
+static void mention_who(const char *q) {
+    MN.nwho = 0;
+    size_t nq = strlen(q);
+    const ui_role *roles;
+    int n = ui_roles(&roles);
+    for (int i = 0; i < n && MN.nwho < MENTION_WHO; i++) {
+        const ui_agent *a = model_agent(roles[i].agent);
+        if (!roles[i].enabled || !roles[i].sessions || !a || !a->available || strncasecmp(roles[i].name, q, nq)) continue;
+        yc_snprintf(MN.who_id[MN.nwho], sizeof MN.who_id[0], "%s", roles[i].id);
+        MN.who_role[MN.nwho] = true;
+        yc_snprintf(MN.who_name[MN.nwho], sizeof MN.who_name[0], "%s", roles[i].name);
+        yc_snprintf(MN.who_agent[MN.nwho++], sizeof MN.who_agent[0], "%s", a->id);
+    }
+    for (int i = 0; i < M.nagents && MN.nwho < MENTION_WHO; i++) {   /* (a bare "@" lists them too: they are picked here) */
+        const ui_agent *a = &M.agents[i];
+        if (!a->available || !a->name || strncasecmp(a->name, q, nq)) continue;
+        yc_snprintf(MN.who_id[MN.nwho], sizeof MN.who_id[0], "%s", a->id);
+        MN.who_role[MN.nwho] = false;
+        yc_snprintf(MN.who_name[MN.nwho], sizeof MN.who_name[0], "%s", a->name);
+        yc_snprintf(MN.who_agent[MN.nwho++], sizeof MN.who_agent[0], "%s", a->id);
+    }
+}
+
+/* J10: the roles and agents named in the text ("@Name" whole, as listed), ids a line each; NULL none */
+char *ui_named_in(const char *text) {
+    yc_buf b = { 0 };
+    int k = 0;
+    const ui_role *roles;
+    int n = ui_roles(&roles);
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < (pass ? M.nagents : n) && k < 4; i++) {
+            const char *name = pass ? M.agents[i].name : roles[i].name, *id = pass ? M.agents[i].id : roles[i].id;
+            if (!name || !*name || (!pass && (!roles[i].enabled || !roles[i].sessions))) continue;
+            size_t nl = strlen(name);
+            for (const char *p = text; (p = strchr(p, '@')); p++)
+                if (!strncasecmp(p + 1, name, nl) && (!p[1 + nl] || strchr(" \t\n,.;:!?)", p[1 + nl]))) {
+                    if (k++) yc_buf_puts(&b, "\n");
+                    yc_buf_puts(&b, id);
+                    break;
+                }
+        }
+    char *s = b.len ? yc_buf_take(&b) : NULL;
+    yc_buf_free(&b);
+    return s;
+}
+
+/* the roles and agents named in the text ("@Name" whole, as ui_named_in finds them), each as it is written there: the
+ * composer's atoms (one piece to edit, drawn marked); the longest name where two start alike; at most cap */
+#define MENTION_ATOMS 8
+static int mention_atoms(const char *text, char out[][88], int cap) {
+    int k = 0;
+    const ui_role *roles;
+    int nr = ui_roles(&roles);
+    for (const char *p = text; k < cap && (p = strchr(p, '@')); p++) {
+        if (p > text && p[-1] != ' ' && p[-1] != '\n') continue;   /* an e-mail address */
+        size_t best = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < (pass ? M.nagents : nr); i++) {
+                const char *name = pass ? M.agents[i].name : roles[i].name;
+                if (!name || !*name || (!pass && (!roles[i].enabled || !roles[i].sessions))) continue;
+                size_t nl = strlen(name);
+                if (nl > best && nl < 86 && !strncasecmp(p + 1, name, nl) && (!p[1 + nl] || strchr(" \t\n,.;:!?)", p[1 + nl]))) best = nl;
+            }
+        if (!best) continue;
+        yc_snprintf(out[k++], 88, "%.*s", (int)best + 1, p);
+        p += best;
+    }
+    return k;
+}
+
+static void mention_rank(const ui_paths *ix, const char *q) {
+    /* U4: ranked once for a query and an index (its decoded copy: a new version is a new one), not every frame */
+    static const ui_paths *ranked_ix;
+    static const char **ranked_p;
+    static int ranked_n = -1;
+    static char ranked_q[128];
+    static int ranked_count = -1;   /* what it gave: the list emptied meanwhile (Esc, a pick) is ranked again */
+    if (ix == ranked_ix && ix && ix->p == ranked_p && ix->n == ranked_n && MN.n == ranked_count && !strcmp(q, ranked_q)) return;
+    ranked_ix = ix;
+    ranked_p = ix ? ix->p : NULL;
+    ranked_n = ix ? ix->n : -1;
+    yc_snprintf(ranked_q, sizeof ranked_q, "%s", q);
+    char needle[256];
+    size_t nq = yc_fuzzy_normalize(q, needle, sizeof needle);
+    long best[MENTION_MAX];
+    MN.n = 0;
+    for (int i = 0; ix && i < ix->n; i++) {
+        long s = nq ? yc_fuzzy_score(needle, nq, ix->p[i], NULL) : -(long)strlen(ix->p[i]);   /* no query: the shortest paths */
+        if (nq && s < 0) continue;
+        if (MN.n == MENTION_MAX && s <= best[MENTION_MAX - 1]) continue;
+        yc_topk_add(best, MN.hits, &MN.n, MENTION_MAX, s, i);
+    }
+    ranked_count = MN.n;
+}
+
+static void mention_take(ui_thread *t, size_t at, const char *path) {
+    ui_draft(t)[at] = 0;
+    yc_snprintf(ui_draft(t) + at, UI_DRAFT_CAP - at, "@%s ", path);
+    t->caret_end = true;
+    MN.n = 0;
+}
+
+/* a role's or an agent's row, as a file's (picker.c's ui_file_row): its mark where the file's icon is, the name with the
+ * query's letters in the accent, "Bot" or "Agent" dim at the right */
+typedef struct { char name[80], tag[32], brand[64]; size_t marked; kit_avatar av; bool hl, hovered; } who_paint;
+
+static void paint_who(cui_ctx *ui, cui_rect r, void *user) {
+    const who_paint *w = user;
+    const yc_palette *p = ui_pal();
+    kit_item_band(ui, r, w->hl, false, w->hovered);
+    float cy = r.y + r.h / 2, x = r.x + 34, right = r.x + r.w - 10;
+    if (w->av.on) kit_paint_avatar(ui, &w->av, r.x + 15, cy, 16);
+    else if (!w->brand[0] || !ui_icon_brand(ui, w->brand, r.x + 8, roundf(cy - 7), 14, ui_c(p->text_muted))) {
+        kit_avatar fb = { .on = true };   /* no mark of its own: its initial, as a role without an icon */
+        fb.glyph[0] = (char)toupper((unsigned char)w->name[0]);
+        if ((unsigned char)fb.glyph[0] >= 0x80) fb.glyph[0] = '?';
+        kit_paint_avatar(ui, &fb, r.x + 15, cy, 16);
+    }
+    float tw = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, w->tag, -1).width;
+    cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ right - tw, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) }, ui_c(p->text_dim), w->tag, -1);
+    right -= tw + 12;
+    float ty = ui_text_top(ui, CUI_FONT_BODY, UI_FONT, r.y, r.h);
+    cui_push_clip(ui, (cui_rect){ x, r.y, right > x ? right - x : 0, r.h });
+    float mw = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT, w->name, (int)w->marked).width;
+    if (w->marked) cui_draw_text(ui, CUI_FONT_BODY, UI_FONT, (cui_vec2){ x, ty }, ui_c(p->accent), w->name, (int)w->marked);
+    cui_draw_text(ui, CUI_FONT_BODY, UI_FONT, (cui_vec2){ x + mw, ty }, ui_c(p->text), w->name + w->marked, -1);
+    cui_pop_clip(ui);
+}
+
+static const ui_paths *mention_index;   /* this frame's, for Return */
+static cui_rect who_rect1;              /* self test: the second role or agent row last frame */
+static size_t mention_at;
+
+static void mention_menu(cui_ctx *ui, ui_thread *t) {
+    size_t at = 0;
+    char *q = mention_query(ui_draft(t), &at);
+    bool on = q && strcmp(MN.dismissed, ui_draft(t));
+    mention_index = NULL;
+    if (!on) { MN.n = MN.nwho = 0; float_list(ui, "mention-list", false); free(q); return; }   /* (both: a stale who took Return) */
+    const ui_paths *ix = model_file_index(t->root, YC_PRIO_VISIBLE, NULL);   /* the folder's files, while @ is typed */
+    if (MN.thread != t->id || strcmp(MN.query, q)) { MN.thread = t->id; MN.hl = 0; yc_snprintf(MN.query, sizeof MN.query, "%s", q); }
+    mention_rank(ix, q);
+    mention_who(q);
+    mention_index = ix;
+    mention_at = at;
+    int all = MN.nwho + MN.n;   /* (hl over both: the roles and agents, then the files) */
+    if (all) {
+        if (cui_key_pressed(ui, CUI_KEY_DOWN)) { MN.hl = (MN.hl + 1) % all; MN.moved = true; }
+        if (cui_key_pressed(ui, CUI_KEY_UP)) { MN.hl = (MN.hl + all - 1) % all; MN.moved = true; }
+        if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { yc_snprintf(MN.dismissed, sizeof MN.dismissed, "%s", ui_draft(t)); MN.n = MN.nwho = 0; all = 0; }
+        if (MN.hl >= all) MN.hl = all ? all - 1 : 0;
+    }
+    int rows = all < MENTION_ROWS ? all : MENTION_ROWS;
+    if (MN.moved) {   /* the picked one in view */
+        cui_scroll_info si = cui_scroll_get(ui, "mention-scroll");
+        float y = (float)MN.hl * MENTION_ROW;
+        if (y < si.y) cui_scroll_jump(ui, "mention-scroll", y);
+        else if (y + MENTION_ROW > si.y + (float)rows * MENTION_ROW) cui_scroll_jump(ui, "mention-scroll", y + MENTION_ROW - (float)rows * MENTION_ROW);
+        MN.moved = false;
+    }
+    if (float_list(ui, "mention-list", all > 0)) {
+        cui_scroll(ui, .id = "mention-scroll", .width = CUI_FILL, .height = CUI_PX((float)rows * MENTION_ROW)) {
+            for (int k = 0; k < MN.nwho; k++) {
+                cui_push_id_int(ui, 900 + k);
+                who_paint w;
+                memset(&w, 0, sizeof w);
+                yc_snprintf(w.name, sizeof w.name, "%s", MN.who_name[k]);
+                yc_snprintf(w.tag, sizeof w.tag, "%s", MN.who_role[k] ? TR(composer_roles) : TR(common_agent));
+                w.marked = strlen(q) < strlen(w.name) ? strlen(q) : strlen(w.name);   /* (the query is the name's start) */
+                const ui_role *wr = MN.who_role[k] ? ui_role_find(MN.who_id[k]) : NULL;   /* a role: its avatar (J1) */
+                if (wr) ui_role_kit_avatar(wr, &w.av);
+                const char *brand = model_agent_brand(MN.who_agent[k]);
+                if (brand) yc_snprintf(w.brand, sizeof w.brand, "%s", brand);
+                w.hl = k == MN.hl;
+                w.hovered = ui_hovering(ui, "who-row");
+                cui_canvas_result wr_ = ui_painted(ui, "who-row", CUI_FILL, CUI_PX(MENTION_ROW), paint_who, &w, sizeof w);
+                if (k == 1) who_rect1 = wr_.rect;   /* (self test: where to click) */
+                if (wr_.clicked) mention_take(t, at, MN.who_name[k]);
+                if (w.hovered) cui_set_cursor(ui, CUI_CURSOR_HAND);
+                cui_pop_id(ui);
+            }
+            for (int k = 0; k < MN.n; k++) {
+                cui_push_id_int(ui, k);
+                if (ui_file_row(ui, ix->p[MN.hits[k]], q, k + MN.nwho == MN.hl)) mention_take(t, at, ix->p[MN.hits[k]]);
+                cui_pop_id(ui);
+            }
+        }
+        kit_popover_end(ui);
+    }
+    free(q);
+}
+
+/* Return while the @ list is up: the picked file in the draft (not sent) */
+static bool mention_accept(ui_thread *t) {
+    /* only while an "@query" still ends the draft where the list was made for: the list closed (a space typed after
+     * "@Name"), what it held is stale and Return sends; taking it cut the message back to "@Name " */
+    size_t at = 0;
+    char *q = mention_query(ui_draft(t), &at);
+    bool typing = q != NULL;
+    free(q);
+    if (!typing || at != mention_at) { MN.n = MN.nwho = 0; return false; }
+    if (MN.hl >= 0 && MN.hl < MN.nwho) { mention_take(t, mention_at, MN.who_name[MN.hl]); MN.nwho = 0; return true; }   /* J10 */
+    int f = MN.hl - MN.nwho;
+    if (!MN.n || !mention_index || f < 0 || f >= MN.n || MN.hits[f] >= mention_index->n) return false;
+    mention_take(t, mention_at, mention_index->p[MN.hits[f]]);
+    return true;
+}
+
+/* CMD_PROMPT with J10's names (s3: the roles named, a line each) */
+static void prompt_cmd(ui_thread *t, const char *text, const char *files, bool steer) {
+    yc_msg *m = yc_msg_new(CMD_PROMPT);
+    m->thread = t->id;
+    m->s1 = ui_composer_outgoing(t);   /* (text is the draft; its quotes go before it) */
+    m->s2 = files ? yc_strdup(files) : NULL;
+    m->s3 = ui_named_in(text);
+    m->i1 = steer ? 1 : 0;
+    yc_core_send(m);
+}
+
+/* ---- pickers: in the composer's bottom row, compact chips (kit_chip) opening their menus ---- */
+
+/* a chip and its menu above it; true while the menu is built (end it with kit_menu_end) */
+static bool chip_menu(cui_ctx *ui, const char *id, const kit_chip_opts *o, float width, bool *open) {
+    char menu[64];
+    yc_snprintf(menu, sizeof menu, "%s-menu", id);
+    kit_chip_opts c = *o;
+    c.open = cui_popover_is_open(ui, menu);
+    if (kit_chip_ex(ui, id, &c)) cui_popover_toggle(ui, menu);
+    if (open) *open = c.open;
+    return kit_menu_begin_ex(ui, menu, &(kit_menu_opts){ .placement = CUI_PLACE_TOP_START, .width = width, .motion = true });
+}
+
+static ui_config *config_of(ui_thread *t, const char *category) {
+    for (int c = 0; c < t->nconfigs; c++)
+        if (t->configs[c].nchoices && ((t->configs[c].category && !strcmp(t->configs[c].category, category)) ||
+            (t->configs[c].id && !strcmp(t->configs[c].id,category)))) return &t->configs[c];
+    return NULL;
+}
+
+static const char *choice_name(const ui_config *cf, int k) {   /* the drivers' names are ids */
+    return yc_tr_core_rot(k >= 0 && k < cf->nchoices && cf->names[k] ? cf->names[k] : cf->name ? cf->name : "");
+}
+
+/* one choice picked: the read model at once (the driver's answer confirms it), the core told; with no
+ * session (an old thread after a restart) the core keeps it for the session's start */
+void ui_composer_pick(ui_thread *t, ui_config *cf, int k) {
+    if (k == cf->selected || k < 0 || k >= cf->nchoices) return;
+    cf->selected = k;
+    yc_replace(&cf->current, cf->choices[k].value);
+    if (t->is_draft) return;   /* no thread: it goes with the first message */
+    ui_cmd(CMD_SET_CONFIG, 0, t->id, cf->id, cf->choices[k].value, 0, 0);
+}
+
+/* With no session's options (a draft, a thread whose agent has not run since the start, or one switching to another
+ * agent with its next message): the agent's options as the core works them out (RK_AGENTOPTS "agent \t model", id
+ * the thread: its catalog, the thread's choices, the person's last picks; catalog.c). The model in the key: another
+ * model picked, its own levels come. */
+static void cached_options(ui_thread *t) {
+    const char *agent = t->agent;
+    bool next = false;
+    if (!t->is_draft && t->agent_next) {   /* G20: the next agent's options, chosen for its start */
+        const ui_role *nr = ui_role_find(t->agent_next);
+        const char *na = nr ? nr->agent : t->agent_next;
+        if (na && *na) { agent = na; next = true; }
+    }
+    if (!agent || (!t->is_draft && t->configs_live && !next)) return;
+    bool other = !t->opts_agent || strcmp(t->opts_agent, agent);
+    if (other && t->nconfigs) model_draft_configs(t, "[]");   /* another agent: its own options, not the last one's */
+    if (other) { yc_replace(&t->opts_agent, agent); t->opts_ver = 0; }
+    const ui_config *mc = other ? NULL : config_of(t, "model");
+    /* 直接取草稿所选模型的档位，避免先套用供应商默认模型的档位。 */
+    const char *picked = t->is_draft && t->want_model ? t->want_model : mc ? mc->current : NULL;
+    char path[448];
+    yc_snprintf(path, sizeof path, "%s%s%s", agent, picked ? "\t" : "", picked ? picked : "");
+    const ui_res *r = ui_res_use((yc_rkey){ RK_AGENTOPTS, t->is_draft ? 0 : t->id, 0, path }, YC_PRIO_VISIBLE);
+    bool other_key = !t->opts_path || strcmp(t->opts_path, path);   /* (another key's version is not this one's) */
+    if (r && r->state == RS_READY && r->blob && (r->ver != t->opts_ver || other_key)) {
+        model_draft_configs(t, r->blob);
+        t->opts_ver = r->ver;
+        yc_replace(&t->opts_path, path);
+    }
+    if (t->want_model && t->is_draft && r && r->state == RS_READY) {   /* a model of this agent picked with it: chosen now */
+        for (int c = 0; c < t->nconfigs; c++) {
+            ui_config *cf = &t->configs[c];
+            if (!cf->category || strcmp(cf->category, "model")) continue;
+            for (int k = 0; k < cf->nchoices; k++)
+                if (cf->choices[k].value && !strcmp(cf->choices[k].value, t->want_model)) { cf->selected = k; yc_replace(&cf->current, cf->choices[k].value); }
+        }
+        free(t->want_model);
+        t->want_model = NULL;
+    }
+}
+
+static void choices_menu(ui_thread *t, ui_config *cf, cui_ctx *ui) {
+    kit_menu_label(ui, cf->name ? yc_tr_core_rot(cf->name) : "");
+    cui_push_id(ui, cf->id);
+    for (int k = 0; k < cf->nchoices; k++) {
+        cui_push_id_int(ui, k);
+        if (kit_menu_item(ui, choice_name(cf, k), .checked = k == cf->selected)) ui_composer_pick(t, cf, k);
+        cui_pop_id(ui);
+    }
+    cui_pop_id(ui);
+}
+
+/* self test: a choice made as its menu item or the bolt would */
+void ui_composer_test_pick(ui_thread *t, const char *category, int k) {
+    ui_config *cf = config_of(t, category);
+    if (cf) ui_composer_pick(t, cf, k);
+}
+
+static void config_pickers(cui_ctx *ui, ui_thread *t, cui_id composer) {
+    ui_config *model = config_of(t, "model"), *level = config_of(t, "thought_level"), *speed = config_of(t, "_speed");
+    ui_config *mode = config_of(t, "mode");
+    ui_model_picker(ui, t, model, level, mode, composer);
+    /* 保留执行者自定义的其他选项。 */
+    for (int c = 0; c < t->nconfigs; c++) {
+        ui_config *cf = &t->configs[c];
+        if (!cf->nchoices || cf == model || cf == level || cf == mode || cf == speed) continue;
+        cui_push_id(ui, cf->id);
+        if (chip_menu(ui, "config-picker", &(kit_chip_opts){ .label = choice_name(cf, cf->selected < 0 ? 0 : cf->selected), .chevron = true }, 260, NULL)) {
+            choices_menu(t, cf, ui);
+            kit_menu_end(ui);
+        }
+        cui_pop_id(ui);
+    }
+    if (speed && speed->nchoices >= 2) {   /* standard first, the faster tier after it */
+        bool fast = speed->selected > 0;
+        int other = fast ? 0 : 1;
+        char tip[256];
+        const ui_choice *f = &speed->choices[1];
+        yc_snprintf(tip, sizeof tip, "%s%s%s", yc_tr_core_rot(f->name ? f->name : ""), f->description ? " \xc2\xb7 " : "", f->description ? f->description : "");
+        if (ui_icon_toggle(ui, "speed", ICON_FAST, UI_BUTTON_SMALL, tip, fast)) ui_composer_pick(t, speed, other);
+    }
+}
+
+static void stash_chip(cui_ctx *ui, ui_thread *t);
+
+/* ---- where it runs (worktree step 4) ----
+ * A draft: "Project folder" / "New worktree" / a worktree there already; a new one has a second chip, its start
+ * (the current commit, the remote's default branch, a branch); "Bring N uncommitted changes" under them when the
+ * folder has some. The project keeps the last choice. A thread in a worktree: its branch, a menu to show the folder,
+ * copy its path, or start another thread there */
+#define WHERE_TREES 32   /* worktrees in the menu (a menu scrolls itself) */
+
+static void remember_where(ui_thread *d) {
+    ui_project *p = model_project(d->project);
+    if (!p) return;
+    p->where_new = d->draft_worktree;
+    p->where_base = d->draft_wt_base;
+    yc_snprintf(p->where_ref, sizeof p->where_ref, "%s", d->draft_wt_ref);
+}
+
+static bool test_where_open;   /* self test: the "where" menu opened (shot), ui_composer_test_where */
+static bool wt_no_shown;       /* self test: a new worktree not offered (RK_WTCAN said why) */
+bool ui_composer_test_wt_no(void) { return wt_no_shown; }
+void ui_composer_test_where(void) { test_where_open = true; }
+
+static void where_picker(cui_ctx *ui, ui_thread *t) {
+    ui_project *p = model_project(t->project);
+    int64_t root = p ? p->root : 0;
+    const char *label = t->draft_wt_at ? yc_basename(t->draft_wt_at) : t->draft_worktree ? TR(composer_where_new) : TR(composer_where_folder);
+    static ui_wt_entry trees[WHERE_TREES];
+    int ntrees = model_worktrees(root, trees, WHERE_TREES, YC_PRIO_BACKGROUND);
+    const ui_gitstatus *gs = root ? model_git_status(root, YC_PRIO_BACKGROUND) : NULL;
+    int changes = gs ? gs->n : 0;
+    const ui_res *can = root ? ui_res_use(ui_rkey(RK_WTCAN, root), YC_PRIO_BACKGROUND) : NULL;   /* step 3: why not, "" it can */
+    char wt_no[200] = "";
+    if (can && can->state == RS_READY && can->blob && can->n) yc_snprintf(wt_no, sizeof wt_no, "%s", yc_tr_core_rot(can->blob));
+    wt_no_shown = wt_no[0] != 0;
+    if (wt_no[0] && t->draft_worktree) { t->draft_worktree = false; remember_where(t); }   /* (chosen before: the folder then) */
+    if (test_where_open) { cui_popover_open(ui, "where-menu"); test_where_open = false; }
+    if (chip_menu(ui, "where", &(kit_chip_opts){ .label = label, .chevron = true, .tip = TR(composer_where_tip) }, 320, NULL)) {
+        if (kit_menu_item(ui, TR(composer_where_folder), .checked = !t->draft_worktree && !t->draft_wt_at)) {
+            t->draft_worktree = false; yc_replace(&t->draft_wt_at, NULL); remember_where(t);
+        }
+        if (kit_menu_item(ui, TR(composer_where_new), .checked = t->draft_worktree, .icon = NULL, .disabled = wt_no[0] != 0) && !wt_no[0]) {
+            t->draft_worktree = true; yc_replace(&t->draft_wt_at, NULL); remember_where(t);
+        }
+        if (wt_no[0]) kit_menu_label(ui, wt_no);
+        bool label_shown = false;
+        for (int i = 0; i < ntrees; i++) {
+            if (trees[i].current) continue;
+            if (!label_shown) { kit_menu_separator(ui); kit_menu_label(ui, TR(composer_where_existing)); label_shown = true; }
+            cui_push_id_int(ui, i);
+            bool on = t->draft_wt_at && !strcmp(t->draft_wt_at, trees[i].path);
+            if (kit_menu_item(ui, yc_basename(trees[i].path), .checked = on, .shortcut = trees[i].branch)) {
+                t->draft_worktree = false; yc_replace(&t->draft_wt_at, trees[i].path);
+            }
+            cui_pop_id(ui);
+        }
+        if (changes && t->draft_worktree) {
+            kit_menu_separator(ui);
+            if (kit_menu_item(ui, TRS(composer_where_carry, TN("n", changes)), .checked = t->draft_wt_carry)) t->draft_wt_carry = !t->draft_wt_carry;
+        }
+        kit_menu_end(ui);
+    }
+    if (!t->draft_worktree) return;
+    const ui_res *br = root ? ui_res_use(ui_rkey(RK_BRANCHES, root), YC_PRIO_BACKGROUND) : NULL;
+    const ui_branches *bs = br ? br->data : NULL;
+    const char *from = t->draft_wt_base == YC_WT_BASE_REMOTE ? TR(composer_base_remote) : t->draft_wt_base == YC_WT_BASE_BRANCH ? t->draft_wt_ref : TR(composer_base_head);
+    char flabel[160];
+    TRF(flabel, sizeof flabel, composer_base_from, TS("what", from));
+    if (chip_menu(ui, "where-base", &(kit_chip_opts){ .label = flabel, .chevron = true }, 280, NULL)) {
+        if (kit_menu_item(ui, TR(composer_base_head), .checked = t->draft_wt_base == YC_WT_BASE_HEAD)) { t->draft_wt_base = YC_WT_BASE_HEAD; remember_where(t); }
+        if (kit_menu_item(ui, TR(composer_base_remote), .checked = t->draft_wt_base == YC_WT_BASE_REMOTE)) { t->draft_wt_base = YC_WT_BASE_REMOTE; remember_where(t); }
+        bool shown = false;
+        for (int i = 0; bs && i < bs->n; i++) {
+            if (bs->b[i].kind != 'l' || !bs->b[i].name) continue;
+            if (!shown) { kit_menu_separator(ui); kit_menu_label(ui, TR(composer_base_branches)); shown = true; }
+            cui_push_id_int(ui, i);
+            bool on = t->draft_wt_base == YC_WT_BASE_BRANCH && !strcmp(t->draft_wt_ref, bs->b[i].name);
+            if (kit_menu_item(ui, bs->b[i].name, .checked = on)) {
+                t->draft_wt_base = YC_WT_BASE_BRANCH;
+                yc_snprintf(t->draft_wt_ref, sizeof t->draft_wt_ref, "%s", bs->b[i].name);
+                remember_where(t);
+            }
+            cui_pop_id(ui);
+        }
+        kit_menu_end(ui);
+    }
+}
+
+/* RK_WTSUMMARY's "name \t n" line, -1 none */
+static int summary_num(const char *blob, const char *name) {
+    char key[32];
+    yc_snprintf(key, sizeof key, "%s\t", name);
+    for (const char *p = blob; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
+        if (!strncmp(p, key, strlen(key))) return atoi(p + strlen(key));
+    return -1;
+}
+
+static bool test_back_apply;   /* self test (WTAPPLY): the menu's "apply, with its uncommitted changes" as clicked */
+static bool test_back_update;  /* (WTUPDATE): "update to its base" */
+void ui_composer_test_back(int what) { if (what == YC_WT_APPLY) test_back_apply = true; else test_back_update = true; }
+
+/* a thread in a worktree: its branch (the path on hover), a menu: the folder shown, its path, another thread there; for
+ * one ycode made, its work brought back (step 5): applied to the project's folder, updated to its base, a merge's
+ * conflicts handed to the agent or taken back */
+static void worktree_chip(cui_ctx *ui, ui_thread *t) {
+    char label[160];
+    yc_snprintf(label, sizeof label, "%s", t->branch && *t->branch ? t->branch : yc_basename(t->worktree));
+    char tip[700];
+    yc_snprintf(tip, sizeof tip, "%s", t->worktree);
+    bool ours = t->wt_state == YC_WT_READY, idle = !ui_thread_busy(t);
+    if (ours && test_back_apply) { test_back_apply = false; ui_cmd(CMD_WORKTREE, 0, t->id, NULL, NULL, YC_WT_APPLY, 1); }
+    if (ours && test_back_update) { test_back_update = false; ui_cmd(CMD_WORKTREE, 0, t->id, NULL, NULL, YC_WT_UPDATE, 0); }
+    if (chip_menu(ui, "worktree", &(kit_chip_opts){ .label = label, .chevron = true, .tip = tip }, 300, NULL)) {
+        if (ours) {
+            const ui_res *r = ui_res_use((yc_rkey){ RK_WTSUMMARY, t->id, 0, NULL }, YC_PRIO_VISIBLE);
+            int changed = summary_num(r->blob, "changed"), ahead = summary_num(r->blob, "ahead");
+            int behind = summary_num(r->blob, "behind"), conflicts = summary_num(r->blob, "conflicts");
+            if (r->blob) {   /* "↑3 ↓12 · merges cleanly" */
+                char s[160], c[96] = "";
+                if (conflicts > 0) TRF(c, sizeof c, composer_wt_conflicts, TN("n", conflicts));
+                else if (conflicts == 0 && behind > 0) yc_snprintf(c, sizeof c, "%s", TR(composer_wt_clean_merge));
+                yc_snprintf(s, sizeof s, "\xe2\x86\x91%d \xe2\x86\x93%d%s%s", ahead < 0 ? 0 : ahead, behind < 0 ? 0 : behind, c[0] ? " \xc2\xb7 " : "", c);
+                kit_menu_label(ui, s);
+            }
+            if (t->wt_merging) {
+                if (kit_menu_item(ui, TR(composer_wt_resolve), .disabled = !idle)) ui_cmd(CMD_PROMPT, 0, t->id, TR(composer_wt_resolve_prompt), NULL, 0, 0);
+                if (kit_menu_item(ui, TR(composer_wt_abort), .disabled = !idle)) ui_cmd(CMD_WORKTREE, 0, t->id, NULL, NULL, YC_WT_MERGE_ABORT, 0);
+            } else {
+                if (kit_menu_item(ui, TR(composer_wt_apply), .disabled = !idle)) ui_cmd(CMD_WORKTREE, 0, t->id, NULL, NULL, YC_WT_APPLY, 0);
+                if (changed > 0 && kit_menu_item(ui, TR(composer_wt_apply_all), .disabled = !idle)) ui_cmd(CMD_WORKTREE, 0, t->id, NULL, NULL, YC_WT_APPLY, 1);
+                if (kit_menu_item(ui, TR(composer_wt_update), .disabled = !idle)) ui_cmd(CMD_WORKTREE, 0, t->id, NULL, NULL, YC_WT_UPDATE, 0);
+            }
+            kit_menu_separator(ui);
+        }
+        if (kit_menu_item(ui, TR(files_reveal))) ui_cmd(CMD_REVEAL, 0, 0, t->worktree, NULL, 0, 0);
+        if (kit_menu_item(ui, TR(files_copy_path))) cui_set_clipboard_text(ui, t->worktree);
+        kit_menu_separator(ui);
+        if (kit_menu_item(ui, TR(git_worktree_new_thread))) ui_new_thread_in(t->project, t->worktree);
+        kit_menu_end(ui);
+    }
+}
+
+/* translation-send.md TS7: the person's messages go translated: "→ EN" says so (a click: its settings) */
+static void translate_chip(cui_ctx *ui, const ui_thread *t) {
+    if (!ui_pref(PREF_TRANSLATE_SEND) || t->parent) return;
+    const char *lang = ui_pref_text(PREF_TEXT_TR_SEND_LANG);
+    if (!lang || !*lang) lang = "en";
+    char label[32];
+    size_t n = strcspn(lang, "-_");
+    yc_snprintf(label, sizeof label, "\xe2\x86\x92 %.*s", (int)(n < 8 ? n : 8), lang);   /* "→ en", shown "→ EN" */
+    for (char *c = label; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');
+    if (kit_chip(ui, "send-lang", .label = label, .tip = TR(composer_translate_tip))) ui_settings_open(SET_PAGE_TRANSLATION);
+}
+
+typedef struct { ui_thread *thread; cui_id composer; } composer_tools_args;
+
+static void composer_tools(cui_ctx *ui, void *user) {
+    const composer_tools_args *args = user;
+    ui_thread *t = args->thread;
+    /* 平分后的工作台要给两端的附件和发送按钮留位置。中间的选项按实际宽度换行。 */
+    cui_row_begin(ui, &(cui_box){ .wrap = true, .align = CUI_ALIGN_CENTER, .gap = 4 });
+    translate_chip(ui, t);
+    cached_options(t);
+    config_pickers(ui, t, args->composer);
+    const ui_project *wp = t->is_draft ? model_project(t->project) : NULL;
+    if (t->is_draft && !(wp && wp->bot)) where_picker(ui, t);   /* a bot's: in its folder, always */
+    else if (t->worktree) worktree_chip(ui, t);   /* (A9: no English literal) */
+    stash_chip(ui, t);
+    cui_box_end(ui);
+}
+
+/* ---- "/" commands (research/ycode-对话页优化设计.html 12) ----
+ * Typed at the start of the draft: the agent's commands (EV_COMMANDS; with no session, its agent's last
+ * list, RK_AGENTOPTS "cmds:<agent>") and ycode's own, filtered as it types; ↑↓ pick, Return fills in
+ * "/name " (or sends it once it is whole), Esc closes. ycode's own are done here; the rest go to the agent
+ * as the message's text (Claude Code and ACP agents read "/name args" so; the Codex driver turns /compact
+ * and a skill's name into their requests). */
+
+/* with no session's list: its agent's last one */
+static void cached_commands(ui_thread *t) {
+    if (!t->agent || (!t->is_draft && t->cmds_live)) return;
+    char key[96];
+    yc_snprintf(key, sizeof key, "cmds:%s", t->agent);
+    const ui_res *r = ui_res_use((yc_rkey){ RK_AGENTOPTS, 0, 0, key }, YC_PRIO_VISIBLE);
+    bool other = !t->cmds_agent || strcmp(t->cmds_agent, t->agent);
+    if (other) { model_commands(t, NULL); yc_replace(&t->cmds_agent, t->agent); t->cmds_ver = 0; }
+    if (r && r->state == RS_READY && r->blob && r->ver != t->cmds_ver) { model_commands(t, r->blob); t->cmds_ver = r->ver; }
+}
+
+/* ycode's own: what they need (a model to pick, a thread to rename) */
+enum { OWN_MODEL, OWN_EFFORT, OWN_FAST, OWN_RENAME, OWN_CLEAR, OWN_SIDE, OWN_BTW, OWN_COUNT };
+static const char *const OWN_NAMES[OWN_COUNT] = { "model", "effort", "fast", "rename", "clear", "side", "btw" };
+
+static bool own_offered(ui_thread *t, int k) {
+    switch (k) {
+    case OWN_MODEL: return config_of(t, "model") != NULL;
+    case OWN_EFFORT: return config_of(t, "thought_level") != NULL;
+    case OWN_FAST: return config_of(t, "_speed") != NULL;
+    case OWN_RENAME: return !t->is_draft;
+    case OWN_SIDE: case OWN_BTW: return ui_fork_allowed(t);
+    default: return true;
+    }
+}
+
+static const char *own_description(const ui_thread *t, int k) {
+    static const int ids[OWN_COUNT] = { TR_cmd_own_model, TR_cmd_own_effort, TR_cmd_own_fast, TR_cmd_own_rename, TR_cmd_own_clear, TR_cmd_own_side, TR_cmd_own_btw };
+    const ui_bot *b = k == OWN_CLEAR && !t->is_draft ? ui_bot_page_bot(t) : NULL;
+    if (b && b->home_thread == t->id) return yc_tr(TR_cmd_own_clear_bot);   /* a bot's main conversation: a new one */
+    return yc_tr(ids[k]);
+}
+
+#define SLASH_SHOWN 60   /* matches listed; the rest are found by typing more */
+#define SLASH_ROWS 8     /* rows the list is high; more scroll */
+#define SLASH_ROW 30.0f
+
+typedef struct { const char *name, *description, *hint; int group; } slash_entry;
+static struct { slash_entry e[SLASH_SHOWN]; int n, hl; char dismissed[64]; int64_t thread; bool moved; } SL;
+
+/* the "/query" being typed: the whole draft, one word; NULL none */
+static const char *slash_query(const ui_thread *t) {
+    if (ui_draft_text(t)[0] != '/' || strpbrk(ui_draft_text(t), " \t\n")) return NULL;
+    if (SL.dismissed[0] && !strcmp(SL.dismissed, ui_draft_text(t))) return NULL;   /* Esc'd: until it changes */
+    return ui_draft_text(t) + 1;
+}
+
+static bool icontains(const char *s, const char *q, size_t *at) {
+    size_t qn = strlen(q);
+    for (size_t i = 0; s && s[i]; i++) if (!strncasecmp(s + i, q, qn)) { if (at) *at = i; return true; }
+    return false;
+}
+
+/* the matches, best first: a name starting with it, then one holding it, then a description; by group, then name */
+static int slash_score(const char *name, const char *desc, const char *q) {
+    size_t at = 0;
+    if (!*q || !strncasecmp(name, q, strlen(q))) return (int)strlen(name);
+    if (icontains(name, q, &at)) return 1000 + (int)at;
+    if (icontains(desc, q, NULL)) return 2000;
+    return -1;
+}
+
+static void slash_collect(ui_thread *t, const char *q) {
+    int score[SLASH_SHOWN];
+    SL.n = 0;
+    int total = OWN_COUNT + t->ncmds;
+    for (int i = 0; i < total; i++) {
+        slash_entry e;
+        if (i < OWN_COUNT) {
+            if (!own_offered(t, i)) continue;
+            e = (slash_entry){ OWN_NAMES[i], own_description(t, i), i == OWN_RENAME ? "<name>" : "", UI_CMD_YCODE };
+        } else {
+            const ui_command *c = &t->cmds[i - OWN_COUNT];
+            bool own = !strcasecmp(c->name, "side") || !strcasecmp(c->name, "btw");   /* ycode does it: the agent's of that name not listed */
+            for (int k = 0; k < OWN_COUNT && !own; k++) own = own_offered(t, k) && !strcmp(c->name, OWN_NAMES[k]);
+            if (own) continue;
+            e = (slash_entry){ c->name, c->description ? yc_tr_core_rot(c->description) : "", c->hint ? c->hint : "", c->group };
+        }
+        int s = slash_score(e.name, e.description, q);
+        if (s < 0) continue;
+        s = s * UI_CMD_GROUPS + e.group;
+        int k;
+        if (SL.n < SLASH_SHOWN) k = SL.n++;
+        else if (s < score[SLASH_SHOWN - 1]) k = SLASH_SHOWN - 1;
+        else continue;
+        while (k > 0 && (score[k - 1] > s || (score[k - 1] == s && strcmp(SL.e[k - 1].name, e.name) > 0))) { SL.e[k] = SL.e[k - 1]; score[k] = score[k - 1]; k--; }
+        SL.e[k] = e;
+        score[k] = s;
+    }
+}
+
+typedef struct { char name[96], hint[96], desc[256], group[32]; bool hl, hovered; } slash_paint;
+
+static void paint_slash(cui_ctx *ui, cui_rect r, void *user) {
+    const slash_paint *w = user;
+    const yc_palette *p = ui_pal();
+    if (w->hl || w->hovered) kit_glass_band(ui, r, UI_RADIUS_ROW, w->hl ? p->selected_inactive : p->hover, w->hl);
+    float ty = ui_text_top(ui, CUI_FONT_BODY, UI_FONT, r.y, r.h), x = r.x + 10, right = r.x + r.w - 10;
+    float gw = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, w->group, -1).width;
+    cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ right - gw, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) }, ui_c(p->text_dim), w->group, -1);
+    right -= gw + 14;
+    cui_push_clip(ui, (cui_rect){ x, r.y, right - x, r.h });
+    cui_draw_text(ui, CUI_FONT_MEDIUM, UI_FONT, (cui_vec2){ x, ty }, ui_c(p->text), w->name, -1);
+    x += cui_measure_text(ui, CUI_FONT_MEDIUM, UI_FONT, w->name, -1).width + 8;
+    if (w->hint[0]) {
+        cui_draw_text(ui, CUI_FONT_BODY, UI_FONT, (cui_vec2){ x, ty }, ui_c(p->text_dim), w->hint, -1);
+        x += cui_measure_text(ui, CUI_FONT_BODY, UI_FONT, w->hint, -1).width + 12;
+    }
+    cui_draw_text(ui, CUI_FONT_BODY, UI_FONT, (cui_vec2){ x, ty }, ui_c(p->text_muted), w->desc, -1);
+    cui_pop_clip(ui);
+}
+
+static int slash_built;   /* self test: rows in the list last frame */
+int ui_composer_test_slash(void) { return slash_built; }
+
+/* the command picked: the draft becomes "/name ", the caret after it (next frame's composer), the keyboard back there */
+static void fill(ui_thread *t, const char *name) {
+    yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "/%s ", name);
+    SL.dismissed[0] = 0;
+    t->caret_end = true;
+    t->want_focus = true;
+}
+
+static void slash_menu(cui_ctx *ui, ui_thread *t) {
+    slash_built = 0;
+    const char *q = slash_query(t);
+    if (!q) { SL.n = 0; float_list(ui, "slash-float", false); return; }
+    if (SL.thread != t->id) { SL.thread = t->id; SL.hl = 0; }
+    static char last_q[64];
+    if (strcmp(last_q, q)) { yc_snprintf(last_q, sizeof last_q, "%s", q); SL.hl = 0; }
+    slash_collect(t, q);
+    if (!SL.n) { float_list(ui, "slash-float", false); return; }
+    if (cui_key_pressed(ui, CUI_KEY_DOWN)) { SL.hl = (SL.hl + 1) % SL.n; SL.moved = true; }
+    if (cui_key_pressed(ui, CUI_KEY_UP)) { SL.hl = (SL.hl + SL.n - 1) % SL.n; SL.moved = true; }
+    if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { yc_snprintf(SL.dismissed, sizeof SL.dismissed, "%s", ui_draft(t)); SL.n = 0; float_list(ui, "slash-float", false); return; }
+    if (SL.hl >= SL.n) SL.hl = SL.n - 1;
+    static const int group_ids[UI_CMD_GROUPS] = { TR_cmd_group_ycode, TR_cmd_group_builtin, TR_cmd_group_project, TR_cmd_group_user,
+                                                  TR_cmd_group_skill, TR_cmd_group_plugin, TR_cmd_group_other };
+    int rows = SL.n < SLASH_ROWS ? SL.n : SLASH_ROWS;
+    if (SL.moved) {   /* the picked one in view */
+        cui_scroll_info si = cui_scroll_get(ui, "slash-list");
+        float y = (float)SL.hl * SLASH_ROW;
+        if (y < si.y) cui_scroll_jump(ui, "slash-list", y);
+        else if (y + SLASH_ROW > si.y + (float)rows * SLASH_ROW) cui_scroll_jump(ui, "slash-list", y + SLASH_ROW - (float)rows * SLASH_ROW);
+        SL.moved = false;
+    }
+    if (float_list(ui, "slash-float", true)) {
+        cui_scroll(ui, .id = "slash-list", .width = CUI_FILL, .height = CUI_PX((float)rows * SLASH_ROW)) {
+            for (int k = 0; k < SL.n; k++) {
+                slash_paint w;
+                memset(&w, 0, sizeof w);
+                yc_snprintf(w.name, sizeof w.name, "/%s", SL.e[k].name);
+                yc_snprintf(w.hint, sizeof w.hint, "%s", SL.e[k].hint ? SL.e[k].hint : "");
+                yc_snprintf(w.desc, sizeof w.desc, "%s", SL.e[k].description ? SL.e[k].description : "");
+                yc_snprintf(w.group, sizeof w.group, "%s", yc_tr(group_ids[SL.e[k].group]));
+                w.hl = k == SL.hl;
+                cui_push_id_int(ui, k);
+                w.hovered = ui_hovering(ui, "slash");
+                if (ui_painted(ui, "slash", CUI_FILL, CUI_PX(SLASH_ROW), paint_slash, &w, sizeof w).clicked) fill(t, SL.e[k].name);
+                if (w.hovered) cui_set_cursor(ui, CUI_CURSOR_HAND);
+                cui_pop_id(ui);
+                slash_built++;
+            }
+        }
+        kit_popover_end(ui);
+    }
+}
+
+/* Return while the list is up: the picked one filled in, unless it is what is typed already (then it is sent) */
+static bool slash_accept(ui_thread *t) {
+    if (SL.thread != t->id || !slash_query(t) || !SL.n || SL.hl < 0 || SL.hl >= SL.n) return false;
+    if (!strcmp(ui_draft(t) + 1, SL.e[SL.hl].name)) return false;
+    fill(t, SL.e[SL.hl].name);
+    return true;
+}
+
+/* 先看原始正文，避免引用头、翻译或忙时的插话改变投递位置。 */
+static bool side_command(ui_thread *t) {
+    const char *p = ui_draft_text(t);
+    while (*p && isspace((unsigned char)*p)) p++;
+    if (*p != '/') return false;
+    size_t n = strcspn(++p, " \t\r\n");
+    if (!((n == 4 && !strncasecmp(p, "side", 4)) || (n == 3 && !strncasecmp(p, "btw", 3)))) return false;
+    p += n;
+    while (*p && isspace((unsigned char)*p)) p++;
+    ui_fork_request(t, 0, p);
+    return true;
+}
+
+/* 忙时和空闲发送走同一套补全和侧聊分流。 */
+static bool consume_prefix(ui_thread *t) {
+    return mention_accept(t) || side_command(t) || slash_accept(t);
+}
+
+static bool own_command(ui_thread *t) {
+    if (ui_draft(t)[0] != '/') return false;
+    size_t n = strcspn(ui_draft(t) + 1, " \t\n");
+    const char *args = ui_draft(t) + 1 + n;
+    while (*args == ' ' || *args == '\t') args++;
+    int k = 0;
+    while (k < OWN_COUNT && !(strlen(OWN_NAMES[k]) == n && !strncmp(ui_draft(t) + 1, OWN_NAMES[k], n))) k++;
+    if (k == OWN_COUNT || !own_offered(t, k)) return false;
+    if ((k == OWN_MODEL || k == OWN_EFFORT) && *args) return false;   /* "/model opus": the agent's own */
+    ui_config *speed = config_of(t, "_speed");
+    switch (k) {
+    case OWN_MODEL: ui_model_picker_open(false); break;
+    case OWN_EFFORT: ui_model_picker_open(true); break;
+    case OWN_FAST: if (speed && speed->nchoices >= 2) ui_composer_pick(t, speed, speed->selected > 0 ? 0 : 1); break;
+    case OWN_RENAME: if (!*args) return false; ui_cmd(CMD_RENAME_THREAD, 0, t->id, args, NULL, 0, 0); break;
+    case OWN_CLEAR: if (!t->is_draft && !ui_bot_page_clear(t)) ui_new_thread(t->project, false); break;
+    }
+    ui_draft(t)[0] = 0;
+    return true;
+}
+
+/* ---- Up and Down: earlier messages (shell-like, as agent CLIs do), when the draft is empty or is the one recalled: this
+ * thread's first (its pages in memory, newest first), then the project's other conversations' (RK_PROMPTS, newest first),
+ * no text twice ---- */
+
+#define HIST_OWN 200                          /* the thread's own, at most */
+#define HIST_MAX (HIST_OWN + YC_PROMPTS_MAX)  /* the list: past it the older ones are not reached */
+typedef struct { const char *p; size_t n; } hist_entry;
+
+static bool hist_seen(const hist_entry *h, int k, const char *p, size_t n) {
+    for (int i = 0; i < k; i++) if (h[i].n == n && !memcmp(h[i].p, p, n)) return true;
+    return false;
+}
+
+/* the list as it is now (built on a key press, not each frame: the pointers are the items' and the resource's, used
+ * only till this press is handled) */
+static int hist_list(const ui_thread *t, hist_entry *h) {
+    int k = 0;
+    for (int i = t->nitems - 1; i >= 0 && k < HIST_OWN; i--) {
+        const ui_item *it = &t->items[i];
+        if ((it->kind != IT_USER && it->kind != IT_STEER) || !it->loaded || !it->text.p || !it->text.p[0]) continue;
+        size_t n = strlen(it->text.p);
+        if (!hist_seen(h, k, it->text.p, n)) h[k++] = (hist_entry){ it->text.p, n };
+    }
+    const ui_res *r = t->project > 0 ? ui_res_use(ui_rkey(RK_PROMPTS, t->project), YC_PRIO_BACKGROUND) : NULL;
+    const char *p = r && r->blob ? r->blob : NULL, *end = p ? p + r->n : NULL;
+    while (p && p < end && k < HIST_MAX) {   /* "thread \t text \x1e" */
+        const char *rs = memchr(p, '\x1e', (size_t)(end - p));
+        if (!rs) break;
+        const char *tab = memchr(p, '\t', (size_t)(rs - p));
+        if (tab && rs > tab + 1 && !hist_seen(h, k, tab + 1, (size_t)(rs - tab - 1))) h[k++] = (hist_entry){ tab + 1, (size_t)(rs - tab - 1) };
+        p = rs + 1;
+    }
+    return k;
+}
+
+static bool blank(const char *s) { for (; *s; s++) if (*s != ' ' && *s != '\n' && *s != '\t') return false; return true; }
+
+/* older (dir -1) or newer (+1) than the one recalled; true when the draft changed. Where the recalled one is: found again
+ * by its text (the list may have changed since: a message sent, a new version), t->hist_at only marks the draft as one */
+static bool history(ui_thread *t, int dir) {
+    static hist_entry h[HIST_MAX];   /* (UI thread only) */
+    int k = hist_list(t, h);
+    const char *d = ui_draft_text(t);
+    size_t dn = strlen(d);
+    int at = -1;
+    if (t->hist_at) {
+        int hint = t->hist_at - 1;
+        if (hint < k && h[hint].n == dn && !memcmp(h[hint].p, d, dn)) at = hint;
+        for (int i = 0; i < k && at < 0; i++) if (h[i].n == dn && !memcmp(h[i].p, d, dn)) at = i;
+    }
+    if (at < 0) {
+        t->hist_at = 0;
+        if (dir > 0 || !blank(d)) return false;
+    }
+    int to = at + (dir < 0 ? 1 : -1);   /* (none recalled: at -1, Up gives the newest) */
+    if (to < 0) { ui_draft(t)[0] = 0; t->hist_at = 0; t->caret_end = true; return true; }   /* past the newest: empty again */
+    if (to >= k) return false;                                                               /* the oldest: stays */
+    size_t n = h[to].n < UI_DRAFT_CAP - 1 ? h[to].n : UI_DRAFT_CAP - 1;
+    yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "%.*s", (int)n, h[to].p);
+    t->hist_at = to + 1;
+    t->caret_end = true;
+    return true;
+}
+
+void ui_composer_test_history(ui_thread *t, int dir) { history(t, dir); }   /* self test: as Up / Down */
+
+/* ---- stashed drafts (t3code's Cmd+S): the draft put aside, the composer empty for something else; the
+ * stash chip lists them, a click brings one back (the draft there goes in its place). Per thread (a draft
+ * thread: per project), kept for this run, at most STASHES: past them the oldest goes. */
+#define STASHES 16
+/* a draft put aside with its files and quotes (moved out of the thread, not copied) */
+typedef struct { int64_t thread, project; char *text; char **attach, **tok; int nattach; ui_quote *quotes; int nquotes; } stash_entry;
+static stash_entry stash[STASHES];
+static int nstash;
+
+static bool stash_mine(int k, const ui_thread *t) { return t->id > 0 ? stash[k].thread == t->id : !stash[k].thread && stash[k].project == t->project; }
+
+int ui_composer_stashed(const ui_thread *t) { int c = 0; for (int k = 0; k < nstash; k++) c += stash_mine(k, t); return c; }
+
+static void stash_free(int k) {
+    free(stash[k].text);
+    for (int i = 0; i < stash[k].nattach; i++) { free(stash[k].attach[i]); free(stash[k].tok[i]); }
+    free(stash[k].attach);
+    free(stash[k].tok);
+    for (int i = 0; i < stash[k].nquotes; i++) free(stash[k].quotes[i].text);
+    free(stash[k].quotes);
+}
+
+static void stash_put(ui_thread *t) {
+    if (blank(ui_draft(t)) && !t->nquotes && !t->nattach) return;
+    if (nstash == STASHES) { stash_free(0); memmove(&stash[0], &stash[1], sizeof stash[0] * (STASHES - 1)); nstash--; }
+    stash[nstash].thread = t->id > 0 ? t->id : 0;
+    stash[nstash].project = t->project;
+    stash[nstash].text = yc_strdup(ui_draft(t));
+    stash[nstash].attach = t->attach; stash[nstash].tok = t->attach_tok; stash[nstash].nattach = t->nattach;
+    stash[nstash].quotes = t->quotes; stash[nstash].nquotes = t->nquotes;
+    nstash++;
+    t->attach = t->attach_tok = NULL; t->nattach = 0;
+    t->quotes = NULL; t->nquotes = 0;
+    free(t->insert);
+    t->insert = NULL;
+    ui_draft(t)[0] = 0;
+    t->hist_at = 0;
+}
+
+static void stash_take(ui_thread *t, int k) {
+    stash_entry e = stash[k];
+    memmove(&stash[k], &stash[k + 1], sizeof stash[0] * (size_t)(nstash - k - 1));
+    nstash--;
+    stash_put(t);   /* what was being written takes its place (the composer is empty after it) */
+    yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "%s", e.text);
+    free(e.text);
+    t->attach = e.attach; t->attach_tok = e.tok; t->nattach = e.nattach;
+    t->quotes = e.quotes; t->nquotes = e.nquotes;
+    t->want_focus = true;
+    t->caret_end = true;
+}
+
+void ui_composer_test_stash(ui_thread *t, bool put) {   /* self test: Cmd+S, or the newest brought back */
+    if (put) { stash_put(t); return; }
+    for (int k = nstash - 1; k >= 0; k--) if (stash_mine(k, t)) { stash_take(t, k); return; }
+}
+
+/* the chip in the composer's bottom row: "N stashed", its menu the drafts' first lines */
+static void stash_chip(cui_ctx *ui, ui_thread *t) {
+    int count = ui_composer_stashed(t);
+    if (!count) return;
+    char label[48];
+    TRF(label, sizeof label, composer_stashed, TN("n", count));
+    static bool open;
+    kit_chip_opts o = { .label = label, .chevron = true, .tip = TR(composer_stash_tip) };
+    if (chip_menu(ui, "stash", &o, 320, &open)) {
+        for (int k = nstash - 1; k >= 0; k--) {
+            if (!stash_mine(k, t)) continue;
+            char line[96];
+            size_t n = strcspn(stash[k].text, "\n");
+            yc_snprintf(line, sizeof line, "%.*s%s", (int)yc_utf8_cut(stash[k].text, n, 80), stash[k].text, n > 80 || stash[k].text[n] ? "…" : "");
+            cui_push_id_int(ui, k);
+            bool hit = kit_menu_item(ui, line);
+            cui_pop_id(ui);
+            if (hit) { stash_take(t, k); break; }
+        }
+        kit_menu_end(ui);
+    }
+}
+
+/* ---- an attached picture, shown: a click on its chip opens it in a dialog, as large as the window allows (decoded by
+ * the core: RK_ATTACHIMAGE), zoomed and moved as the file view's pictures are ---- */
+static struct { char *path; bool open; cui_image_view view; double keys_at; } PV;
+
+/* 分栏可能在对话框处理 Esc 以后才画审批卡。关闭图片的这一帧也要保留按键归属。 */
+bool ui_picture_blocks_keys(cui_ctx *ui) {
+    return PV.open || (PV.keys_at > 0 && PV.keys_at == cui_time(ui));
+}
+
+static bool picture_file(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return false;
+    static const char *const ext[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" };
+    for (size_t i = 0; i < sizeof ext / sizeof *ext; i++) if (!strcasecmp(dot, ext[i])) return true;
+    return false;
+}
+
+cui_rect ui_composer_test_rect(void) { return composer_rect; }   /* self test: the composer last frame */
+void ui_composer_test_chip_point(float *x, float *y) { *x = composer_rect.x + 20; *y = composer_rect.y + 18; }   /* self test: the first chip's thumbnail */
+bool ui_composer_test_preview(const char **path) { if (path) *path = PV.path; return PV.open; }   /* self test */
+
+void ui_show_picture(const char *path) {   /* a picture attached to a message (the composer's, or one sent) in the dialog */
+    if (!path || !picture_file(path)) return;
+    yc_replace(&PV.path, path);
+    memset(&PV.view, 0, sizeof PV.view);
+    PV.open = true;
+}
+
+/* built once a frame, wherever a conversation is (the chat view calls it) */
+void ui_picture_dialog(cui_ctx *ui) {
+    static double built;
+    if (!PV.path || built == cui_time(ui)) return;
+    built = cui_time(ui);
+    if (PV.open) PV.keys_at = built;
+    cui_vec2 vp = cui_viewport_size(ui);
+    float w = vp.x - 160 < 1000 ? vp.x - 160 : 1000;
+    if (w < 360) w = 360;
+    kit_dialog(ui, yc_basename(PV.path), &PV.open, .width = w) {
+        ui_picture pic = ui_picture_use(ui, 0, PV.path, 2048, YC_PRIO_VISIBLE);
+        float iw = w - 48, room = vp.y * 0.62f;   /* the dialog's insides; its title and the window's margin above and below */
+        if (pic.state == UI_PIC_LOADING) {
+            kit_skeleton_box(ui, "picture-wait", CUI_PX(iw), CUI_PX(room * 0.6f), KIT_SKELETON_CODE, UI_CODE_LINE, KIT_AT_ONCE(pic.since > 0 ? pic.since : cui_time(ui)));
+        } else if (pic.state != UI_PIC_READY || !pic.tex) {
+            char buf[256];
+            kit_alert(ui, TR(files_image_failed), pic.error ? yc_tr_core(pic.error, buf, sizeof buf) : NULL, KIT_TONE_WARNING);
+        } else {
+            float h = pic.w > 0 ? (float)pic.h * iw / (float)pic.w : room;   /* as tall as it is at the dialog's width, */
+            if (h > room) h = room;                                         /* at most what the window has */
+            if (h < 120) h = 120;
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(h)) { kit_image_view(ui, "picture", pic.tex, pic.w, pic.h, &PV.view); }
+        }
+    }
+}
+
+/* ---- the composer ---- */
+
+/* the link to the core is down (a socket core restarting): nothing is sent; the draft stays to send once it is back */
+static bool link_down(void) {
+    if (ui_remote() && npastes) { yc_replace(&M.toast_text,TR(remote_upload)); M.toast_tone=0; return true; }
+    int s = yc_link_state();
+    if (s == YC_LINK_UP || s == YC_LINK_LOCAL) return false;
+    yc_replace(&M.toast_text, TR(app_link_not_sent));
+    M.toast_tone = 2;
+    return true;
+}
+
+/* while a turn runs: queued for after it, or steered into it (PREF_FOLLOWUP; Cmd+Enter the other way) */
+static void follow_up(ui_thread *t, bool other) {
+    if (consume_prefix(t) || link_down()) return;
+    char *files = attachments_json(t);
+    bool want_steer = (ui_pref(PREF_FOLLOWUP) == 1) != other;
+    prompt_cmd(t, ui_draft(t), files, want_steer);
+    free(files);
+    ui_draft(t)[0] = 0;
+    ui_composer_sent(t);
+    t->at_bottom = true;
+}
+
+bool ui_composer_test_command(ui_thread *t, const char *text) {   /* self test: text typed and sent, one of ycode's own */
+    yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "%s", text);
+    return own_command(t);
+}
+
+void ui_composer_test_follow_up(ui_thread *t, bool steer) { follow_up(t, (ui_pref(PREF_FOLLOWUP) == 1) != steer); }   /* self test */
+
+static void send(ui_thread *t) {
+    if (consume_prefix(t) || own_command(t)) return;
+    if (link_down()) return;
+    const ui_agent *agent = model_agent(t->agent_next ? t->agent_next : t->agent);
+    if (agent && agent->disabled) { ui_model_picker_open(false); return; }
+    char *files = attachments_json(t);
+    if (t->is_draft) {   /* its first message: the thread is made with it, and the draft goes */
+        ui_send_draft(t, files);
+        free(files);
+        return;
+    }
+    prompt_cmd(t, ui_draft(t), files, false);
+    free(files);
+    ui_draft(t)[0] = 0;
+    ui_composer_sent(t);
+    t->at_bottom = true;
+}
+
+void ui_composer_test_send(ui_thread *t) { send(t); }   /* self test: as the send button */
+bool ui_composer_test_mention_accept(ui_thread *t) { return mention_accept(t); }   /* self test: Return taken by the @ list */
+int ui_composer_test_mention_who(void) { return MN.nwho; }
+cui_rect ui_composer_test_who_rect(void) { return who_rect1; }   /* self test: roles and agents in the @ list */
+
+static bool direct_hint;   /* self test: the J12 line shown last frame */
+bool ui_composer_test_direct_hint(void) { return direct_hint; }
+
+void ui_composer(cui_ctx *ui, ui_thread *t) {
+    bool busy = ui_thread_busy(t);
+    direct_hint = false;
+    const ui_agent *next = !t->is_draft && t->agent_next ? model_agent(t->agent_next) : NULL;
+    if (next) {   /* G20: chosen, not done: the next message is its, and the choice can be taken back */
+        char line[200];
+        TRF(line, sizeof line, composer_switch_next, TS("agent", next->name));
+        cui_row(ui, .width = CUI_FILL, .gap = 10, .align = CUI_ALIGN_CENTER, .pad_left = 4) {
+            kit_text(ui, line, .small = true, .tone = KIT_TONE_MUTED, .fill = true);
+            if (kit_link(ui, "agent-next-undo", TR(composer_switch_undo))) ui_cmd(CMD_SET_AGENT, 0, t->id, t->agent, NULL, 0, 0);
+        }
+    }
+    const char *draft = ui_draft(t);
+    const ui_agent *ag = t->agent ? model_agent(t->agent) : NULL;
+    bool cannot_send_on = !ui_pref(PREF_AGENT_TOOLS) || (ag && ag->driver && !strcmp(ag->driver, "acp")) || t->origin;   /* (as core.c's J12) */
+    if (cannot_send_on && strchr(draft, '@')) {   /* J12: named, and its agent cannot send the work on: ycode will, said before it is sent */
+        char *named = ui_named_in(draft);
+        if (named) {
+            char first[64];
+            yc_snprintf(first, sizeof first, "%.*s", (int)strcspn(named, "\n"), named);
+            const ui_role *r = ui_role_find(first);
+            const ui_agent *a = r ? NULL : model_agent(first);
+            char line[200];
+            TRF(line, sizeof line, composer_direct_named, TS("name", r ? r->name : a && a->name ? a->name : first));
+            cui_row(ui, .width = CUI_FILL, .pad_left = 4) { kit_text(ui, line, .small = true, .tone = KIT_TONE_MUTED, .fill = true); }
+            direct_hint = true;
+            free(named);
+        }
+    }
+    cui_rect pane_rect = cui_get_rect(ui, cui_make_id(ui, "chat"));
+    cui_vec2 pointer = cui_mouse_pos(ui);
+    bool in_pane = pointer.x >= pane_rect.x && pointer.x < pane_rect.x + pane_rect.w;
+    if (in_pane && !t->side_overlay) take_dropped_files(ui, t);
+    cached_commands(t);
+    paste_check(ui, t);
+    bool replying = t->nquotes && t->quotes[0].reply;
+    int chip_start = replying ? 1 : 0;
+    if (replying) {
+        cui_column_begin(ui, &(cui_box){ .width = CUI_FILL });
+        if (ui_reply_banner(ui, t)) {
+            unquote(t, 0);
+            chip_start = 0;
+            t->want_focus = true;
+        }
+    }
+    /* the chips: the quotes, then the files (a picture named as its placeholder says, "Image 1") */
+    const char *names[QUOTES_MAX + ATTACH_MAX], *icons[QUOTES_MAX + ATTACH_MAX], *tips[QUOTES_MAX + ATTACH_MAX];
+    char labels[QUOTES_MAX + ATTACH_MAX][96];
+    cui_texture thumbs[QUOTES_MAX + ATTACH_MAX];
+    int nq = t->nquotes - chip_start, na = t->nattach < ATTACH_MAX ? t->nattach : ATTACH_MAX;
+    int nn = nq + na, removed = -1, opened = -1;
+
+    for (int q = 0; q < nq; q++) {
+        char first[64];
+        const ui_quote *quote = &t->quotes[chip_start + q];
+        const char *src = quote->text;
+        size_t n = strcspn(src, "\n");
+        if (n > 40) { n = 40; while (n && ((unsigned char)src[n] & 0xC0) == 0x80) n--; }
+        yc_snprintf(first, sizeof first, "%.*s%s", (int)n, src, src[n] && src[n] != '\n' ? "…" : src[n] ? " …" : "");
+        if (quote->source) TRF(labels[q], sizeof labels[q], chat_side_chip, TS("text", first));
+        else TRF(labels[q], sizeof labels[q], composer_quote_chip, TN("n", quote->turn), TS("text", first));
+        names[q] = labels[q]; icons[q] = CUI_ICON_MESSAGE_SQUARE; tips[q] = src; thumbs[q] = 0;
+    }
+    for (int i = 0; i < na; i++) {
+        const char *tok = t->attach_tok[i];
+        if (tok) { size_t n = strlen(tok); yc_snprintf(labels[nq + i], sizeof labels[nq + i], "%.*s", n > 2 ? (int)n - 2 : (int)n, n > 2 ? tok + 1 : tok); }
+        names[nq + i] = tok ? labels[nq + i] : yc_basename(t->attach[i]);
+        icons[nq + i] = NULL; tips[nq + i] = tok ? yc_basename(t->attach[i]) : NULL;
+        thumbs[nq + i] = ui_thumb(t->attach[i]);
+    }
+    const char *atoms[ATTACH_MAX + MENTION_ATOMS];
+    int natoms = 0;
+    for (int i = 0; i < na; i++) if (t->attach_tok[i]) atoms[natoms++] = t->attach_tok[i];
+    char named[MENTION_ATOMS][88];   /* the "@Name"s in it: one piece each, marked in the accent */
+    int nnamed = strchr(draft, '@') ? mention_atoms(draft, named, MENTION_ATOMS) : 0;
+    for (int i = 0; i < nnamed; i++) atoms[natoms++] = named[i];
+    const char *insert = t->insert;   /* (freed once it is in) */
+    /* 输入框和运行中的描边共用同一个轮廓。 */
+    const yc_palette *p = ui_pal();
+    /* at most 40 % of the pane (the conversation and all under it), which its own height does not change: of the
+     * conversation's height it was a loop (taller composer, lower view, fewer lines, shorter composer...) that,
+     * whole lines rounding it, flipped between two heights each frame once something under it grew (the tray opened) */
+    float pane = t->pane_h > 0 ? t->pane_h : t->view_h;
+    int max_lines = pane > 0 ? (int)(pane * 0.4f / (UI_MESSAGE_FONT * 1.5f)) : 12;
+    if (max_lines < 3) max_lines = 3;
+    /* while its agent works, a light in shifting colors runs round its border (PREF_RUNNING_GLOW), fading in and out */
+    bool glowing = busy && t->id > 0 && ui_pref(PREF_RUNNING_GLOW) && ui_motion_on();
+    float glow = kit_ease_progress(ui, "composer-glow-k", glowing);
+    /* 键盘激活回复按钮的回车不能再触发同一帧的发送。 */
+    bool defer_focus = replying && t->want_focus && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE));
+    int ev = 0;
+#ifdef __APPLE__
+    bool mic = true;
+#else
+    bool mic = false;
+#endif
+    /* 先消费本帧的焦点请求，让菜单关闭时能把焦点交还给下一帧。 */
+    bool focus = t->want_focus && !defer_focus;
+    t->want_focus = defer_focus;
+    kit_glow(ui, "composer-glow", glow, UI_RADIUS_COMPOSER) {
+        composer_tools_args tools = { t, cui_make_id(ui, "composer") };
+        /* CUI 输入框按正文尺寸测量换行并绘制，局部应用消息字号。 */
+        cui_theme *theme = cui_theme_get(ui);
+        float body = theme->text_body;
+        theme->text_body = UI_MESSAGE_FONT;
+        ev = cui_chat_composer(ui, "composer", ui_draft(t), UI_DRAFT_CAP,
+                                   .placeholder = busy ? (ui_pref(PREF_FOLLOWUP) == 1 ? TR(composer_working_steer) : TR(composer_working_queue)) : t->fork.side ? TR(chat_side_input) : TR(composer_placeholder),
+                                   .busy = busy, .max_lines = max_lines, .attachments = names, .attachment_count = nn, .attachment_images = thumbs, .attachment_icons = icons, .attachment_tips = tips, .removed = &removed, .opened = &opened,
+                                   .atoms = atoms, .atom_count = natoms, .atom_color = ui_c(p->accent), .insert = insert,
+                                   .bg = ui_c(p->composer), .border_color = ui_over(p->composer, p->rim), .radius = UI_RADIUS_COMPOSER,
+                                   .attach_tip = TR(composer_attach), .mic_tip = TR(toolbox_voice), .send_tip = TR(composer_send), .stop_tip = TR(dialog_stop_ok),
+                                   .tools = composer_tools, .tools_user = &tools, .mic = mic, .focus = focus, .button_size = 28, .round_buttons = true, .send_while_busy = t->id > 0,
+                                   .caret_end = t->caret_end);
+        theme->text_body = body;
+        composer_rect = cui_last_rect(ui);   /* the lists float right above it (next frame's anchor) */
+    }
+    if (replying) cui_box_end(ui);
+    if (t->want_focus) cui_request_redraw(ui);
+    if (insert) { free(t->insert); t->insert = NULL; }
+    if (ev & CUI_COMPOSER_CHANGED) drop_untold(t);
+    t->caret_end = false;
+    if ((ev & (CUI_COMPOSER_FOCUSED | CUI_COMPOSER_SEND)) || (!t->fork.side && !t->sub_view)) {
+        mention_menu(ui, t);
+        slash_menu(ui, t);
+    }
+    if ((ev & CUI_COMPOSER_FOCUSED) && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_S) && !blank(ui_draft(t))) {
+        stash_put(t);
+        kit_toast(ui, TR(composer_stashed_toast), 1);
+    }
+    if (t->project > 0) ui_res_use(ui_rkey(RK_PROMPTS, t->project), YC_PRIO_BACKGROUND);   /* Up's list, there by the time it is pressed */
+    if ((ev & (CUI_COMPOSER_PREV | CUI_COMPOSER_NEXT)) && !SL.n && !MN.n && !MN.nwho && history(t, (ev & CUI_COMPOSER_PREV) ? -1 : 1)) cui_request_redraw(ui);
+    if ((ev & CUI_COMPOSER_SEND) && ui_draft(t)[0]) {
+        if (busy && t->id > 0) follow_up(t, (ev & CUI_COMPOSER_ALT) != 0);
+        else if (!busy || t->id <= 0) {
+            bool draft = t->is_draft;
+            int64_t project = t->project;
+            send(t);
+            /* a draft sent is freed (model_draft_drop): nothing below may touch t (a paste or a removal in the same
+             * frame wrote into the freed draft) */
+            if (draft && model_draft(project, false) != t) { ui_picture_dialog(ui); return; }
+        }
+    }
+#ifdef __APPLE__
+    if (ev & CUI_COMPOSER_RECORD) { t->want_focus = true; ui_toolbox_run("voice", t); }
+#endif
+    if (ev & CUI_COMPOSER_STOP) ui_stop_thread(t);   /* G44: asked when threads it started still work */
+    if ((ev & CUI_COMPOSER_REMOVE) && removed >= 0) { if (removed < nq) unquote(t, chip_start + removed); else remove_attachment(t, removed - nq); }
+    if ((ev & CUI_COMPOSER_OPEN) && opened >= 0 && opened < nq) {
+        const ui_quote *q = &t->quotes[chip_start + opened];
+        ui_thread *from = q->source ? model_thread(q->source) : t;
+        if (from) {
+            if (from->fork.side) {
+                ui_thread *parent = model_thread(from->fork.source);
+                if (parent) parent->sub_view = from->id;
+            } else if (from != t) from->sub_view = 0;
+            from->reveal_seq = q->seq; from->reveal_frames = 5;
+        }
+    }   /* to where it is from */
+    else if ((ev & CUI_COMPOSER_OPEN) && opened >= nq && opened < nn && picture_file(t->attach[opened - nq])) {
+        ui_show_picture(t->attach[opened - nq]);
+    }
+    ui_picture_dialog(ui);
+    if ((ev & CUI_COMPOSER_PASTE) && paste_big) {   /* the long text out of the draft, into a file */
+        memcpy(ui_draft(t), paste_before, UI_DRAFT_CAP);
+        const char *clip = cui_get_clipboard_text(ui);
+        if (clip) paste_text(t, clip, strlen(clip));
+        t->caret_end = true;
+    } else if (ev & CUI_COMPOSER_PASTE) paste(t);
+    if (ev & CUI_COMPOSER_ATTACH) {
+        char path[4096];
+        if (cui_app_file_dialog(NULL, &(cui_file_dialog_opts){ .kind = CUI_FILE_OPEN, .title = TR(composer_attach) }
+, path, sizeof path)) choose_file(t, path);
+    }
+}

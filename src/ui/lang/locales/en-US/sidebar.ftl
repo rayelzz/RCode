@@ -1,0 +1,56 @@
+## The sidebar (views/sidebar.c)
+
+sidebar-running = { $n } running
+sidebar-add-project = Add project…
+sidebar-remove-project = Remove project
+sidebar-no-project = No project
+sidebar-new-worktree = New thread in a worktree
+sidebar-new-file = New file
+sidebar-new-folder = New folder
+sidebar-collapse = Collapse folders
+sidebar-locate = Show the open file in the tree
+sidebar-delete-thread = Delete thread
+sidebar-no-projects = Add a project folder to start a thread with an agent.
+sidebar-no-threads = No threads yet. Start one with { $keys }.
+sidebar-ago-now = now
+sidebar-ago-minutes = { $n }m
+sidebar-ago-hours = { $n }h
+sidebar-ago-days = { $n }d
+sidebar-ago-weeks = { $n }w
+
+## The thread list (views/threadlist.c) and the threads panel (views/sidebar.c)
+
+threads-title = Threads
+threads-waiting = Waiting for you
+threads-waiting-count = { $n } waiting
+threads-chip-approval = Approval
+threads-chip-review = Review
+threads-review-count = { $n } to review
+threads-show-more = { $n } more…
+threads-more-search = Search { $project }
+threads-sent-by = Sent by “{ $name }” ({ $n })
+threads-more-options = More options
+threads-open = Open the thread
+draft-title = New thread
+draft-discard = Discard the draft
+
+## Workbench panel
+
+panel-new-tab = New tab
+panel-close = Close the panel
+panel-toggle = Panel beside the conversation
+sidebar-new-bot = New bot…
+sidebar-bot-automations = Automations…
+dock-errors-count = { $n } failed
+dock-waiting = Waiting for you
+dock-working = Working
+dock-finished = Completed
+dock-nothing = No active conversations
+dock-picture-choose = Choose a picture…
+dock-picture-kinds = Pictures
+dock-picture-initials = Show its initials
+dock-picture-folder = Find a picture in its folder
+dock-label-set = Name the tile…
+dock-label-title = Name the tile
+dock-label-desc = Shown on the project's tile in place of its letters, up to 4 characters.
+dock-label-clear = Use its letters

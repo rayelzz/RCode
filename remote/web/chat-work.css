@@ -1,0 +1,50 @@
+/* 工作过程使用与桌面相同的两级引导线。每个标题整行可点。 */
+#messages{--work-indent:28px;--work-guide:color-mix(in srgb,var(--text) 14%,transparent)}
+button.work-heading,button.work-step{
+  position:relative;display:flex;justify-content:flex-start;gap:6px;width:100%;text-align:left;
+  min-height:38px;padding:0;background:none;color:var(--sub);font-size:var(--ui-sub);line-height:1.5
+}
+button.work-title{font-size:1rem;margin-bottom:6px}
+.work-title:has(+.work-tree:not([hidden])){margin-bottom:0}
+.work-mark{
+  flex:none;display:grid;place-items:center;width:22px;height:18px;border:1px solid var(--line);border-radius:5px;
+  background:linear-gradient(color-mix(in srgb,currentColor 14%,transparent),transparent)
+}
+.work-mark svg{width:14px;height:14px}
+.work-mark svg:first-child{grid-area:1/1}
+.work-mark svg:last-child{grid-area:1/1;opacity:0;transition:opacity .16s}
+.work-heading[aria-expanded=true]:not(.live) .work-mark svg:first-child{opacity:0}
+.work-heading[aria-expanded=true]:not(.live) .work-mark svg:last-child{opacity:1}
+.work-heading>svg,.work-step>svg:last-child{width:13px;height:13px;color:var(--muted);transition:transform .16s}
+.work-heading[aria-expanded=true]>svg,.work-step[aria-expanded=true]>svg:last-child{transform:rotate(90deg)}
+.work-heading[aria-expanded=true]:not(.live)>svg{visibility:hidden}
+.work-label{display:flex;align-items:center;min-width:0;gap:5px;white-space:nowrap}
+.work-label time{font-variant-numeric:tabular-nums}
+.work-heading.live{color:var(--text)}
+.work-heading.live .work-mark{animation:pulse 1.2s ease-in-out infinite}
+.work-heading.failed,.failed .work-step,.failed .work-step small{color:var(--red)}
+.work-tree{margin:0 0 10px;min-width:0}
+.work-tree.steps{margin:0}
+/* 收起时仍露出正在执行或等待中的步骤。 */
+.work-tree.folded .work-row:not(:has(.unfinished)),.work-tree.folded>.group>.work-group{display:none}
+.work-tree.folded>.group{padding-left:0}
+.work-tree.folded>.group::before,.work-tree.folded>.group::after{content:none}
+.work-row{position:relative;padding-left:var(--work-indent);min-width:0;--join:19px}
+.work-row::before,.work-row::after,.work-heading:has(+.work-tree:not([hidden]))::after{
+  content:"";position:absolute;left:11px;top:0;border-left:1px solid var(--work-guide);pointer-events:none
+}
+.work-row::before{height:var(--join);width:9px;border-bottom:1px solid var(--work-guide);border-bottom-left-radius:8px}
+.work-row:not(:last-child)::after{top:calc(var(--join) - 8px);bottom:0}
+.work-heading:has(+.work-tree:not([hidden]))::after{top:calc(50% + 9px);bottom:0}
+.work-row>.message{margin:0;font-size:1rem;color:var(--sub);line-height:22px}
+.work-row>.assistant{padding:8px 0}
+.steps>.work-row{--join:17px}
+.steps .assistant{padding:6px 0}
+button.work-step{min-height:34px;font-weight:400;gap:7px}
+.work-step>svg:last-child{margin-left:auto}
+.work-step small{white-space:nowrap}
+.work-tags{display:flex;min-width:0;gap:4px}
+.work-tags code{padding:2px 6px;border-radius:6px;background:var(--fill);font:var(--ui-sm)/1.55 var(--mono)}
+.work-detail{margin:1px 0 7px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);background:var(--fill);padding:9px;border-radius:9px;font:var(--code-size)/1.6 var(--mono)}
+.message.tool:is(.match,.match-now){background:var(--notice);border-radius:8px}
+@media(max-width:360px){#messages{--work-indent:24px}}

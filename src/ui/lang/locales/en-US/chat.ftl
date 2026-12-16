@@ -1,0 +1,355 @@
+## The conversation (views/chat.c)
+
+chat-plan = Plan
+chat-plan-count = { $done } of { $n }
+chat-tool = Tool
+chat-thinking = Thinking…
+chat-thought = Thought
+chat-not-allowed = Not allowed
+chat-allowed = Allowed
+chat-allow-to = Allow the agent to
+# the request card's heading: what kind of thing the agent asks to do
+chat-ask-read = Read files
+chat-ask-edit = Edit files
+chat-ask-search = Search
+chat-ask-execute = Terminal
+chat-ask-fetch = Network
+chat-ask-other = Tool
+chat-ask-list = List files
+chat-waiting-answer = Waiting for your answer
+chat-tools-read = read { $n ->
+    [one] { $n } file
+   *[other] { $n } files
+}
+chat-tools-edit = edited { $n ->
+    [one] { $n } file
+   *[other] { $n } files
+}
+chat-tools-search = searched { $n ->
+    [one] once
+   *[other] { $n } times
+}
+chat-tools-execute = ran { $n ->
+    [one] { $n } command
+   *[other] { $n } commands
+}
+chat-tools-fetch = fetched { $n ->
+    [one] { $n } page
+   *[other] { $n } pages
+}
+chat-tools-other = used { $n ->
+    [one] { $n } tool
+   *[other] { $n } tools
+}
+chat-tools-list = listed { $n ->
+    [one] { $n } folder
+   *[other] { $n } folders
+}
+chat-tools-sep = { ", " }
+# a tool's row: its verb while it runs and once done, then what it works on
+chat-tool-read-now = Reading
+chat-tool-read-done = Read
+chat-tool-edit-now = Editing
+chat-tool-edit-done = Edited
+chat-tool-search-now = Searching
+chat-tool-search-done = Searched
+chat-tool-execute-now = Running
+chat-tool-execute-failed = Failed
+chat-tool-fetch-now = Fetching
+chat-tool-fetch-done = Fetched
+chat-tool-list-now = Listing
+chat-tool-list-done = Listed
+chat-background = { $n ->
+    [one] { $n } background task
+   *[other] { $n } background tasks
+}
+chat-background-title = Still running
+chat-background-agent = { "Sub-agent: " }
+chat-background-ended = { $n ->
+    [one] { $n } background task just ended
+   *[other] { $n } background tasks just ended
+}
+chat-background-limit-hours = { $n }h
+chat-background-limit-minutes = { $n }m
+chat-background-limit-seconds = { $n }s
+chat-background-done = Done · { $t }
+chat-background-failed = Failed · { $t }
+chat-background-timeout = Hit its time limit ({ $t })
+chat-background-stopped = You stopped it
+chat-background-agent-stopped = The agent stopped it
+chat-background-killed = Stopped · { $t }
+chat-background-gone = Ended with the agent
+chat-background-left = Ended · { $t }
+chat-background-stop-confirm = Stop
+chat-background-stop-sure = Click again to stop it
+chat-tool-agent-now = Delegating
+chat-tool-agent-done = Delegated
+chat-ask-agent = Sub-agent
+chat-agent-steps = { $n ->
+    [one] { $n } tool
+   *[other] { $n } tools
+}
+chat-tools-agent = delegated { $n ->
+    [one] { $n } task
+   *[other] { $n } tasks
+}
+chat-tool-other-now = Calling
+chat-tool-other-done = Called
+chat-file-added = new file
+chat-file-deleted = deleted
+chat-file-moved = moved
+chat-files-more = { $n } more files
+chat-read-show = Show what was read
+chat-read-lines = lines { $from }–{ $to }
+chat-search-found = { $n } found
+chat-diff-cut = Only the start is shown ({ $kb } KB in all): open the turn's changes for the rest.
+chat-tool-exit = exit { $n }
+chat-tool-interrupted = interrupted
+chat-asks-more = { $n } more waiting
+chat-question = Question
+chat-question-step = { $n } of { $all }
+chat-question-other = Other: type your own answer
+chat-question-secret = Type your answer (hidden)
+chat-question-many = Choose any
+chat-question-back = Back
+chat-question-next = Next
+chat-question-submit = Answer
+chat-question-skip = Skip
+chat-question-answered = Answered
+chat-question-skipped = Not answered
+chat-turn = Turn { $n }
+chat-turn-changes-tip = View changes from turn { $n }
+chat-back = ↺ Back to here
+chat-back-tip = Go back to the start of turn { $n }
+chat-terminal = Terminal
+chat-add-project = Add a project
+chat-add-project-desc = Pick a folder. Threads run an agent in it.
+chat-add-project-action = Add project
+chat-start = Start a thread
+chat-start-desc = Choose a project to start a new thread with an agent.
+chat-starting = Starting the agent…
+chat-first-message = Send a message to start the agent in this project.
+chat-error = Error
+chat-status-idle = Idle
+chat-status-starting = Starting
+chat-status-translating = Translating
+chat-status-running = Running
+chat-status-waiting = Waiting for you
+chat-status-error = Error
+chat-context-tip = Context: { $used } / { $size } tokens ({ $pct }%)
+chat-context-cost = Cost of this session: { $cost }
+chat-turn-worked = worked { $time }
+chat-agents-running = { $n ->
+    [one] { $n } sub-agent running
+   *[other] { $n } sub-agents running
+}
+chat-agents-done = { $n ->
+    [one] { $n } sub-agent done
+   *[other] { $n } sub-agents done
+}
+chat-agents-count = { $n ->
+    [one] { $n } sub-agent
+   *[other] { $n } sub-agents
+}
+chat-agent-tokens = { $n } tokens
+chat-agent-earlier = { $n ->
+    [one] { $n } earlier step
+   *[other] { $n } earlier steps
+}
+chat-agent-report = Report
+chat-agent-finished = Done
+chat-agent-failed = Failed
+chat-agent-jump = Go to its card in the conversation
+chat-agent-open = Open its conversation
+chat-agent-nothing = Nothing yet
+chat-agent-close = Close the sub-agent's conversation
+chat-compacting = Compacting the context…
+chat-compacted = Context compacted
+chat-compact-failed = Compacting the context failed
+chat-compact-manual = asked for
+chat-compact-auto = automatic
+chat-compact-tokens = { $before } → { $after } tokens
+chat-status-compacting = Compacting
+chat-compact-now = Compact the context
+chat-queued = Queued
+chat-queue-edit = Edit
+chat-queue-paused = Queue paused
+chat-queue-edit-busy = Clear the composer first. Your message is still queued.
+chat-queue-edit-files = Could not restore all attachments. Your message is still queued.
+chat-queue-edit-long = This message is too long to edit. It is still queued.
+chat-queue-remove = Remove
+chat-queue-send-now = Send now
+chat-queue-held = The queue is paused: the last turn was stopped or failed.
+chat-queue-resume = Go on
+chat-steered = Steered in
+chat-steer-queued = Came too late for that turn: queued
+chat-unresponsive = The agent did not stop when asked.
+chat-force-stop = Stop it by force
+chat-limit-continue = Goes on by itself at { $time }, when the usage limit resets.
+chat-limit-cancel = Don't
+chat-quote = Quote in the message
+chat-reply-to = Reply to this response
+chat-replying = Replying to
+chat-reply-cancel = Cancel reply
+chat-reply-header = Replying to the response in turn { $n }:
+composer-stashed = { $n ->
+    [one] 1 stashed
+   *[other] { $n } stashed
+}
+composer-stash-tip = Drafts put aside with { $platform ->
+    [macos] ⌘S
+   *[other] Ctrl+S
+}: pick one to bring it back
+composer-stashed-toast = Draft stashed
+chat-idle-import = Import sessions from Claude Code or Codex
+composer-switch-tip = Another agent can take this thread over: your next message brings it the conversation so far
+composer-translate-tip = Your messages are translated into this language before they are sent (Settings › Translation)
+chat-worktree-making = Making a worktree on { $branch }; the message goes once it is ready.
+chat-worktree-cancel = Cancel
+chat-worktree-failed = The worktree could not be made.
+chat-worktree-retry = Try again
+chat-worktree-in-project = Run in the project folder
+chat-worktree-missing = The worktree's folder is gone.
+chat-worktree-recreate = Make it again
+composer-switch-next = { $agent } takes over with your next message.
+composer-direct-named = This agent cannot hand work on: RCode gives this to { $name } directly, as its own thread.
+composer-switch-undo = Undo
+chat-handoff = Context handoff
+chat-handoff-show = Show what was sent
+chat-handoff-hide = Hide what was sent
+chat-sub-running = running
+chat-sub-idle = done
+chat-sub-stop = Stop it
+chat-driven-count = { $n } handed out
+chat-driven-running = { $n } handed out, { $r } running
+chat-named-show = What the agent was told
+chat-named-hide = Hide what the agent was told
+chat-handoff-whole = All messages in this handoff were included.
+chat-handoff-omitted = { $n ->
+    [one] One item was omitted. The agent can retrieve it with read_thread.
+   *[other] { $n } items were omitted. The agent can retrieve them with read_thread.
+}
+chat-back-fresh = ↺ Back to here (new session)
+chat-back-fresh-tip = Go back to the start of turn { $n } and continue in a new session
+chat-report-from = From RCode: a report of a thread this one started
+chat-find = Find in this conversation
+chat-find-prev = Previous
+chat-find-next = Next
+chat-find-close = Close
+chat-background-output = Show the whole command and its output
+chat-background-stop = Stop it
+chat-background-no-output = No output yet.
+chat-worktree-setup-failed = The worktree is made, but its setup command failed. The message waits.
+chat-worktree-setup-again = Run the setup again
+chat-worktree-setup-skip = Go on without it
+chat-answered-by = { $name } answers
+chat-its-agent = Its agent
+chat-driven-by = Driven by “{ $name }”: say it there.
+chat-driven-open = Open it
+chat-take-over = Take over
+chat-sent-out = { $n } sent out
+chat-sent-running = { $n } running
+chat-send-direct = Send it to them directly
+chat-sent-card = Sent out
+chat-sent-waiting = waiting for you
+chat-sent-turns = { $n ->
+    [one] 1 turn
+   *[other] { $n } turns
+}
+# a quote at the top of a sent message (composer.c's quotes): go to the reply it came from, all of it, less
+chat-quote-jump = Go to the reply it quotes
+chat-quote-more = Show all
+chat-quote-less = Show less
+# the round button over a conversation scrolled up: back to its end
+chat-to-end = To the latest
+# J60: a message from another thread drawn as a card: who sent it and what kind it is
+chat-card-report = Report
+chat-card-task = Task
+chat-card-more = More work
+chat-card-taken = Taken over
+chat-card-from = From “{ $name }”
+chat-card-end-done = Done
+chat-card-end-error = Ended with an error
+chat-card-end-stopped = Stopped
+chat-card-end-waiting = Waiting for you
+chat-card-context = context { $used } of { $size }
+chat-card-files = { $n ->
+    [one] { $n } file changed
+   *[other] { $n } files changed
+}
+chat-card-branch = branch { $name }
+chat-card-more-text = Show all
+chat-card-less-text = Show less
+chat-card-cut = Cut here ({ $size } in all): its conversation has the rest
+chat-card-raw = What the agent was sent
+chat-card-open-from = Open “{ $name }”
+chat-card-continue = Go on after a restart
+chat-card-interrupted = Cut off when RCode quit
+# J50: under the note of a turn cut off when ycode quit
+chat-continue = Continue
+# J54: what the agents spent (the title bar's context, a report's card)
+chat-context-spent = This thread in all: { $n } tokens{ $cost }
+chat-context-kids = The threads it handed out, in all: { $n } tokens{ $cost }
+chat-card-spent = { $n } tokens
+chat-card-spent-usd = { $n } tokens · { $cost }
+chat-card-in-all = { $n } in all
+# J53: the person may talk to a thread another drives; one taken over may be given back
+chat-driven-by-talk = Driven by “{ $name }”: what you say here, it hears too.
+chat-taken-from = You took this over from “{ $name }”.
+chat-give-back = Give it back
+chat-card-said = The person said
+chat-card-back = Given back
+chat-card-progress = Progress
+chat-card-ask = Asks you
+chat-card-dirty = { $n ->
+    [one] { $n } file not committed
+   *[other] { $n } files not committed
+}
+chat-card-ahead = { $n ->
+    [one] { $n } commit on its branch
+   *[other] { $n } commits on its branch
+}
+chat-card-git-late = changes not counted in time
+# a reply's translation (docs/design/agent/translation.md)
+chat-translate = Translate
+chat-translate-stop = Stop translating
+chat-translate-show = Show the translation
+chat-translate-hide = Hide the translation
+chat-translate-retry-tip = The translation failed: try again
+chat-translation-head = Translation · { $lang }
+chat-translate-failed = The translation failed
+chat-translate-retry = Try again
+chat-translate-cut = The reply is long: only its beginning was translated.
+# a message of yours translated before it was sent (docs/design/agent/translation-send.md)
+chat-sent-translating = Translating into { $lang }…
+chat-sent-translated = Sent in { $lang }
+chat-sent-head = Sent to the agent · { $lang }
+chat-sent-failed = The translation failed: the message has not been sent
+chat-sent-retry = Try again
+chat-sent-original = Send as written
+chat-sent-as-written = Not translated: sent as written
+
+chat-fork = Fork from this response
+chat-fork-title = { $title } · Fork
+chat-fork-point = Forked here
+chat-fork-source = Source · Turn { $n }
+chat-fork-files = Shared working files
+chat-fork-text = Text handoff
+chat-fork-context = Show context
+chat-side = Side chat
+chat-side-new = New side chat
+chat-side-close = Close side chat
+chat-side-quote = Quote in main chat
+chat-side-delete = This also deletes { $n } side chats.
+chat-side-input = Ask in this side chat…
+chat-side-off = Start a side chat in a main thread after its first message and workspace setup.
+chat-side-busy = Creating the conversation. Please wait.
+chat-side-quoted = Quoted side chat reply
+chat-side-chip = Side chat · { $text }
+chat-side-activity = A side chat needs attention
+chat-fork-partial = Text handoff with some history omitted
+
+chat-visual-failed = Unable to load this preview
+chat-visual-retry = Reload
+chat-visual-seconds = Worked for { $s }s
+chat-visual-minutes = Worked for { $m }m { $s }s

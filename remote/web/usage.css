@@ -1,0 +1,53 @@
+/* 统计与额度取自同一台主机。分类色只作辅助，图例和排行同时给出名称和数值。 */
+#usage{--s1:#257de0;--s2:#f47230;--s3:#00a889;--s4:#8a8e9d;--h0:#eceef2;--h1:#b6d5f8;--h2:#6aabf1;--h3:#257de0;--h4:#1757ac}
+[data-theme=dark] #usage{--s1:#338ced;--s2:#e76624;--s3:#00b894;--h0:#212126;--h1:#0e3d7e;--h2:#1b64be;--h3:#338ced;--h4:#84b9f3}
+.usage-body{flex:1;padding:0 16px calc(var(--dock-space) + 42px);font-variant-numeric:tabular-nums}
+.usage-body .segments{margin:0}
+.range-row{display:flex;gap:9px;align-items:center;margin-bottom:12px}
+.range-row .segments{flex:1}
+.range-row button.chip{height:39px;border-radius:16px}
+.usage-body>p{margin:8px 4px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tile{border-radius:18px;background:var(--fill);padding:11px 14px}
+.tile small{display:block;font-size:calc(1rem - 1.5px)}
+.tile b{font-size:calc(1rem + 10px);letter-spacing:-.025em;line-height:1.3}
+.tile .delta{font-size:var(--ui-sm);font-weight:600;color:var(--green);margin-left:6px}
+.tile.wide{grid-column:1/-1;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.tile.wide small:last-child{margin-left:auto;font-size:var(--ui-sm)}
+.tiles.skeleton .tile{height:72px;animation:pulse 1.5s infinite}
+.usage-card{margin:18px 0 0}
+.usage-card h2{font-size:var(--ui-lg);font-weight:640}
+.usage-card>.row{margin-bottom:8px}
+.legend{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;font-size:var(--ui-sm);color:var(--sub)}
+.legend span{display:flex;align-items:center;gap:5px;overflow-wrap:anywhere}
+.swatch,.heat-key i{display:block;width:10px;height:10px;flex:none;border-radius:3px}
+.chart-scroll,.heat{overflow:auto;scrollbar-width:none}
+.chart-scroll{padding:8px 0 26px}
+.stacked-bars{display:flex;align-items:stretch;height:116px;gap:2px;background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 25%)}
+.stacked-bars .bar{flex:1;flex-direction:column-reverse;justify-content:flex-start;gap:0;position:relative;background:none;border:0;min-height:0;padding:0;border-radius:0}
+.stacked-bars .bar .swatch{width:min(72%,30px);border-radius:0;min-width:3px}
+.stacked-bars .bar .swatch:last-of-type{border-radius:4px 4px 0 0}
+.stacked-bars .bar small{position:absolute;top:calc(100% + 5px);white-space:nowrap;font-size:var(--ui-xs)}
+.stacked-bars .bar:first-child small{left:2px}
+.stacked-bars .bar:last-child small{right:2px}
+.stacked-bars .bar:focus{background:var(--fill)}
+.bar-details{background:var(--fill);padding:7px 12px;border-radius:12px;font-size:var(--ui-sm);color:var(--sub)}
+.heat-grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,12px);gap:3px;min-width:max-content;justify-content:space-between}
+.heat-grid button,.heat-grid>i{display:block;width:12px;min-height:0;height:12px;padding:0;border:0;border-radius:3px}
+.heat-key{display:flex;align-items:center;gap:3px;justify-content:flex-end;font-size:calc(1rem - 2.5px);color:var(--sub);margin-top:6px}
+.rank-list>.segments{margin:8px 0}
+.rank-list .row{padding:8px 4px;margin:0}
+.rank-list .row+.row{border-top:.5px solid var(--line)}
+.rank-number{text-align:end;font-size:var(--ui-sub)}
+.rank-number small{display:block}
+.meter{height:6px;border-radius:6px;background:var(--fill);overflow:hidden}
+.meter i{display:block;height:100%;border-radius:6px}
+.rank-list .meter{margin-top:5px;height:4px}
+.quota{border-radius:18px;background:var(--fill);padding:14px 16px;margin-bottom:10px}
+.quota>.row:first-child{font-size:var(--ui-lg);font-weight:600;margin-bottom:6px}
+.quota .row>small{font-weight:400}
+.quota-line{display:grid;grid-template-columns:minmax(50px,25%) minmax(50px,1fr) auto;gap:10px;align-items:center;font-size:var(--ui-sub);margin:10px 0 3px}
+.quota-line span{color:var(--sub)}
+.quota p,.quota strong{font-size:var(--ui-sm)}
+.quota .row strong{font-size:var(--ui-xl)}
+.quota .row+.row{margin-top:8px}

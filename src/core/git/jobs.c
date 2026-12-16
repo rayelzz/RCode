@@ -1,0 +1,684 @@
+/* Git work on the thread pool (core/sched.h), so the core loop never waits on git.
+ *
+ * Work functions run on a pool thread and may only call yc_emit (thread
+ * safe) and gitops; anything touching core state happens in the after-work
+ * callback, back on the loop. Reads (diffs, branches) have a key, so a newer
+ * request replaces one still waiting; what changes a repository is kept and
+ * runs in order with the others on that repository (its serial key). */
+#include "core/core_internal.h"
+#include "core/fs/checkers.h"
+#include "syntax/lint.h"
+#include "syntax/syntax.h"
+#include "core/git/gitops.h"
+#include "os/proc.h"
+#include "core/sched.h"
+#include "core/res.h"
+#include "text/linediff.h"
+#include "core/store.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct job job;
+struct job {
+    void (*work)(job *j);
+    void (*after)(job *j);         /* on the loop; may be NULL */
+    int kind, turn;
+    int flags;                     /* commits: GIT_COMMIT_* */
+    int seq;                       /* diffs: the UI's request, echoed in the events (0: the core's own reload) */
+    int64_t project, thread;
+    char *path, *a, *b, *message, *err;
+    char *ns;                      /* its thread's checkpoint refs' prefix (yc_checkpoint_prefix), for the pool */
+    char **argv;                   /* a commit message's writer, worked out on the loop (the agent catalog is the loop's) */
+    void (*done)(int64_t thread, void *u);
+    void *u;
+};
+
+static void run_work(void *u) { job *j = u; j->work(j); }
+
+/* ran false: replaced by a newer request before it started; its after does not run */
+static void git_work(job *j);
+
+static void turn_end_work(job *j);
+static void lint_free_u(void *u);
+
+static void run_after(void *u, bool ran) {
+    job *j = u;
+    if (!ran && j->work == turn_end_work) { lint_free_u(j->u); j->u = NULL; }   /* (stopped at quitting: what it kept to check) */
+    if (ran && j->after) j->after(j);
+    if (!ran && j->work == git_work) {   /* dropped before it ran (CMD_GIT_CANCEL, quitting): the window waits for its answer */
+        yc_msg *m = yc_msg_new(EV_GIT_DONE);
+        m->project = j->project;
+        m->thread = j->thread;
+        m->i1 = 0;
+        m->i2 = j->kind;
+        m->s1 = yc_strdup(YC_T("core-git-cancelled-op"));
+        yc_emit(m);
+    }
+    free(j->path); free(j->a); free(j->b); free(j->message); free(j->err); free(j->ns);
+    yc_argv_free(j->argv);
+    free(j);
+}
+
+static job *job_new(void (*work)(job *), void (*after)(job *)) {
+    job *j = calloc(1, sizeof *j);
+    j->work = work;
+    j->after = after;
+    return j;
+}
+
+#define NET_SECONDS 120.0        /* push, pull, fetch: the network, a server that is slow to answer */
+#define SNAPSHOT_SECONDS 120.0   /* checkpoints and restores go over every file of the worktree */
+
+static void job_start(job *j, int lane, int prio, unsigned flags, const char *key_kind, double seconds) {
+    char *key = key_kind ? yc_printf("%s:%s", key_kind, j->path) : NULL;
+    /* what changes the repository: one at a time, in order */
+    const char *serial = flags & YC_TASK_KEEP ? j->path : NULL;
+    char *tag = lane == YC_LANE_NET ? yc_printf("net:%s", j->path) : NULL;   /* C5: CMD_GIT_CANCEL stops it */
+    yc_sched(&(yc_task_opts){ .lane = lane, .prio = prio, .flags = flags, .key = key, .serial = serial, .tag = tag, .seconds = seconds },
+             run_work, run_after, j);
+    free(key);
+    free(tag);
+}
+
+void yc_job_git_cancel(const char *path) {
+    char *tag = yc_printf("net:%s", path);
+    yc_sched_cancel_tag(tag);
+    free(tag);
+}
+
+static char *checkpoint_ref(const job *j, int turn) { return yc_printf("%s/%d", j->ns, turn); }
+
+/* ---- the changes and one file's diff (resources, core/res.h) ---- */
+
+#define COUNT_HUNKS 4096   /* blocks counted for a file's +/-; past them the counts are of the first ones */
+
+/* refs "a \t b" (a turn's two checkpoints) into *a and *b, or both NULL (the working tree) */
+static void split_refs(const char *extra, char **a, char **b) {
+    *a = *b = NULL;
+    const char *tab = extra ? strchr(extra, '\t') : NULL;
+    if (!tab) return;
+    *a = yc_strndup(extra, (size_t)(tab - extra));
+    *b = yc_strdup(tab + 1);
+}
+
+/* a changed file: status \t added \t removed \t staged \t path, the counts as the diff view shows them (linediff.c) */
+static void count_file(void *u, const char *path, char status, const char *old_text, const char *new_text, const char *index_text) {
+    yc_buf *b = u;
+    int added = 0, removed = 0;
+    if (strcmp(old_text, "(binary file)") && strcmp(new_text, "(binary file)")) {
+        yc_hunk *h = malloc(sizeof *h * COUNT_HUNKS);
+        if (!h) abort();
+        int k = yc_line_diff(old_text, strlen(old_text), new_text, strlen(new_text), true, h, COUNT_HUNKS);
+        for (int i = 0; i < k && i < COUNT_HUNKS; i++) { added += h[i].new_count; removed += h[i].old_count; }
+        free(h);
+    }
+    char head[64];
+    yc_snprintf(head, sizeof head, "%c\t%d\t%d\t%d\t", status, added, removed, index_text != NULL);
+    yc_buf_puts(b, head);
+    yc_buf_puts(b, path);
+    yc_buf_append(b, "\n", 1);
+}
+
+/* RK_CHANGES: the files changed, a line each (count_file); the texts are not kept: RK_DIFFFILE has a file's */
+char *yc_res_changes(const char *root, yc_rkey key, const char *extra, size_t *n, char **err) {
+    (void)key;
+    char *a, *b;
+    split_refs(extra, &a, &b);
+    yc_buf out = { 0 };
+    char *e = a ? yc_git_changes_between(root, a, b, count_file, &out) : yc_git_changes(root, count_file, &out);
+    free(a);
+    free(b);
+    if (e) { yc_buf_free(&out); *err = e; return NULL; }
+    *n = out.len;
+    return out.len ? yc_buf_take(&out) : yc_strdup("");
+}
+
+/* RK_DIFFFILE: "old \t new \t staged" lengths (-1: none), a newline, then the three texts, each ended by a NUL */
+char *yc_res_difffile(const char *root, yc_rkey key, const char *extra, size_t *n, char **err) {
+    (void)err;
+    char *a, *b, *old_text, *new_text, *index_text;
+    split_refs(extra, &a, &b);
+    yc_git_file(root, a, b, key.path ? key.path : "", &old_text, &new_text, &index_text);
+    free(a);
+    free(b);
+    yc_buf out = { 0 };
+    char head[96];
+    yc_snprintf(head, sizeof head, "%lld\t%lld\t%lld\n", old_text ? (long long)strlen(old_text) : -1LL, new_text ? (long long)strlen(new_text) : -1LL,
+             index_text ? (long long)strlen(index_text) : -1LL);
+    yc_buf_puts(&out, head);
+    const char *texts[3] = { old_text, new_text, index_text };
+    for (int i = 0; i < 3; i++) {   /* each ended by a NUL: the UI's copy points into the data */
+        if (texts[i]) yc_buf_puts(&out, texts[i]);
+        yc_buf_append(&out, "", 1);
+    }
+    free(old_text);
+    free(new_text);
+    free(index_text);
+    *n = out.len;
+    return yc_buf_take(&out);
+}
+
+/* a repository changed (a commit, a stage, files put back): its git resources are computed again */
+static void git_changed(const char *repo);
+void yc_git_changed_at(const char *repo) { git_changed(repo); }
+
+static void git_changed(const char *repo) {
+    int64_t root = yc_root_of(repo);
+    int kinds[] = { RK_GITSTATUS, RK_CHANGES, RK_DIFFFILE, RK_MARKS, RK_REPOS, RK_BLAME };
+    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++) yc_res_invalidate_root(kinds[i], root);
+}
+
+/* ---- commit and push ---- */
+
+#define MESSAGE_DIFF (24u << 10)   /* the diff a commit message is written from, cut there */
+
+/* what a commit of these paths (one a line; NULL every change) would hold: the staged diff, else the working tree's */
+static char *commit_diff(const char *repo, const char *paths) {
+    char *out = NULL;
+    char *staged[] = { "git", "diff", "--cached", "--stat", "-p", NULL };
+    yc_run(repo, staged, NULL, &out, 4u << 20);
+    if (out && *out) return out;
+    free(out);
+    out = NULL;
+    char *argv[72] = { "git", "diff", "HEAD", "--stat", "-p", "--" };
+    int n = 6;
+    char *copy = paths ? yc_strdup(paths) : NULL;
+    for (char *p = copy ? strtok(copy, "\n") : NULL; p && n < 70; p = strtok(NULL, "\n")) argv[n++] = p;
+    argv[n] = NULL;
+    yc_run(repo, argv, NULL, &out, 4u << 20);
+    /* and the new files git does not follow yet (a diff leaves them out): their start */
+    char *others[72] = { "git", "ls-files", "--others", "--exclude-standard", "--" }, *list = NULL;
+    int k = 5;
+    for (int i = 6; i < n && k < 70; i++) others[k++] = argv[i];
+    others[k] = NULL;
+    yc_run(repo, others, NULL, &list, 1u << 20);
+    yc_buf b = { 0 };
+    if (out) yc_buf_puts(&b, out);
+    int files = 0;
+    for (char *p = list ? strtok(list, "\n") : NULL; p && files < 20; p = strtok(NULL, "\n"), files++) {
+        char *path = yc_printf("%s/%s", repo, p), head[2048];
+        FILE *f = fopen(path, "rb");
+        size_t got = f ? fread(head, 1, sizeof head - 1, f) : 0;
+        if (f) fclose(f);
+        head[got] = 0;
+        yc_buf_puts(&b, "\nNew file ");
+        yc_buf_puts(&b, p);
+        yc_buf_puts(&b, ":\n");
+        yc_buf_puts(&b, head);
+        free(path);
+    }
+    free(list);
+    free(out);
+    free(copy);
+    return b.len ? yc_buf_take(&b) : (yc_buf_free(&b), NULL);
+}
+
+/* the writer's answer as a commit message: no fences, no blank lines around it */
+static char *clean_message(char *s) {
+    if (!s) return NULL;
+    char *p = s;
+    while (*p == ' ' || *p == '\n' || *p == '\r') p++;
+    if (!strncmp(p, "```", 3)) { p = strchr(p, '\n'); p = p ? p + 1 : s + strlen(s); }
+    char *out = yc_strdup(p);
+    free(s);
+    size_t n = strlen(out);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == ' ' || out[n - 1] == '\r')) out[--n] = 0;
+    if (n >= 3 && !strcmp(out + n - 3, "```")) { out[n - 3] = 0; n -= 3; while (n && out[n - 1] == '\n') out[--n] = 0; }
+    return out;
+}
+
+static char *write_message(job *j, char **summary) {
+    char *diff = commit_diff(j->path, j->a);
+    if (!diff || !*diff) { free(diff); return yc_strdup(YC_T("core-message-nothing")); }
+    if (strlen(diff) > MESSAGE_DIFF) { size_t n = MESSAGE_DIFF; while (n && ((unsigned char)diff[n] & 0xC0) == 0x80) n--; diff[n] = 0; }
+    char *path = yc_printf("%s/commit-message-%p.txt", CORE.data_dir, (void *)j);
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(diff); free(path); return yc_strdup(YC_T("core-message-failed")); }
+    fputs("Write a git commit message for the change below: a subject line of at most 72 characters in the imperative mood, "
+          "then, when the change needs it, a blank line and a few short lines saying what changed and why. "
+          "Reply with the commit message only, no quotes or code fences.\n\n", f);
+    fputs(diff, f);
+    fclose(f);
+    free(diff);
+    char *out = NULL;
+    /* run in an empty folder of ycode's (the diff is in the prompt): not the repository's CLAUDE.md, AGENTS.md (TR9) */
+    char *dd = yc_data_dir(), *cwd = yc_printf("%s/agents/commit-message", dd);
+    free(dd);
+    int rc = yc_mkdirs(cwd) ? yc_run_stdin(cwd, j->argv, path, &out, 64u << 10) : -1;
+    free(cwd);
+    remove(path);
+    free(path);
+    out = clean_message(out);
+    if (rc != 0 || !out || !*out) { free(out); return yc_strdup(YC_T("core-message-failed")); }
+    *summary = out;
+    return NULL;
+}
+
+/* who writes a commit message: YCODE_TEXT_CMD (tests), else Claude Code with its cheapest model, else Codex; NULL none */
+static char **message_writer(void) {
+    const char *test = getenv("YCODE_TEXT_CMD");
+    char **argv = calloc(12, sizeof(char *));
+    if (!argv) abort();
+#ifdef _WIN32   /* (the tests' stand-in: Git for Windows' sh, found on the PATH) */
+    if (test && *test) { argv[0] = yc_strdup("sh"); argv[1] = yc_strdup("-c"); argv[2] = yc_strdup(test); return argv; }
+#else
+    if (test && *test) { argv[0] = yc_strdup("/bin/sh"); argv[1] = yc_strdup("-c"); argv[2] = yc_strdup(test); return argv; }
+#endif
+    free(argv);
+    const yc_agent *claude = yc_agent_find("claude-code"), *codex = yc_agent_find("codex-cli");
+    char **base = claude ? yc_agent_argv(claude, NULL) : NULL;
+    if (base) {
+        argv = calloc(16, sizeof(char *));
+        argv[0] = yc_strdup(base[0]);
+        /* asked once, nothing kept (translation.md TR9): no session file, no tools, no MCP, none of the person's settings */
+        const char *more[] = { "-p", "--model", "haiku", "--effort", "low", "--output-format", "text", "--no-session-persistence",
+                               "--tools=", "--strict-mcp-config", "--setting-sources=", NULL };
+        for (int i = 0; more[i]; i++) argv[i + 1] = yc_strdup(more[i]);
+        yc_argv_free(base);
+        return argv;
+    }
+    base = codex ? yc_agent_argv(codex, NULL) : NULL;
+    if (base) {
+        argv = calloc(16, sizeof(char *));
+        argv[0] = yc_strdup(base[0]);
+        const char *more[] = { "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-c", "model_reasoning_effort=\"low\"", "-", NULL };
+        for (int i = 0; more[i]; i++) argv[i + 1] = yc_strdup(more[i]);
+        yc_argv_free(base);
+        return argv;
+    }
+    return NULL;
+}
+
+static bool uses_network(const job *j) {
+    return j->kind == CMD_GIT_PUSH || j->kind == CMD_GIT_PULL || j->kind == CMD_GIT_FETCH || j->kind == CMD_GIT_MESSAGE || j->kind == CMD_GIT_PR ||
+           (j->kind == CMD_GIT_COMMIT && (j->flags & GIT_COMMIT_PUSH));
+}
+
+static void git_work(job *j) {
+    char *summary = NULL, *err = NULL;
+    if (j->kind == CMD_GIT_COMMIT) {
+        bool amend = j->flags & GIT_COMMIT_AMEND;
+        err = yc_git_commit(j->path, j->message, j->a, amend, &summary);
+        if (!err && summary && !(j->flags & GIT_COMMIT_PUSH)) { char *s = yc_t("core-committed-as", summary, NULL); free(summary); summary = s; }
+        if (!err && (j->flags & GIT_COMMIT_PUSH)) {   /* and push: the commit's summary, then the push's outcome */
+            err = yc_git_push(j->path);
+            if (!err) { char *both = yc_t("core-committed-pushed", summary ? summary : "", NULL); free(summary); summary = both; }
+        }
+    } else if (j->kind == CMD_GIT_DISCARD) {
+        err = yc_git_discard(j->path, j->a);
+        if (!err) summary = yc_t("core-discarded", j->a, NULL);
+    } else if (j->kind == CMD_GIT_SWITCH) {
+        err = yc_git_switch(j->path, j->a, j->flags);
+        if (!err) { j->b = yc_git_branch(j->path); summary = yc_t("core-on-branch", j->b ? j->b : j->a, NULL); }
+    } else if (j->kind == CMD_GIT_PULL) {
+        err = yc_git_pull(j->path);
+        if (!err) summary = yc_strdup(YC_T("core-pulled"));
+    } else if (j->kind == CMD_GIT_FETCH) {
+        err = yc_git_fetch(j->path);
+        if (!err) summary = yc_strdup(YC_T("core-fetched"));
+    } else if (j->kind == CMD_GIT_MESSAGE) {
+        err = j->argv ? write_message(j, &summary) : yc_strdup(YC_T("core-message-no-agent"));
+    } else if (j->kind == CMD_GIT_PR) {   /* the page to create it on, filled from the commits: the person confirms it there */
+        char *argv[] = { "gh", "pr", "create", "--fill", "--web", NULL }, *out = NULL;
+        int rc = yc_run_merged(j->path, argv, &out, 64u << 10);
+        if (rc != 0) err = out && *out ? yc_strdup(out) : yc_strdup(YC_T("core-pr-failed"));
+        else summary = yc_strdup(YC_T("core-pr-opened"));
+        free(out);
+    } else err = yc_git_push(j->path);
+    yc_msg *m = yc_msg_new(EV_GIT_DONE);
+    m->project = j->project;
+    m->thread = j->thread;
+    m->i1 = err == NULL;
+    m->i2 = j->kind;
+    m->s1 = err ? err : summary ? summary : yc_strdup(j->kind == CMD_GIT_COMMIT ? YC_T("core-committed") : YC_T("core-pushed"));
+    if (err) free(summary);
+    yc_emit(m);
+}
+
+/* after a switch, on the loop: every thread on that folder (the project's own, or a worktree's)
+ * shows the branch it is on now */
+static void git_after(job *j) {
+    yc_res_invalidate_root(RK_BRANCHES, yc_root_of(j->path));   /* a commit, a switch, a pull or fetch: other branches, other counts */
+    git_changed(j->path);
+    if (j->kind != CMD_GIT_SWITCH || !j->b) return;
+    for (yc_thread *t = CORE.threads; t; t = t->next)   /* a folder with no thread: the UI reads it from its branch list (RK_BRANCHES) */
+        if (!strcmp(yc_thread_cwd(t), j->path)) {
+            free(t->branch);
+            t->branch = yc_strdup(j->b);
+            yc_emit_thread(t);
+        }
+}
+
+/* ---- resources (core/res.h): a root's branches, its repositories and worktrees ---- */
+
+char *yc_res_branches(const char *root, yc_rkey key, const char *extra, size_t *n, char **err) {
+    (void)extra;
+    (void)err; (void)key;
+    char *s = yc_git_branches(root, err);   /* NULL: not a repository (an empty list), or failed (*err, A4) */
+    if (!s && *err) return NULL;
+    if (!s) s = yc_strdup("");
+    *n = strlen(s);
+    return s;
+}
+
+char *yc_res_repos(const char *root, yc_rkey key, const char *extra, size_t *n, char **err) {
+    (void)err; (void)key;
+    char *repos = yc_git_repos(root), *trees = yc_git_worktrees(root, extra);   /* extra: the threads' worktrees (yc_wt_paths_extra) */
+    char *s = yc_printf("%s--\n%s", repos ? repos : "", trees ? trees : "");
+    free(repos);
+    free(trees);
+    *n = strlen(s);
+    return s;
+}
+
+void yc_job_git(int kind, int64_t project, int64_t root, const char *path, const char *message, const char *paths, int flags) {
+    job *j = job_new(git_work, git_after);
+    j->kind = kind;
+    j->project = project;
+    j->thread = root;   /* EV_GIT_DONE's: the root it was done in */
+    j->flags = flags;
+    j->path = yc_strdup(path);
+    /* amending with no message keeps the last one's */
+    j->message = message && *message ? yc_strdup(message) : (flags & GIT_COMMIT_AMEND) ? NULL : yc_strdup("Changes from ycode");
+    j->a = paths && *paths ? yc_strdup(paths) : NULL;
+    if (kind == CMD_GIT_MESSAGE) j->argv = message_writer();
+    bool net = uses_network(j);
+    job_start(j, net ? YC_LANE_NET : YC_LANE_GIT, YC_PRIO_VISIBLE, YC_TASK_KEEP, NULL, net ? NET_SECONDS : 0);
+}
+
+/* ---- staging a file's hunks ---- */
+
+static void stage_work(job *j) {
+    j->err = yc_git_stage_text(j->path, j->a, j->b, CORE.data_dir);
+}
+
+static void stage_after(job *j) {
+    if (j->err) yc_toast(j->err, 2);
+    git_changed(j->path);   /* the Git view sees what is staged now */
+}
+
+void yc_job_stage(int64_t project, const char *repo, const char *path, const char *text) {
+    job *j = job_new(stage_work, stage_after);
+    j->project = project;
+    j->path = yc_strdup(repo);
+    j->a = yc_strdup(path);
+    j->b = text ? yc_strdup(text) : NULL;
+    job_start(j, YC_LANE_GIT, YC_PRIO_VISIBLE, YC_TASK_KEEP, NULL, 0);
+}
+
+/* ---- checkpoints ---- */
+
+static void emit_checkpoints(yc_thread *t);
+
+static void checkpoint_work(job *j) {
+    if (!yc_file_exists(j->path)) { j->kind = -1; j->err = yc_strdup(YC_T("core-folder-gone")); return; }   /* a worktree's that went */
+    if (!yc_git_is_repo(j->path)) { j->err = yc_strdup(YC_T("core-wt-not-repo")); return; }
+    char *ref = checkpoint_ref(j, j->turn);
+    /* K2: the folder's long-lived index (by its path's hash): git hashes only what changed since the last one */
+    unsigned h = 2166136261u;
+    for (const char *p = j->path; *p; p++) { h ^= (unsigned char)*p; h *= 16777619u; }
+    char *dir = yc_printf("%s/checkpoint-index", CORE.data_dir);
+    yc_mkdirs(dir);
+    char *idx = yc_printf("%s/%08x.index", dir, h);
+    free(dir);
+    j->err = yc_git_checkpoint(j->path, ref, idx, true);
+    j->a = ref;
+    free(idx);
+}
+
+static void checkpoint_after(job *j) {
+    yc_thread *t = yc_thread_get(j->thread);
+    if (t && j->kind == -1) yc_wt_missing(t);   /* its message then waits for it (core.c) */
+    if (t && !j->err) {
+        yc_store_put_checkpoint(t->id, j->turn, j->a);
+        emit_checkpoints(t);
+        /* a turn's diff needs both its checkpoints: one asked before this one was there is computed again */
+        yc_res_invalidate((yc_rkey){ RK_CHANGES, t->id, j->turn, NULL });
+        yc_res_invalidate((yc_rkey){ RK_CHANGES, t->id, j->turn + 1, NULL });
+    }
+    if (j->done) j->done(j->thread, j->u);
+}
+
+void yc_job_checkpoint(yc_thread *t, int turn, void (*done)(int64_t thread, void *u), void *u) {
+    job *j = job_new(checkpoint_work, checkpoint_after);
+    j->thread = t->id;
+    j->ns = yc_checkpoint_prefix(t);
+    j->turn = turn;
+    j->path = yc_strdup(yc_thread_cwd(t));
+    j->done = done;
+    j->u = u;
+    /* the one before a turn holds the prompt back: it goes first */
+    job_start(j, YC_LANE_GIT, done ? YC_PRIO_VISIBLE : YC_PRIO_BACKGROUND, YC_TASK_KEEP, NULL, SNAPSHOT_SECONDS);
+}
+
+/* ---- after a turn: its checkpoint, then what it changed ---- */
+
+/* lint step 3: the problems a turn brought into its files: ycode's checks of the file after the turn, less those its
+ * text had before (a problem is the same when its rule and its line's text are: lines move). LINT_FILES files at most,
+ * LINT_SECONDS of the pool together; YC_REVIEW_LIST_MAX listed ("path \t line \t rule \t level \t arg \t code") */
+#define LINT_FILES 50
+#define LINT_SECONDS 20.0
+#define LINT_CAP 64
+
+/* V4: the files of a turn kept from its counts (GITW) for its checks (BULK), so the repository's next checkpoint does not
+ * wait for them: LINT_FILES at most, LINT_BYTES of text together (past it the rest is not checked) */
+#define LINT_BYTES (16u << 20)
+typedef struct { char *path, *old_text, *new_text; } lint_file;
+typedef struct {
+    lint_file f[LINT_FILES];
+    int n;
+    size_t bytes;
+    int64_t thread;
+    int turn, files, added, removed, problems;
+    char *root, *list;
+} lint_job;
+
+typedef struct { int files, added, removed, problems, linted; double t0; yc_buf list; const char *root; lint_job *keep; } turn_count;
+
+static void line_of(const char *text, uint32_t line, const char **s, size_t *n) {   /* a line's text, its leading blanks off */
+    const char *p = text;
+    for (uint32_t i = 0; i < line && p; i++) { p = strchr(p, '\n'); if (p) p++; }
+    if (!p) { *s = ""; *n = 0; return; }
+    while (*p == ' ' || *p == '\t') p++;
+    size_t k = strcspn(p, "\r\n");
+    *s = p;
+    *n = k;
+}
+
+static void turn_problems(turn_count *c, const char *path, const char *old_text, const char *new_text) {
+    if (c->linted >= LINT_FILES || yc_now() - c->t0 > LINT_SECONDS) return;
+    size_t nn = strlen(new_text), on = strlen(old_text);
+    if (nn > YC_LINT_MAX_BYTES) return;
+    c->linted++;
+    const yc_syn_set *syn = yc_core_syn_hold();   /* Y5: lang is used only until the drop below */
+    const yc_language *lang = yc_syn_set_detect(syn, path, NULL);
+    yc_problem *now = malloc(sizeof *now * LINT_CAP), *was = malloc(sizeof *was * LINT_CAP);
+    if (!now || !was) abort();   /* small: fatal when it fails */
+    int k = yc_lint(new_text, nn, lang, path, now, LINT_CAP), w = on <= YC_LINT_MAX_BYTES ? yc_lint(old_text, on, lang, path, was, LINT_CAP) : 0;
+    if (c->root) {   /* lint step 5: references to files that are not there (the old text's against the same disk: only new ones count) */
+        k += yc_check_refs(c->root, path, new_text, nn, lang, now + k, LINT_CAP - k);
+        if (on <= YC_LINT_MAX_BYTES) w += yc_check_refs(c->root, path, old_text, on, lang, was + w, LINT_CAP - w);
+    }
+    yc_core_syn_drop(syn);
+    for (int i = 0; i < k; i++) {
+        if (now[i].level > YC_PROB_WARNING) continue;   /* TODOs are not the turn's problems */
+        const char *ls;
+        size_t ln;
+        line_of(new_text, now[i].line, &ls, &ln);
+        bool before = false;
+        for (int j = 0; j < w && !before; j++) {
+            if (was[j].rule != now[i].rule) continue;
+            const char *os;
+            size_t oln;
+            line_of(old_text, was[j].line, &os, &oln);
+            before = oln == ln && !memcmp(os, ls, ln);
+        }
+        if (before) continue;
+        c->problems++;
+        if (c->problems > YC_REVIEW_LIST_MAX) continue;
+        size_t cl = yc_utf8_cut(ls, ln, 120);
+        char *row = yc_printf("%s\t%u\t%d\t%d\t%s\t%.*s\n", path, now[i].line, now[i].rule, now[i].level, now[i].arg, (int)cl, ls);
+        for (char *q = row; *q && q[1]; q++) if (*q == '\n') *q = ' ';   /* one line a problem */
+        yc_buf_puts(&c->list, row);
+        free(row);
+    }
+    free(now);
+    free(was);
+}
+
+static void count_turn_file(void *u, const char *path, char status, const char *old_text, const char *new_text, const char *index_text) {
+    (void)status; (void)index_text;
+    turn_count *c = u;
+    c->files++;
+    if (!strcmp(old_text, "(binary file)") || !strcmp(new_text, "(binary file)")) return;
+    if (status != 'D' && c->keep && c->keep->n < LINT_FILES) {   /* checked later, on BULK (lint_work) */
+        size_t on = strlen(old_text), nn = strlen(new_text);
+        lint_job *lj = c->keep;
+        if (nn <= YC_LINT_MAX_BYTES && lj->bytes + on + nn <= LINT_BYTES) {
+            lj->f[lj->n++] = (lint_file){ yc_strdup(path), yc_strdup(old_text), yc_strdup(new_text) };
+            lj->bytes += on + nn;
+        }
+    }
+    yc_hunk *h = malloc(sizeof *h * COUNT_HUNKS);
+    if (!h) abort();
+    int k = yc_line_diff(old_text, strlen(old_text), new_text, strlen(new_text), true, h, COUNT_HUNKS);
+    for (int i = 0; i < k && i < COUNT_HUNKS; i++) { c->added += h[i].new_count; c->removed += h[i].old_count; }
+    free(h);
+}
+
+/* the snapshot as checkpoint_work takes it, then the turn's two checkpoints compared (the counts in
+ * j->flags, j->seq, j->kind: files, added, removed) */
+static void turn_end_work(job *j) {
+    checkpoint_work(j);
+    if (j->err || j->turn < 1) return;
+    char *before = checkpoint_ref(j, j->turn - 1);
+    turn_count c = { 0 };
+    c.t0 = yc_now();
+    c.root = j->path;
+    c.keep = calloc(1, sizeof *c.keep);
+    if (!c.keep) abort();
+    j->u = c.keep;   /* turn_end_after's */
+    if (yc_git_ref_exists(j->path, before)) {
+        char *e = yc_git_changes_between(j->path, before, j->a, count_turn_file, &c);
+        free(e);   /* not counted: nothing waits for review */
+    }
+    free(before);
+    j->flags = c.files;
+    j->seq = c.added;
+    j->kind = c.removed;   /* (its problems: lint_work's, on BULK) */
+}
+
+static void lint_free(lint_job *lj) {
+    if (!lj) return;
+    for (int i = 0; i < lj->n; i++) { free(lj->f[i].path); free(lj->f[i].old_text); free(lj->f[i].new_text); }
+    free(lj->root);
+    free(lj->list);
+    free(lj);
+}
+
+static void lint_free_u(void *u) { lint_free(u); }
+
+/* a turn that changed files waits for review, unless another one started meanwhile */
+static void set_review(int64_t thread, int turn, int files, int added, int removed, int problems, const char *list) {
+    yc_thread *t = yc_thread_get(thread);
+    if (t && files > 0 && t->turn == turn && t->status != TH_RUNNING && t->status != TH_STARTING)
+        yc_set_review_list(t, &(yc_review){ turn, files, added, removed, problems }, list);
+}
+
+static void lint_work(void *u) {
+    lint_job *lj = u;
+    turn_count c = { 0 };
+    c.t0 = yc_now();
+    c.root = lj->root;
+    for (int i = 0; i < lj->n; i++) turn_problems(&c, lj->f[i].path, lj->f[i].old_text, lj->f[i].new_text);
+    lj->problems = c.problems;
+    lj->list = c.list.len ? yc_buf_take(&c.list) : NULL;
+    yc_buf_free(&c.list);
+}
+
+static void lint_after(void *u, bool ran) {   /* not run (quitting): the review without its problems */
+    lint_job *lj = u;
+    set_review(lj->thread, lj->turn, lj->files, lj->added, lj->removed, ran ? lj->problems : 0, ran ? lj->list : NULL);
+    lint_free(lj);
+}
+
+static void turn_end_after(job *j) {
+    checkpoint_after(j);
+    lint_job *lj = j->u;
+    j->u = NULL;
+    if (j->err || j->flags <= 0 || !lj) { lint_free(lj); return; }
+    if (!lj->n) { set_review(j->thread, j->turn, j->flags, j->seq, j->kind, 0, NULL); lint_free(lj); return; }
+    lj->thread = j->thread;
+    lj->turn = j->turn;
+    lj->files = j->flags;
+    lj->added = j->seq;
+    lj->removed = j->kind;
+    lj->root = yc_strdup(j->path);
+    yc_sched(&(yc_task_opts){ .lane = YC_LANE_BULK, .prio = YC_PRIO_BACKGROUND, .seconds = LINT_SECONDS + 5 }, lint_work, lint_after, lj);
+}
+
+void yc_job_turn_end(yc_thread *t, int turn) {
+    job *j = job_new(turn_end_work, turn_end_after);
+    j->thread = t->id;
+    j->ns = yc_checkpoint_prefix(t);
+    j->turn = turn;
+    j->path = yc_strdup(yc_thread_cwd(t));
+    job_start(j, YC_LANE_GIT, YC_PRIO_BACKGROUND, YC_TASK_KEEP, NULL, SNAPSHOT_SECONDS);
+}
+
+/* the turns that have both their checkpoints, for the UI's turn picker and revert */
+static void emit_checkpoints(yc_thread *t) { yc_emit_checkpoints(t); }
+
+static void restore_work(job *j) {
+    j->err = yc_git_restore(j->path, j->a);
+}
+
+static void restore_after(job *j) {
+    yc_toast(j->err ? j->err : YC_T("core-restored"), j->err ? 2 : 1);
+
+    git_changed(j->path);
+}
+
+void yc_job_restore(yc_thread *t, int turn) {
+    job *j = job_new(restore_work, restore_after);
+    j->thread = t->id;
+    j->turn = turn;
+    j->path = yc_strdup(yc_thread_cwd(t));
+    j->ns = yc_checkpoint_prefix(t);
+    j->a = checkpoint_ref(j, turn);
+    job_start(j, YC_LANE_GIT, YC_PRIO_VISIBLE, YC_TASK_KEEP, NULL, SNAPSHOT_SECONDS);
+}
+
+/* ---- a thread's checkpoint refs, gone with it (B1) ---- */
+
+static void drop_refs_work(job *j) {
+    char *list = NULL;
+    char *prefix = yc_printf("%s/", j->ns);
+    char *ls[] = { "git", "for-each-ref", "--format=delete %(refname)", prefix, NULL };
+    int rc = yc_run(j->path, ls, NULL, &list, 4u << 20);
+    free(prefix);
+    if (rc == 0 && list && *list) {   /* one transaction: all of them or none */
+        char *tmp = yc_printf("%s/drop-refs-%lld.txt", CORE.data_dir, (long long)j->thread);
+        FILE *f = fopen(tmp, "wb");
+        if (f) {
+            fputs(list, f);
+            fclose(f);
+            char *upd[] = { "git", "update-ref", "--stdin", NULL };
+            char *out = NULL;
+            yc_run_stdin(j->path, upd, tmp, &out, 64u << 10);
+            free(out);
+            remove(tmp);
+        }
+        free(tmp);
+    }
+    free(list);
+}
+
+void yc_job_drop_refs(yc_thread *t, const char *repo) {
+    job *j = job_new(drop_refs_work, NULL);
+    j->thread = t->id;
+    j->path = yc_strdup(repo);
+    j->ns = yc_checkpoint_prefix(t);
+    job_start(j, YC_LANE_GIT, YC_PRIO_BACKGROUND, YC_TASK_KEEP, NULL, 0);
+}

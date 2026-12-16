@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+"""A scripted stand-in for Claude Code's stream-json control protocol (the flags drv_claude.c passes are
+taken and ignored), so the Claude driver is tested without a model. Shapes follow Claude Code 2.1.319
+as captured on 2026-11-27 (research/ycode-对话页优化设计.html 11).
+
+A message with "subagent" in it: an Agent tool call whose sub-agent reads a file and runs a command
+(its messages carry parent_tool_use_id), then hands its report back. Any other message: a short answer."""
+import json, sys, threading, time, uuid
+for _s in (sys.stdin, sys.stdout, sys.stderr):   # Windows: the console code page (936) otherwise, and a prompt in Korean ends the mock
+    _s.reconfigure(encoding="utf-8")
+
+SESSION = "mock-claude-" + uuid.uuid4().hex[:8]
+import os
+if os.environ.get("YCODE_TEXT_RUN"):   # a text job (core/agent/textjob.c: a translation): its flags kept, the text in <text> streamed
+    # back as "[lang] text" in pieces; MOCK-FAIL in it: an error result; MOCK-SLOW: slow pieces (to be stopped)
+    if os.environ.get("RCODE_DATA_DIR"):
+        with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-text"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd().replace(os.sep, "/")}) + "\n")   # (with /: Windows' C:\\...)
+    msg = json.loads(sys.stdin.readline() or "{}").get("message", {}).get("content", "")
+    import re
+    m = re.search(r"<text>\n(.*)\n</text>", msg, re.S)
+    lang = re.search(r"\(([A-Za-z-]+)\)\.", msg) or re.search(r"into ([A-Za-z-]+)\.", msg)
+    inner = m.group(1) if m else ""
+    def piece(t):
+        sys.stdout.write(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                     "delta": {"type": "text_delta", "text": t}}}) + "\n")
+        sys.stdout.flush()
+    if "MOCK-FAIL" in inner:
+        sys.stdout.write(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "mock failure"}) + "\n")
+        sys.stdout.flush()
+        sys.exit(0)
+    out = "[" + (lang.group(1) if lang else "?") + "] " + inner
+    slow = "MOCK-SLOW" in inner
+    n = 12 if slow else 3
+    step = max(1, (len(out) + n - 1) // n)
+    for i in range(0, len(out), step):
+        piece(out[i:i + step])
+        time.sleep(0.6 if slow else 0.12)
+    sys.stdout.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": out,
+                                 "usage": {"input_tokens": 10, "output_tokens": 5}}) + "\n")
+    sys.stdout.flush()
+    sys.exit(0)
+if len(sys.argv) > 1 and "auth" in sys.argv[1:3]:   # claude auth status / login / logout, as 2.1.319 does them (its login state in a file)
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("RCODE_DATA_DIR") or "."
+    state = os.path.join(home, "mock-auth.json")
+    cmd = sys.argv[sys.argv.index("auth") + 1] if sys.argv.index("auth") + 1 < len(sys.argv) else ""
+    if cmd == "status":
+        inn = os.path.exists(state)
+        print(json.dumps({"loggedIn": inn, "authMethod": "claude.ai" if inn else "none", "email": "mock@example.com" if inn else None,
+                          "subscriptionType": "max" if inn else None, "configDirectory": home}))
+        sys.exit(0)
+    if cmd == "login":
+        print("Opening browser to sign in\u2026")
+        print("If the browser didn't open, visit: https://example.test/oauth/authorize?code=true&state=mock")
+        sys.stdout.write("Paste code here if prompted > ")
+        sys.stdout.flush()
+        code = sys.stdin.readline().strip()
+        if code == "good-code":
+            with open(state, "w") as f: f.write("{}")
+            print("Login successful.")
+            sys.exit(0)
+        print("OAuth error: Invalid code")
+        sys.exit(1)
+    if cmd == "logout":
+        if os.path.exists(state): os.remove(state)
+        print("Successfully logged out from your Anthropic account.")
+        sys.exit(0)
+    sys.exit(2)
+for a in sys.argv:   # resumed: the session it was given goes on under its id, as Claude Code's does
+    if a.startswith("--resume="): SESSION = a[len("--resume="):]
+MODEL_ARG = next((a[len("--model="):] for a in sys.argv if a.startswith("--model=")), "-")
+def name_file():   # the session's name (a rename), kept for the next start as Claude Code keeps it in the transcript
+    return os.path.join(os.environ.get("RCODE_DATA_DIR", "/tmp"), "mock-claude-name-" + SESSION)
+def set_name(title):   # as 2.1.319: session_title_changed after each rename
+    with open(name_file(), "w", encoding="utf-8") as f: f.write(title)
+    send({"type": "system", "subtype": "session_title_changed", "title": title, "session_id": SESSION})
+EFFORT_ARG = next((a[len("--effort="):] for a in sys.argv if a.startswith("--effort=")), "-")
+if os.environ.get("RCODE_DATA_DIR") and os.environ.get("YCODE_PROBE_RUN"):   # the catalog's probe (catalog.c): counted apart, and
+    # it must not read the person's settings (their hooks would run): --setting-sources= with nothing
+    with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-probes"), "a") as f:
+        f.write("probe settings=" + next((a[len("--setting-sources="):] or "none" for a in sys.argv if a.startswith("--setting-sources=")), "-") + "\n")
+elif os.environ.get("RCODE_DATA_DIR"):   # each start: the hibernation test counts them, the profiles test reads where it ran
+    with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-starts"), "a") as f:
+        f.write(SESSION + (" resume" if any(a.startswith("--resume") for a in sys.argv) else "") +
+                " home=" + os.environ.get("CLAUDE_CONFIG_DIR", "-") + " model=" + MODEL_ARG +
+                " token=" + ("1" if os.environ.get("MOCK_TOKEN") else "0") + " host=" + ("1" if os.environ.get("CLAUDECODE") else "0") +
+                " url=" + os.environ.get("ANTHROPIC_BASE_URL", "-") +   # a provider's (its key compared, never written)
+                " key=" + ("1" if os.environ.get("ANTHROPIC_AUTH_TOKEN") and os.environ.get("ANTHROPIC_AUTH_TOKEN") == os.environ.get("YCODE_TEST_KEY") else "0") +
+                " haiku=" + os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "-") + " effort=" + EFFORT_ARG +
+                " mode=" + next((a[len("--permission-mode="):] for a in sys.argv if a.startswith("--permission-mode=")), "-") + "\n")   # J59
+MODELS = [
+    {"value": "default", "resolvedModel": "mock-big", "displayName": "Default", "supportsEffort": True,
+     "supportedEffortLevels": ["low", "medium", "high"]},
+    {"value": "small", "resolvedModel": "mock-small", "displayName": "Small", "supportsEffort": False},
+]
+if os.environ.get("MOCK_CLAUDE_MODELS"):   # 测试用模型列表，支持 JSON 或文件路径
+    _m = os.environ["MOCK_CLAUDE_MODELS"]
+    MODELS = json.loads(_m) if _m.lstrip().startswith("[") else json.load(open(_m, encoding="utf-8"))
+DEFAULT_MODEL = MODELS[0].get("resolvedModel", "mock-big") if os.environ.get("MOCK_CLAUDE_MODELS") else "mock-big"   # what it says it runs
+effort = "medium"
+
+LOCK = threading.Lock()   # the background branch writes from a thread of its own
+ACTIVE = threading.Event()   # a "steady" turn runs (in a thread): a user message now is steered into it
+INTERRUPT = threading.Event()   # control_request interrupt: the steady turn ends as 2.1.319 ends a stopped one
+STEERS = []
+LIMITED = []   # "limit" was refused once: the next time it goes through
+ANSWERS = {}   # a control request of ours (can_use_tool): its response, by request id, and its event
+
+def send(obj):
+    with LOCK:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+
+def control_answer(rid, response):
+    send({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": response}})
+
+def assistant(content, parent=None):
+    send({"type": "assistant", "uuid": uuid.uuid4().hex, "parent_tool_use_id": parent,
+          "message": {"id": "msg_" + uuid.uuid4().hex[:8], "role": "assistant", "content": content}})
+
+def say(text):   # the driver takes text from the stream (--include-partial-messages), as Claude Code sends it
+    send({"type": "stream_event", "parent_tool_use_id": None,
+          "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}})
+    assistant([{"type": "text", "text": text}])
+
+def tool_result(tool_id, text, parent=None):
+    send({"type": "user", "parent_tool_use_id": parent,
+          "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": text}]}})
+
+NAMED = []   # the last message that named roles (J10)
+
+def mcp_servers():   # every --mcp-config file's servers (ycode's own, its library's: batch 8 step 5)
+    out = {}
+    for i, a in enumerate(sys.argv):
+        if a == "--mcp-config" and i + 1 < len(sys.argv):
+            with open(sys.argv[i + 1]) as f: out.update(json.load(f).get("mcpServers", {}))
+    return out
+
+def mcp_config():   # ycode's MCP service as drv_claude passes it: --mcp-config <file>
+    return mcp_servers().get("ycode")
+
+def memory_ops(text):   # bot memory (docs/design/bot/memory.md): MEMORY.md written, ycode's memory tools called, in order
+    import urllib.request
+    ops = json.loads(text.split("memory ops:", 1)[1].strip().splitlines()[0])
+    cfg = mcp_config()
+    def call(name, args):
+        if not cfg: return "mcp: none"
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        headers.update(cfg.get("headers", {}))
+        req = urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r: res = json.loads(r.read() or b"{}")
+        return res.get("result", {}).get("content", [{}])[0].get("text", "")
+    out = []
+    if cfg:
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).encode()
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        headers.update(cfg.get("headers", {}))
+        with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=60) as r:
+            names = [t.get("name") for t in json.loads(r.read() or b"{}").get("result", {}).get("tools", [])]
+        out.append("tools=" + ",".join(n for n in names if n in ("remember", "forget")))
+    for op in ops:
+        if "write" in op:
+            with open("MEMORY.md", "w") as f: f.write(op["write"])
+            out.append("wrote")
+        else: out.append(op["tool"] + ": " + call(op["tool"], op.get("args", {})))
+    return "memory: " + " | ".join(out)
+
+NAMED_TEXT = []
+
+def report_cards():   # J60: three children on mock ACP, one answering in rich markdown; their reports come while this turn runs (merged)
+    import urllib.request, re
+    cfg = mcp_config()
+    if not cfg: return "cards: none"
+    def call(name, args):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        headers.update(cfg.get("headers", {}))
+        with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=120) as r:
+            return json.loads(r.read() or b"{}").get("result", {}).get("content", [{}])[0].get("text", "")
+    started = 0
+    m = re.search(r"report cards (\d+)", NAMED_TEXT[0] if NAMED_TEXT else "")
+    tasks = ["quick rich markdown, please", "quick one", "quick two"] + ["quick %d" % i for i in range(3, int(m.group(1)) if m else 3)]
+    for task in tasks:
+        started += "Started thread" in call("start_thread", {"task": task, "agent": "mock", "worktree": False})
+    time.sleep(4 if len(tasks) <= 3 else 8)   # (their turns end meanwhile: the reports wait in this thread's queue, one message)
+    return "cards: started=%d" % started
+
+KEEP_DISPATCHING = []   # J51: set by "keep dispatching"
+
+def slow_child(task="child task: write the file"):   # J50: one child on mock ACP left waiting for an approval (it writes a file first)
+    import urllib.request
+    cfg = mcp_config()
+    if not cfg: return "slowchild: none"
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "start_thread",
+                       "arguments": {"task": task, "agent": "mock", "worktree": False}}}).encode()
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    headers.update(cfg.get("headers", {}))
+    with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=120) as r:
+        got = json.loads(r.read() or b"{}").get("result", {}).get("content", [{}])[0].get("text", "")
+    return "slowchild: started=%d" % ("Started thread" in got)
+
+def pick_models():   # start_thread's model and effort: the roster names them, a wrong one refused, one asked for, the person's default
+    import urllib.request, re
+    cfg = mcp_config()
+    if not cfg: return "pickmodel: none"
+    def call(name, args):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        headers.update(cfg.get("headers", {}))
+        with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=120) as r:
+            return json.loads(r.read() or b"{}").get("result", {}).get("content", [{}])[0].get("text", "")
+    roster = call("list_roles", {})
+    listed = bool(re.search(r"\(agent mock-claude\)[^\n]*, small - [^\n]*\n    models: default[^\n]*small", roster))
+    bad_model = "No such model" in call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "model": "huge", "worktree": False})
+    bad_effort = "Started thread" not in call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "effort": "extreme", "worktree": False})
+    asked = "Started thread" in call("start_thread", {"task": "child: asked", "agent": "mock-claude", "model": "default", "effort": "high", "worktree": False})
+    dflt = "Started thread" in call("start_thread", {"task": "child: default", "agent": "mock-claude", "worktree": False})
+    return "pickmodel: listed=%d badmodel=%d badeffort=%d asked=%d dflt=%d" % (listed, bad_model, bad_effort, asked, dflt)
+
+def use_ycode_tools(go=False):   # what an agent does with them: a child thread on a task, waited for, read (as a real one would over MCP)
+    # go: started and not waited for (G41: its report comes as a message)
+    import urllib.request, urllib.error
+    cfg = mcp_config()
+    if not cfg: return "mcp: none"
+    ids = [0]
+    def rpc(method, params=None, auth=True):
+        ids[0] += 1
+        body = json.dumps({"jsonrpc": "2.0", "id": ids[0], "method": method, "params": params or {}}).encode()
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        if auth: headers.update(cfg.get("headers", {}))
+        req = urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r: return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e: return e.code, {}
+    def call(name, args):
+        st, r = rpc("tools/call", {"name": name, "arguments": args})
+        return r.get("result", {}).get("content", [{}])[0].get("text", "")
+    unauth, _ = rpc("tools/list", auth=False)
+    st, init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "mock", "version": "1"}})
+    st, tl = rpc("tools/list")
+    tools = len(tl.get("result", {}).get("tools", []))
+    listed = "(this thread)" in call("list_threads", {})
+    started = call("start_thread", {"task": "child task: write the file", "agent": "mock", "worktree": False})
+    import re
+    m = re.search(r"Started thread (\d+)", started)
+    child = int(m.group(1)) if m else 0
+    if go == "named":   # batch 8 J10, J14: the person named a role: it is started with it (the task in the person's words)
+        m2 = re.search(r"\(role ([A-Za-z0-9-]+):", NAMED[0]) if NAMED else None
+        roster = "(role " in str(init)
+        if m2:   # J11: asked first as Claude Code asks (can_use_tool): ycode answers it by the person's setting (its answer not waited for here)
+            send({"type": "control_request", "request_id": "perm-start", "request": {"subtype": "can_use_tool", "tool_name": "mcp__ycode__start_thread",
+                  "input": {"task": "implement it as the person asked", "role": m2.group(1)}}})
+            time.sleep(0.5)
+        got = call("start_thread", {"task": "implement it as the person asked", "role": m2.group(1)}) if m2 else ""
+        mm = re.search(r"Started thread (\d+)", got)
+        return "dispatch: named=%d roster=%d child=%d" % (bool(m2), roster, int(mm.group(1)) if mm else 0)
+    if go: return "mcp: started=%d" % child
+    if go is None:   # batch 8 J15-J17 ("drive it"): the child sent more (it waits on a permission: queued), a thread it does not drive refused
+        tu = "toolu_st_" + uuid.uuid4().hex[:6]   # the call as Claude Code shows it: a tool use, its result (J19's card from it)
+        assistant([{"type": "tool_use", "id": tu, "name": "mcp__ycode__start_thread", "input": {"task": "child task: write the file", "agent": "mock"}}])
+        tool_result(tu, started)
+        sent = call("send_to_thread", {"thread_id": child, "message": "quick more, please"}) if child else ""
+        mine = re.search(r"(\d+)\t[^\n]*\(this thread\)", call("list_threads", {}))
+        refused = call("send_to_thread", {"thread_id": int(mine.group(1)), "message": "x"}) if mine else ""
+        driven = "(you drive it)" in call("list_threads", {})
+        return "drive: child=%d sent=%d refused=%d marked=%d" % (child, "Sent to thread" in sent, "not a thread you drive" in refused, driven)
+    waited = ""
+    for _ in range(20):   # G42: a wait comes back while the child waits for the person; waited again, as the answer says
+        waited = call("wait_thread", {"thread_id": child, "timeout_seconds": 45}) if child else ""
+        if "waiting for the person" not in waited: break
+        time.sleep(0.5)
+    read = call("read_thread", {"thread_id": child}) if child else ""
+    return "mcp: unauth=%d tools=%d listed=%d child=%d waited=%d read=%d" % (
+        unauth, tools, listed, child, "finished its turn" in waited, "child task" in read)
+
+def ycode_call(name, args, timeout=120):   # one of ycode's MCP tools, its answer's text
+    import urllib.request
+    cfg = mcp_config()
+    if not cfg: return "mcp: none"
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    headers.update(cfg.get("headers", {}))
+    with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=timeout) as r:
+        return json.loads(r.read() or b"{}").get("result", {}).get("content", [{}])[0].get("text", "")
+
+def ycode_tools():
+    import urllib.request
+    cfg = mcp_config()
+    if not cfg: return []
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).encode()
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    headers.update(cfg.get("headers", {}))
+    with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=60) as r:
+        return [t.get("name") for t in json.loads(r.read() or b"{}").get("result", {}).get("tools", [])]
+
+def tell_child():   # batch 12 J57, J58: a child tells its driver along the way, asks it and waits, leaves a commit and a change
+    import subprocess
+    listed = "tell_driver" in ycode_tools()
+    with open("told-a.txt", "w") as f: f.write("a\n")
+    subprocess.run(["git", "add", "told-a.txt"], capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "told a"], capture_output=True)
+    with open("told-b.txt", "w") as f: f.write("b\n")   # not committed
+    told = "Passed on" in ycode_call("tell_driver", {"message": "halfway: the file is written"})
+    answer = ycode_call("tell_driver", {"message": "Which colour should it be?", "wait": True}, timeout=700)
+    third = "Passed on" in ycode_call("tell_driver", {"message": "nearly done"})
+    refused = "3 times" in ycode_call("tell_driver", {"message": "one more"})
+    time.sleep(1.5)   # (its driver's turn ends first: this report comes soon after, held a little, J58)
+    return "child: listed=%d told=%d answer=%d third=%d refused=%d" % (listed, told, "Blue" in answer, third, refused)
+
+def tell_driver_answer(text):   # J57: the driver: a wait on the asking child refused (a ring), another child started while it
+    import re                    # asks (its place freed), a plain message queued, a wrong reply_to refused, then the answer
+    m = re.search(r"thread_id (\d+), reply_to (\d+)", text)
+    if not m: return "ask: none"
+    child, q = int(m.group(1)), int(m.group(2))
+    ring = "waiting for you" in ycode_call("wait_thread", {"thread_id": child, "timeout_seconds": 5})
+    other = "Started thread" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "worktree": False})
+    queued = "queued" in ycode_call("send_to_thread", {"thread_id": child, "message": "quick, not the answer"})
+    bad = "no question" in ycode_call("send_to_thread", {"thread_id": child, "message": "x", "reply_to": q + 100})
+    answered = "Answered" in ycode_call("send_to_thread", {"thread_id": child, "message": "Blue.", "reply_to": q})
+    return "ask: ring=%d other=%d queued=%d bad=%d answered=%d" % (ring, other, queued, bad, answered)
+
+def cross_project(text):   # batch 12 J55: a bot's home works in another project (its name the message's last word)
+    name = text.split()[-1]
+    if text.startswith("cross try"):
+        tool = "list_projects" in ycode_tools()
+        refused = "No such project you may work in" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
+        return "cross1: tool=%d refused=%d" % (tool, refused)
+    if text.startswith("cross go"):
+        listed = name in ycode_call("list_projects", {})
+        started = "Started thread" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
+        threads = "child: nothing" in ycode_call("list_threads", {"project": name})
+        return "cross2: listed=%d started=%d threads=%d" % (listed, started, threads)
+    again = "No such project you may work in" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
+    return "cross3: again=%d" % again
+
+# MOCK_CLAUDE_SCRIPTS names a JSON file of [{"match": text, "steps": [...]}].
+# A message containing a script's match plays its steps, paced like a real agent, in a thread of its own (so the
+# person's next message steers in, as with "steady"):
+#   {"think": text}                      thinking, streamed
+#   {"say": text, "cps": 90}             the answer, streamed (characters a second)
+#   {"tool": name, "input": {...}, "result": text, "ask": bool, "secs": s, "write": {"path", "content"} | "edit": {"path", "old", "new"}}
+#                                        a tool call: asked first when "ask" (waits for the person), the file really written
+#   {"sleep": s}
+#   {"fail": text}                       the turn ends with this error
+#   {"usage": {"input": n, "output": n, "context": n}}   what the result reports
+SCRIPTS = json.load(open(os.environ["MOCK_CLAUDE_SCRIPTS"], encoding="utf-8")) if os.environ.get("MOCK_CLAUDE_SCRIPTS") else []
+
+def stream(kind, text, cps):
+    step = max(1, int(cps / 30))   # about 30 deltas a second
+    for i in range(0, len(text), step):
+        delta = {"type": "text_delta", "text": text[i:i + step]} if kind == "text" else {"type": "thinking_delta", "thinking": text[i:i + step]}
+        send({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "content_block_delta", "index": 0, "delta": delta}})
+        time.sleep(step / float(cps))
+    assistant([{"type": "text", "text": text}] if kind == "text" else [{"type": "thinking", "thinking": text, "signature": "mock"}])
+
+def play(script):
+    usage = {"input_tokens": 1800, "output_tokens": 640}
+    for st in script["steps"]:
+        if INTERRUPT.is_set():
+            break
+        if "think" in st: stream("thinking", st["think"], st.get("cps", 260))
+        elif "say" in st: stream("text", st["say"], st.get("cps", 90))
+        elif "sleep" in st: INTERRUPT.wait(st["sleep"])
+        elif "fail" in st:
+            send({"type": "result", "subtype": "success", "is_error": True, "result": st["fail"], "session_id": SESSION})
+            ACTIVE.clear()
+            return
+        elif "usage" in st:
+            u = st["usage"]
+            usage = {"input_tokens": u.get("input", 1800), "output_tokens": u.get("output", 640)}
+        elif "tool" in st:
+            tu = "toolu_d_" + uuid.uuid4().hex[:8]
+            assistant([{"type": "tool_use", "id": tu, "name": st["tool"], "input": st.get("input", {})}])
+            if st.get("ask"):
+                rid = "d-" + uuid.uuid4().hex[:6]
+                ev = ANSWERS[rid] = [threading.Event(), None]
+                send({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": st["tool"],
+                      "input": st.get("input", {}), "tool_use_id": tu}})
+                ev[0].wait(3600)
+                if (ev[1] or {}).get("behavior") != "allow":
+                    tool_result(tu, "The user doesn't want to proceed with this tool use.")
+                    continue
+            time.sleep(st.get("secs", 0.5))
+            if "write" in st:
+                w = st["write"]
+                os.makedirs(os.path.dirname(w["path"]) or ".", exist_ok=True)
+                with open(w["path"], "w", encoding="utf-8") as f: f.write(w["content"])
+            if "edit" in st:
+                e = st["edit"]
+                with open(e["path"], encoding="utf-8") as f: body = f.read()
+                with open(e["path"], "w", encoding="utf-8") as f: f.write(body.replace(e["old"], e["new"], 1))
+            tool_result(tu, st.get("result", ""))
+    send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.0, "usage": usage,
+          "modelUsage": {MODEL_ARG if MODEL_ARG != "-" else DEFAULT_MODEL: {"inputTokens": usage["input_tokens"], "outputTokens": usage["output_tokens"], "contextWindow": 200000}}})
+    ACTIVE.clear()
+
+def turn(text):
+    send({"type": "system", "subtype": "init", "session_id": SESSION, "model": MODEL_ARG if MODEL_ARG != "-" else DEFAULT_MODEL,
+          "permissionMode": next((a[len("--permission-mode="):] for a in sys.argv if a.startswith("--permission-mode=")), "default"),   # as it runs
+          "slash_commands": [], "tools": ["Agent", "Read", "Bash"]})
+    send({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": int(time.time()) + 3600, "rateLimitType": "five_hour",
+          "utilization": 0.34, "unifiedWindows": {"five_hour": {"utilization": 0.34, "resetsAt": int(time.time()) + 3600, "status": "allowed"},
+                                                  "seven_day": {"utilization": 0.77, "resetsAt": int(time.time()) + 86400, "status": "allowed_warning"}}}})
+    for script in SCRIPTS:   # the website's demo: a scripted turn
+        if script["match"] in text:
+            INTERRUPT.clear()
+            ACTIVE.set()
+            threading.Thread(target=play, args=(script,), daemon=True).start()
+            return False
+    if "limit" in text and not LIMITED:   # the usage limit hit, reset in 2 s (rate_limit_event "rejected", the result an error)
+        LIMITED.append(1)
+        send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + 2, "rateLimitType": "five_hour",
+              "utilization": 1.0, "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": int(time.time()) + 2, "status": "rejected"}}}})
+        send({"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your limit", "session_id": SESSION})
+        return True
+    if "steady" in text:   # a turn that takes a while; what is written meanwhile is read by it (as 2.1.319 does)
+        def run():
+            bash = "toolu_s_" + uuid.uuid4().hex[:6]
+            assistant([{"type": "tool_use", "id": bash, "name": "Bash", "input": {"command": "sleep 2"}}])
+            INTERRUPT.clear()
+            if INTERRUPT.wait(2.5):   # stopped in its tool: is_error, and only the CLI's diagnostic as the reason (captured 2.1.319)
+                tool_result(bash, "[Request interrupted by user for tool use]")
+                send({"type": "result", "subtype": "error_during_execution", "is_error": True, "session_id": SESSION,
+                      "errors": ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"], "total_cost_usd": 0.0})
+                ACTIVE.clear()
+                return
+            tool_result(bash, "")
+            say("first" + "".join(" / " + s for s in STEERS))
+            del STEERS[:]
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.0,
+                  "usage": {"input_tokens": 1, "output_tokens": 1}})
+            ACTIVE.clear()
+        ACTIVE.set()
+        threading.Thread(target=run, daemon=True).start()
+        return False
+    if text.lstrip().startswith("child task: write the file"):   # J51: a bot's child (it runs as the bot) asks to write, as Claude Code
+        # asks (can_use_tool). Only the task itself: a report quoting the child's title is not one
+        def run():
+            tu, rid = "toolu_w_" + uuid.uuid4().hex[:6], "w-" + uuid.uuid4().hex[:6]
+            inp = {"file_path": "mock-output.txt", "content": "hi"}
+            assistant([{"type": "tool_use", "id": tu, "name": "Write", "input": inp}])
+            ev = ANSWERS[rid] = [threading.Event(), None]
+            send({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": "Write",
+                  "input": inp, "tool_use_id": tu}})
+            ev[0].wait(120)
+            res = ev[1] or {}
+            ok = res.get("behavior") == "allow"
+            tool_result(tu, "Wrote mock-output.txt" if ok else "Denied: " + str(res.get("message", "")))
+            say("wrote it" if ok else "did not write: " + str(res.get("message", ""))[:80])
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.0,
+                  "usage": {"input_tokens": 1, "output_tokens": 1}})
+            ACTIVE.clear()
+        ACTIVE.set()
+        threading.Thread(target=run, daemon=True).start()
+        return False
+    if "questions" in text:   # AskUserQuestion as Claude Code asks it (can_use_tool): two questions, one answer and any;
+        # "long questions": long descriptions (the card scrolls). Its answers come back as the reply
+        long = "long questions" in text
+        qs = [{"question": "Where should the key file go?", "header": "Place", "multiSelect": False, "options": [
+                  {"label": "Engine secrets file (Recommended)", "description": "A YAML file the engine reads at start." + (" More words about it." * 40 if long else "")},
+                  {"label": "Environment variable", "description": "Set it before the engine starts."},
+                  {"label": "Keychain", "description": "The system keychain holds it."}]},
+              {"question": "Which checks should run?", "header": "Checks", "multiSelect": True, "options": [
+                  {"label": "Unit tests", "description": "Fast, run on every change."},
+                  {"label": "Fuzz", "description": "Slow, run nightly."},
+                  {"label": "Lint", "description": "Style and simple bugs."}]}]
+        def run():
+            tu, rid = "toolu_q_" + uuid.uuid4().hex[:6], "q-" + uuid.uuid4().hex[:6]
+            assistant([{"type": "tool_use", "id": tu, "name": "AskUserQuestion", "input": {"questions": qs}}])
+            ev = ANSWERS[rid] = [threading.Event(), None]
+            send({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+                  "input": {"questions": qs}, "tool_use_id": tu}})
+            ev[0].wait(120)
+            res = ev[1] or {}
+            if res.get("behavior") == "allow":
+                got = res.get("updatedInput", {}).get("answers", {})
+                tool_result(tu, "User has answered your questions.")
+                say("answers: " + json.dumps(got, sort_keys=True))
+            else:
+                tool_result(tu, "The user declined to answer.")
+                say("answers: declined")
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.0,
+                  "usage": {"input_tokens": 1, "output_tokens": 1}})
+            ACTIVE.clear()
+        ACTIVE.set()
+        threading.Thread(target=run, daemon=True).start()
+        return False
+    if text.startswith("cross try ") or text.startswith("cross go ") or text.startswith("cross again "):   # J55
+        say(cross_project(text))
+    elif "asks you this in the middle of its turn" in text:   # J57: a child's question
+        say(tell_driver_answer(text))
+    elif text.startswith("child: tell driver"):   # J57, J58: the child
+        say(tell_child())
+    elif "tell driver test" in text:   # J57: the driver starts it (in a worktree: J58's commits counted)
+        got = ycode_call("start_thread", {"task": "child: tell driver", "agent": "mock-claude"})
+        say("tell: started=%d" % ("Started thread" in got))
+    elif text.startswith("/context"):   # a local command: its answer whole, nothing streamed (as 2.1.319)
+        assistant([{"type": "text", "text": "## Context Usage\n\n**Tokens:** 25.3k / 200k (13%)"}])
+    elif text.startswith("/compact"):   # status compacting, then its boundary (captured 2026-11-27)
+        send({"type": "system", "subtype": "status", "status": "compacting", "session_id": SESSION})
+        time.sleep(0.3)
+        send({"type": "system", "subtype": "status", "status": None, "compact_result": "success", "session_id": SESSION})
+        send({"type": "system", "subtype": "compact_boundary", "session_id": SESSION,
+              "compact_metadata": {"trigger": "manual", "pre_tokens": 43357, "post_tokens": 9782, "duration_ms": 300}})
+        send({"type": "user", "isSynthetic": True, "message": {"role": "user", "content": "This session is being continued from a previous conversation..."}})
+        send({"type": "user", "isReplay": True, "message": {"role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}})
+    elif "subagent" in text:
+        agent = "toolu_agent_" + uuid.uuid4().hex[:6]
+        assistant([{"type": "tool_use", "id": agent, "name": "Agent",
+                    "input": {"description": "look around", "prompt": "Read README.md and list src.", "subagent_type": "general-purpose"}}])
+        send({"type": "system", "subtype": "task_started", "task_id": "t1", "tool_use_id": agent, "description": "look around",
+              "task_type": "local_agent", "is_backgrounded": False, "spawn_depth": 1})
+        # as 2.1.319 does with a sub-agent in the background: the tool's result first (only that it started),
+        # its steps and its end after it
+        tool_result(agent, "Async agent launched successfully.")
+        read, ls = "toolu_r_" + uuid.uuid4().hex[:6], "toolu_l_" + uuid.uuid4().hex[:6]
+        assistant([{"type": "text", "text": "Let me look."}, {"type": "tool_use", "id": read, "name": "Read", "input": {"file_path": "README.md"}}], parent=agent)
+        tool_result(read, "# demo", parent=agent)
+        assistant([{"type": "tool_use", "id": ls, "name": "Bash", "input": {"command": "ls src"}}], parent=agent)
+        tool_result(ls, "main.c", parent=agent)
+        send({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": agent, "status": "completed",
+              "summary": "README is a title; src has main.c", "usage": {"total_tokens": 100, "tool_uses": 2, "duration_ms": 900}})
+        say("The sub-agent looked around." + ("".join("\n\nLine %d of a long answer: the card above scrolls out of view." % k for k in range(60)) if "long" in text else ""))
+    elif "bgagent" in text:   # G11: a sub-agent left in the background: the turn ends first; 2.5 s later it ends, and the
+        # CLI goes on by itself (2.1.319, research/ycode-对话页优化设计.html 11: system init, its reply, a result; no user message)
+        agent = "toolu_bga_" + uuid.uuid4().hex[:6]
+        assistant([{"type": "tool_use", "id": agent, "name": "Agent", "input": {"description": "write the docs", "prompt": "Write the docs.",
+                    "subagent_type": "general-purpose", "run_in_background": True}}])
+        send({"type": "system", "subtype": "task_started", "task_id": "bga1", "tool_use_id": agent, "description": "write the docs",
+              "task_type": "local_agent", "is_backgrounded": True, "spawn_depth": 1})
+        tool_result(agent, "Async agent launched successfully.")
+        say("It runs in the background.")
+        def later():
+            time.sleep(2.5)
+            rd = "toolu_r_" + uuid.uuid4().hex[:6]
+            assistant([{"type": "tool_use", "id": rd, "name": "Read", "input": {"file_path": "README.md"}}], parent=agent)
+            tool_result(rd, "# demo", parent=agent)
+            send({"type": "system", "subtype": "task_notification", "task_id": "bga1", "tool_use_id": agent, "status": "completed",
+                  "summary": "The docs are written.", "usage": {"total_tokens": 120, "tool_uses": 1, "duration_ms": 2500}})
+            send({"type": "system", "subtype": "init", "session_id": SESSION, "model": "mock-big"})
+            send({"type": "stream_event", "parent_tool_use_id": None,
+                  "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The sub-agent "}}})
+            time.sleep(1.0)   # (long enough for the window to see it running)
+            send({"type": "stream_event", "parent_tool_use_id": None,
+                  "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "finished."}}})
+            assistant([{"type": "text", "text": "The sub-agent finished."}])
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.0,
+                  "usage": {"input_tokens": 1, "output_tokens": 1}})
+        threading.Thread(target=later, daemon=True).start()
+    elif "background" in text:   # a shell left running past the turn: listed until it ends, 1.5 s later
+        bash = "toolu_b_" + uuid.uuid4().hex[:6]
+        timed = "timeout" in text   # its Bash call with a time limit: killed at it (as 2.1.319 kills a background command)
+        inp = {"command": "sleep 2", "description": "wait a little", "run_in_background": True}
+        if "long" in text:   # a long command (its row's words are the short description; opened, the command whole: RK_BGCMD)
+            inp["command"] = "sleep 2 && " + " && ".join("echo step-%02d-of-a-long-background-command" % k for k in range(8))
+        if timed: inp["timeout"] = 3000
+        if "late" in text:   # listed before its call is seen (as Claude Code does at times): its command comes a moment later
+            send({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "bg1", "task_type": "local_bash", "description": "wait a little"}]})
+            time.sleep(1.0)
+        assistant([{"type": "tool_use", "id": bash, "name": "Bash", "input": inp}])
+        send({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "bg1", "task_type": "local_bash", "description": "wait a little"}]})
+        send({"type": "system", "subtype": "task_started", "task_id": "bg1", "tool_use_id": bash, "is_backgrounded": True, "task_type": "local_bash"})
+        out = os.path.join(os.environ.get("RCODE_DATA_DIR", "/tmp"), "mock-bg1.output")   # F5: its output, as Claude Code names it
+        with open(out, "w") as f: f.write("".join("line %d of the background output\n" % k for k in range(1, 41)))
+        tool_result(bash, "Command running in background with ID: bg1. Output is being written to: %s" % out)
+        say("Started it.")
+        stop = BG_STOPS.setdefault("bg1", threading.Event())
+        stop.clear()
+        def ended():   # F5: ends by itself (1.5 s; "long": 30 s), or at once when stopped (control_request stop_task)
+            stopped = stop.wait(30.0 if "long" in text else 3.0 if timed else 1.5)
+            st = "stopped" if stopped else "killed" if timed else "completed"
+            send({"type": "system", "subtype": "task_notification", "task_id": "bg1", "tool_use_id": bash, "status": st, "summary": "done"})
+            send({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+        threading.Thread(target=ended, daemon=True).start()
+    elif "A report from ycode" in text and KEEP_DISPATCHING:   # J51 (RUNCAP): every report answered with another child
+        say(slow_child(task="quick again"))
+    elif "A report from ycode" in text:   # G41: a thread it started ended
+        say("Got the report.")
+    elif "keep dispatching" in text:   # J51 (RUNCAP): a child now, and one more for each report after
+        KEEP_DISPATCHING.append(1)
+        say(slow_child(task="quick first"))
+    elif "start one and go" in text:   # G41: a thread started, not waited for ("slowly": the turn goes on 2 s after, G46)
+        r = use_ycode_tools(go=True)
+        if "slowly" in text: time.sleep(2)
+        say(r)
+    elif "list skill settings" in text:   # batch 8 J32, J33: --settings' skillOverrides, --plugin-dir's skills
+        off, plug = [], []
+        for i, a in enumerate(sys.argv):
+            if a == "--settings" and i + 1 < len(sys.argv): off = sorted(k for k, v in json.loads(sys.argv[i + 1]).get("skillOverrides", {}).items() if v == "off")
+            if a == "--plugin-dir" and i + 1 < len(sys.argv):
+                d = sys.argv[i + 1]
+                ok = os.path.exists(os.path.join(d, ".claude-plugin", "plugin.json"))
+                plug = sorted(os.listdir(os.path.join(d, "skills"))) if ok and os.path.isdir(os.path.join(d, "skills")) else ["bad"]
+        say("skills off: %s plugin: %s" % (",".join(off) or "-", ",".join(plug) or "-"))
+    elif "list mcp servers" in text:   # batch 8 step 5: the library's servers given, their variables expanded or not
+        srv = mcp_servers()
+        parts = []
+        for name in sorted(srv):
+            if name == "ycode": continue
+            env = srv[name].get("env", {})
+            parts.append("%s(%s)" % (name, "expanded" if env and all("${" not in v for v in env.values()) else "raw" if env else "noenv"))
+        say("mcp servers: " + " ".join(parts) + (" strict" if "--strict-mcp-config" in sys.argv else ""))
+    elif "[ycode: tidy your memory]" in text:   # M4: the lines with "fact" in them (not the owner's) merged into one
+        import re
+        nums = [int(m.group(1)) for m in re.finditer(r"^(\d+)\. .*fact", text, re.M)]
+        say(json.dumps({"drop": nums, "add": ["Fact: merged fact"]}))
+    elif "memory ops:" in text:
+        say(memory_ops(text))
+    elif "use ycode tools" in text:   # ycode's MCP service, for real over HTTP
+        say(use_ycode_tools())
+    elif "start slow child" in text:   # J50
+        say(slow_child())
+    elif "report cards" in text:   # J60 ("report cards 8": that many children)
+        NAMED_TEXT[:] = [text]
+        say(report_cards())
+    elif "pick models" in text:   # start_thread's model and effort
+        say(pick_models())
+    elif "drive it" in text:   # batch 8: a child driven (send_to_thread)
+        say(use_ycode_tools(go=None))
+    elif "[ycode: the person named" in text:   # batch 8 J10: a role named: dispatched to it
+        NAMED[:] = [text]
+        say(use_ycode_tools(go="named"))
+    elif text.startswith("echo: "):   # the reply is what follows (the translation test's replies: MOCK-SLOW, MOCK-FAIL in them)
+        say(text[len("echo: "):])
+    else:
+        say("Done.")
+    send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION, "total_cost_usd": 0.0,
+          "usage": {"input_tokens": 1, "output_tokens": 1},
+          "modelUsage": {"claude-haiku-mock": {"inputTokens": 1, "outputTokens": 1, "contextWindow": 200000},
+                         (MODEL_ARG if MODEL_ARG != "-" else DEFAULT_MODEL): {"inputTokens": 1, "outputTokens": 1, "contextWindow": 1000000}}})
+    return True
+
+BG_STOPS = {}   # F5: a background task's stop, by its id
+if os.environ.get("RCODE_DATA_DIR") and os.path.exists(name_file()):   # resumed with a name: said at start, as 2.1.319 does
+    send({"type": "system", "subtype": "session_title_changed", "title": open(name_file(), encoding="utf-8").read(), "session_id": SESSION})
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    kind = msg.get("type")
+    if kind == "control_request":
+        req, rid = msg.get("request", {}), msg.get("request_id")
+        sub = req.get("subtype")
+        if sub == "initialize":   # its commands as 2.1.319 lists them: the group in the description's last "(...)"
+            control_answer(rid, {"models": MODELS, "current_permission_mode": "default", "commands": [
+                {"name": "compact", "description": "Clear conversation history but keep a summary in context", "argumentHint": "<optional custom summarization instructions>", "builtin": True},
+                {"name": "context", "description": "Visualize current context usage", "argumentHint": "", "builtin": True},
+                {"name": "code-review", "description": "Review the changes since a fixed point (user)", "argumentHint": "[base]", "builtin": False},
+                # J30: as 2.1.319 says skills: one in the folders here (user), one only claude.ai has
+                {"name": "pdf", "description": "Read and write PDF files (user)", "argumentHint": "", "builtin": False},
+                {"name": "synced-skill", "description": "A skill kept on claude.ai (claude.ai sync)", "argumentHint": "", "builtin": False}]})
+        elif sub == "get_usage":   # batch 13 step 4: ycode's plan question (its child, YCODE_QUOTA_RUN): answered as 2.1.319 does
+            if os.environ.get("MOCK_CLI_QUOTA") != "1":   # (only in the quota test: elsewhere the sessions' own reports stay)
+                send({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "get_usage is not supported in this context"}})
+            else:
+                spent = 0.01 if os.environ.get("MOCK_CLI_SPEND") == "1" else 0
+                control_answer(rid, {"session": {"total_cost_usd": spent}, "subscription_type": "max", "rate_limits_available": True,
+                    "rate_limits": {"five_hour": {"utilization": 24, "resets_at": "2100-01-01T00:00:00+00:00"}, "seven_day": {"utilization": 10},
+                        "limits": [{"kind": "session", "percent": 24, "percent_precise": 23.9, "resets_at": "2100-01-01T00:00:00+00:00"},
+                                   {"kind": "weekly_all", "percent": 10, "resets_at": "2100-01-07T00:00:00+00:00"},
+                                   {"kind": "weekly_scoped", "percent": 3, "scope": {"model": {"display_name": "Fable"}}}],
+                        "spend": {"enabled": False}}})
+        elif sub == "get_settings":
+            control_answer(rid, {"effective": {}, "applied": {"model": DEFAULT_MODEL, "effort": effort}})
+        elif sub == "rename_session":   # ycode's rename: kept, said back; what came written down for the test
+            if os.environ.get("RCODE_DATA_DIR"):
+                with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-renames"), "a", encoding="utf-8") as f: f.write(req.get("title", "") + "\n")
+            set_name(req.get("title", ""))
+            control_answer(rid, {})
+        elif sub == "stop_task":   # F5: as Claude Code's own task list stops one
+            ev = BG_STOPS.get(req.get("task_id"))
+            if ev: ev.set()
+            control_answer(rid, {})
+        elif sub == "apply_flag_settings":
+            effort = req.get("settings", {}).get("effortLevel", effort)
+            control_answer(rid, {})
+        elif sub == "interrupt":
+            INTERRUPT.set()
+            control_answer(rid, {})
+        elif (sub == "set_permission_mode" and req.get("mode") == "bypassPermissions" and "--allow-dangerously-skip-permissions" not in sys.argv
+              and "--dangerously-skip-permissions" not in sys.argv):   # as 2.1.319 refuses it
+            send({"type": "control_response", "response": {"subtype": "error", "request_id": rid,
+                  "error": "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions"}})
+        elif sub == "set_model" and req.get("model") == "mock-refused":   # a switch the CLI refuses: the model before stays
+            send({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "Model mock-refused is not available"}})
+        else:
+            control_answer(rid, {})
+    elif kind == "control_response":   # the answer to one of ours (a question)
+        r = msg.get("response", {})
+        ev = ANSWERS.get(r.get("request_id"))
+        if ev: ev[1] = r.get("response"); ev[0].set()
+    elif kind == "user":
+        content = msg.get("message", {}).get("content", [])
+        text = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+        if ACTIVE.is_set(): STEERS.append(text); continue   # into the running turn
+        if (os.environ.get("RCODE_DATA_DIR") and os.path.exists(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-lost"))
+                and any(a.startswith("--resume") for a in sys.argv)):   # the stored session gone: out before system/init, as Claude Code does
+            sys.stderr.write("No conversation found with session ID: %s\n" % SESSION)
+            sys.exit(1)
+        if os.environ.get("RCODE_DATA_DIR"):   # the prompt as it came, for the agent-switch test
+            with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-prompt.txt"), "w", encoding="utf-8") as f: f.write(text)
+        if text.startswith("name yourself "): set_name(text[len("name yourself "):])   # renamed in the CLI itself (its /rename)
+        turn(text)

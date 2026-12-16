@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>@RCODE_APP_NAME@</string>
+    <key>CFBundleDisplayName</key><string>@RCODE_APP_NAME@</string>
+    <key>CFBundleIdentifier</key><string>@RCODE_BUNDLE_ID@</string>
+    <key>CFBundleExecutable</key><string>@RCODE_APP_NAME@</string>
+    <key>RCodeChannel</key><string>@RCODE_CHANNEL@</string>
+    <key>RCodeDataFolder</key><string>@RCODE_HOME_NAME@</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>@YCODE_VERSION@</string>
+    <key>CFBundleVersion</key><string>@YCODE_VERSION@</string>
+    <key>LSMinimumSystemVersion</key><string>@RCODE_MIN_MACOS@</string>
+    <key>NSMicrophoneUsageDescription</key><string>@RCODE_APP_NAME@ 使用麦克风进行语音输入和录屏。</string>
+    <key>NSCameraUsageDescription</key><string>录屏时可以加入摄像头画面。</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>使用系统语音识别将语音转成文字。</string>
+    <key>NSAudioCaptureUsageDescription</key><string>录制你选择的系统声音。</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <!-- What the system's privacy prompts say (TCC): RCode's agents, shells and git work in the
+         person's project folders, wherever they are, and its terminals run what they build. -->
+    <key>NSDesktopFolderUsageDescription</key><string>@RCODE_APP_NAME@ and the agents, terminals and git it runs work on projects in your Desktop folder.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>@RCODE_APP_NAME@ and the agents, terminals and git it runs work on projects in your Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>@RCODE_APP_NAME@ and the agents, terminals and git it runs work on projects in your Downloads folder.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>@RCODE_APP_NAME@ and the agents, terminals and git it runs work on projects on this disk.</string>
+    <key>NSNetworkVolumesUsageDescription</key><string>@RCODE_APP_NAME@ and the agents, terminals and git it runs work on projects on this network disk.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Programs run by @RCODE_APP_NAME@'s agents and terminals reach devices on your local network, such as a development server.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Scripts run by RCode's agents and terminals control other apps.</string>
+    <!-- Agents are user-installed CLIs started as child processes, so the app
+         cannot be sandboxed (no Mac App Store); see CLAUDE.md. -->
+</dict>
+</plist>

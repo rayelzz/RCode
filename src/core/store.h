@@ -1,0 +1,224 @@
+/* SQLite persistence, used only from the core thread. */
+#ifndef YC_STORE_H
+#define YC_STORE_H
+
+#include "proto/msg.h"   /* YC_RUN_* */
+#include "base/util.h"   /* yc_buf */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    int64_t thread;
+    int seq, kind, status, resolved;
+    const char *text, *title, *input, *output;
+    bool keep_output;     /* put: the output in the database stays (what is in memory is cut) */
+    const char *detail;   /* a tool's detail, JSON (schema 26) */
+} yc_item_row;
+
+/* a thread's row: its items are not read with it (yc_store_read_items, when it is opened) */
+typedef struct {
+    int64_t id, project, updated;
+    const char *title, *agent, *session, *branch, *worktree;
+    int turns, items, last_seq;   /* its user items, its items, the highest seq: kept in the row (schema 1) */
+    const char *review;           /* the turn waiting for review, yc_review_put's text, or NULL (schema 3) */
+    const char *usage;            /* "used size\tcost" as the agent last said, or NULL (schema 4) */
+    int64_t parent;               /* a sub-agent's conversation: its parent thread and the row there, 0 none (schema 5) */
+    int parent_seq;
+    const char *queue;            /* its queued messages, JSON [{text, files}], or NULL (schema 6) */
+    bool pinned, archived;        /* the list's (schema 7) */
+    int64_t snooze_until;
+    int handoff;                  /* its turns when its agent was switched, 0 never (schema 8) */
+    int handoff_from;             /* the next message's handoff starts after this item, 0 all of it, -1 none (schema 9) */
+    const char *parked;           /* the sessions it left, JSON {continuation: {agent, session, seq}} (schema 9) */
+    const char *want_config;      /* the choices its next session starts with, JSON {id: value} (schema 10, G7) */
+    int64_t worktree_id;          /* its worktree's row, 0 none (schema 11) */
+    int worktree_state;           /* that row's YC_WT_* */
+    const char *refs_ns;          /* its checkpoint refs' install id, NULL the old names (schema 12, B1) */
+    const char *worktree_base;    /* that row's base_oid */
+    const char *agent_next;       /* "agent \t model" its next message goes to (schema 13, G20), NULL none */
+    int64_t origin;               /* the thread that started it, 0 the person (schema 14, G40) */
+    const char *resume_at;        /* schema 15 (G8): a rewound session's point, the usage limit it goes on after */
+    int64_t limit_until;
+    int limit_item;
+    const char *role;             /* the role it runs as (schema 21, batch 8), NULL none */
+    int64_t driven;               /* the thread that drives it (schema 22, batch 8 J15), 0 the person's own */
+    const char *config_now;       /* the options in effect when its agent last said, JSON {id: value} (schema 27, J59) */
+    int turn_open;                /* the turn going when the app last went, 0 none (schema 28, J50) */
+    bool queue_held, report_quiet;   /* J56: its queue waits for the person; its turns' ends not reported */
+    int driven_turns;             /* J56: turns its driver sent since the person last spoke */
+    bool cap_wait;                /* J56: waits for room among the agents at work (G46) */
+    const char *spent;            /* J54: "in out cache_read cache_write usd" its agents spent (schema 29), NULL none */
+    int taken;                    /* J53: the turn the person took it over at (schema 31), 0 not taken */
+    yc_fork_meta fork;
+    int seen_turn;                /* batch 14 D1: the last turn the person saw (schema 32) */
+    bool final_reply;            /* 末条消息是正常结束的回复。 */
+} yc_thread_row;
+
+typedef struct {
+    int64_t id;
+    const char *name, *path;
+    int sort_order;               /* batch 14 D1: its place among the projects (schema 33) */
+    const char *icon;             /* D6: the person's icon (a file in icons/), "-" its initials, NULL found in the folder */
+} yc_project_row;
+
+/* a worktree ycode registered (schema 11; docs/design/worktree/model-create.md). state: YC_WT_* (proto/msg.h) */
+typedef struct {
+    int64_t id, project;
+    char *path, *branch, *base_ref, *base_oid;
+    bool managed;
+    int state, step;
+} yc_wt_row;
+
+typedef struct {
+    void (*project)(void *u, const yc_project_row *row);
+    void (*thread)(void *u, const yc_thread_row *row);
+} yc_store_load_cb;
+
+bool yc_store_open(const char *path);
+int yc_store_newer(void);   /* after a failed yc_store_open: the schema of a database a newer build made (left alone), 0 none */
+void yc_store_close(void);
+void yc_store_load(const yc_store_load_cb *cb, void *u);   /* projects (in their order) and threads, not their items */
+void yc_store_load_project(int64_t project, const yc_store_load_cb *cb, void *u);   /* 0: as yc_store_load; else that one and its threads */
+void yc_store_thread_seen(int64_t id, int turn);            /* batch 14 D1: the last turn the person saw */
+void yc_store_project_order(const int64_t *ids, int n);     /* the projects' order: these, first to last (one transaction) */
+void yc_store_project_icon(int64_t id, const char *icon);   /* D6: NULL found in its folder, "-" its initials, else a file in icons/ */
+/* Any thread (the pool): a thread's items in order, through a read-only connection of its own (WAL lets it
+ * read while the core writes). False when the database could not be opened. */
+bool yc_store_read_items(int64_t thread, void (*item)(void *u, const yc_item_row *row), void *u);
+/* On their own read-only connection (any thread): rows offset.. (limit -1: all), and every row's sizes only */
+bool yc_store_read_items_at(int64_t thread, int offset, int limit, void (*item)(void *u, const yc_item_row *row), void *u);
+typedef struct { int seq, kind, status, resolved; int64_t text_len, lines, out_len; } yc_index_row;
+bool yc_store_read_index(int64_t thread, void (*item)(void *u, const yc_index_row *row), void *u);
+void yc_store_update_counts(int64_t thread, int turns, int items, int last_seq);
+char *yc_store_read_output(int64_t thread, int seq, size_t *n);   /* any thread (its own connection) */
+
+/* bots (schema 18, core/bot/bot.c) */
+typedef struct {
+    int64_t id, project;
+    const char *name, *folder, *agent, *model, *mode;   /* folder: its name under <data>/bots; model, mode: NULL the agent's */
+    bool paused;
+    const char *role;             /* schema 23 (batch 8 step 6): the role it runs as, NULL an older bot (its SOUL.md) */
+    int64_t home_thread;          /* schema 25 (the bot page): its main conversation, 0 none */
+    const char *limits;           /* J51: its home's unattended settings, JSON (the column made for them at schema 18), NULL none */
+    const char *projects;         /* J55: the projects its home's threads may work in, JSON {all, ids} (schema 18's column), NULL none */
+} yc_bot_row;
+int64_t yc_store_add_bot(const char *name, const char *agent);   /* its id; the rest set by yc_store_update_bot */
+void yc_store_update_bot(const yc_bot_row *b);
+void yc_store_run_note(int64_t run, const char *note);   /* J51: a word on a run (its status kept) */
+typedef struct { int64_t run, thread, bot; } yc_run_ref;
+int yc_store_runs_going(yc_run_ref *out, int cap);       /* J50: the runs left going (before yc_store_runs_unknown) */
+void yc_store_delete_bot(int64_t id);
+void yc_store_load_bots(void (*bot)(void *u, const yc_bot_row *b), void *u);
+
+/* a bot's memory (schema 24, core/bot/memory.c) */
+void yc_store_mem_history_add(int64_t bot, int by, const char *label, int64_t thread, const char *added, const char *removed, int keep);
+int yc_store_mem_pending_add(int64_t bot, const char *label, const char *line, int keep);   /* the oldest dropped past keep */
+char *yc_store_mem_pending_take(int64_t id, int64_t bot);
+int yc_store_mem_pending_count(int64_t bot);
+bool yc_store_mem_undo_info(int64_t id, int64_t bot, char **added, char **removed, char **later);   /* marks it undone */
+void yc_store_mem_forget_bot(int64_t bot);
+void yc_store_bot_tidy(int64_t bot, bool *on, char *day, size_t cap, int *fails);   /* M4: its switch, the day last, failures in a row */
+void yc_store_bot_tidy_set(int64_t bot, bool on, const char *day, int fails);
+char *yc_store_mem_tidied(int64_t bot, int64_t since);   /* the lines tidy-ups took out since (NULL none) */
+char *yc_store_mem_json(int64_t bot, size_t *n);
+char *yc_store_bot_activity_json(int64_t bot, int64_t project, int most, size_t *n);   /* RK_BOT_ACTIVITY, the pool */   /* the pool: {"pending": [...], "history": [...]} */
+
+/* automations and their runs (schema 19, core/bot/auto.c) */
+typedef struct {
+    int64_t id, bot;
+    const char *name, *prompt, *schedule, *precheck;   /* schedule: 5 fields of cron (text/cron.h); precheck NULL none */
+    int grace_min;
+    bool enabled;
+    int64_t next_at;                                   /* seconds, 0 not worked out yet */
+    int runs_in;                                       /* schema 25: 0 a new thread each time, 1 the bot's main conversation */
+    int auto_mode;                                     /* schema 30 (J51): -1 the bot's, 0 off, 1 on */
+} yc_auto_row;
+int64_t yc_store_auto_save(const yc_auto_row *a);      /* id 0: added; its id */
+void yc_store_auto_delete(int64_t id);                 /* its runs too */
+void yc_store_bot_forget(int64_t bot);                 /* a bot's automations and runs */
+void yc_store_load_autos(void (*row)(void *u, const yc_auto_row *a), void *u);
+int64_t yc_store_run_add(int64_t automation, int64_t bot, int64_t thread, int64_t due, int status, const char *note);
+void yc_store_run_set(int64_t id, int64_t thread, int status, const char *note);   /* note NULL: kept */
+int yc_store_runs_unknown(void);                       /* at start: running ones made YC_BOTRUN_UNKNOWN; how many */
+char *yc_store_bot_json(int64_t bot, size_t *n);       /* RK_BOT, any thread: {automations: [...], runs: [...]}; NULL on error */
+
+int64_t yc_store_add_project(const char *name, const char *path);
+void yc_store_delete_project(int64_t id);
+void yc_store_set_aside_project(int64_t id);            /* removed from the list, its threads kept (deleted = 2) */
+int64_t yc_store_take_back_project(const char *path);   /* that folder's set-aside project shown again: its id, 0 none */
+void yc_store_rename_project(int64_t id, const char *name);
+bool yc_store_project_path_taken(const char *path);   /* a project's row (a deleted one too) has this path */
+bool yc_store_move_project(int64_t id, const char *path);   /* its folder; false when another project has that path */
+bool yc_store_purge_step(void);   /* C7: deleted threads' rows removed a step at a time; false when none is left */
+int64_t yc_store_add_thread(int64_t project, const char *title, const char *agent);
+void yc_store_update_thread(int64_t id, const char *title, const char *agent, const char *session,
+                            const char *branch, const char *worktree);
+void yc_store_delete_thread(int64_t id);
+void yc_store_set_review(int64_t thread, const char *review);   /* NULL: none */
+void yc_store_set_usage(int64_t thread, const char *usage);     /* "used size\tcost" */
+void yc_store_set_parent(int64_t thread, int64_t parent, int parent_seq);
+void yc_store_set_queue(int64_t thread, const char *queue);   /* NULL: none */
+void yc_store_set_handoff(int64_t thread, int turn);
+void yc_store_set_parked(int64_t thread, int handoff_from, const char *parked);   /* the switch's sessions left, the handoff to come */
+void yc_store_set_want(int64_t thread, const char *want_config);   /* NULL: none */
+void yc_store_set_config_now(int64_t thread, const char *config_now);   /* J59; NULL: none */
+void yc_store_set_turn_open(int64_t thread, int turn);   /* J50: 0 none */
+void yc_store_set_spent(int64_t thread, const char *spent);   /* J54 */
+void yc_store_set_taken(int64_t thread, int turn);            /* J53: 0 not taken */
+void yc_store_set_chain(int64_t thread, bool held, bool quiet, int driven_turns, bool cap_wait);   /* J56 */
+int64_t yc_store_wt_add(int64_t project, const char *path, const char *branch, int state);   /* its id (a path registered before: reused) */
+void yc_store_wt_set(int64_t id, int state, int step, const char *base_ref, const char *base_oid);   /* NULL: kept */
+bool yc_store_wt_get(int64_t id, yc_wt_row *out);
+bool yc_store_fts_backfill(void);   /* F3: the next items of before the search, indexed; false when done (the loop's) */
+/* 按会话或项目限定范围。两者均为 0 时保留全局搜索。 */
+bool yc_store_search(const char *query, int64_t thread, int64_t project, int limit, void (*hit)(void *u, int64_t thread, int seq, const char *text), void *u);
+bool yc_store_prompts(int64_t project, int limit, void (*fn)(void *u, int64_t thread, const char *text), void *u);   /* RK_PROMPTS */
+void yc_store_wt_set_opts(int64_t id, const char *opts);
+void yc_store_wt_set_branch(int64_t id, const char *branch);   /* schema 16: the options it was asked with (JSON) */
+char *yc_store_wt_opts(int64_t id);   /* false none; free with yc_wt_row_free */
+void yc_wt_row_free(yc_wt_row *r);
+void yc_store_wt_trash(int64_t id, const char *ref);
+char *yc_store_storage_json(size_t *n);           /* RK_STORAGE's rows (any thread), JSON; NULL on error */
+char *yc_store_project_paths(int max);            /* the projects' folders, one a line, `max` at most (any thread); NULL on error */
+void yc_store_wt_set_keep(int64_t id, bool keep);
+char *yc_store_wt_trash_ref(int64_t id);
+int yc_store_wt_idle(int64_t before, int64_t *ids, int max);   /* the auto clean's candidates (ids) */
+/* deleted ones whose snapshot is older than before (Unix s): ids, refs and their repositories (malloc'd), at most max */
+int yc_store_wt_expired(int64_t before, int64_t *ids, char **refs, char **paths, int max);   /* the snapshot taken before it was deleted */
+int yc_store_wt_in_state(int state, int64_t *ids, int max);   /* the rows in that state (at most max) */
+void yc_store_set_thread_wt(int64_t thread, int64_t wt);
+void yc_store_set_refs_ns(int64_t thread, const char *ns);
+void yc_store_set_agent_next(int64_t thread, const char *v);
+void yc_store_set_role(int64_t thread, const char *role);
+void yc_store_set_driven(int64_t thread, int64_t driven);   /* schema 22 (J15): 0 taken over or the person's */   /* schema 21: the role it runs as, NULL none */
+void yc_store_set_origin(int64_t thread, int64_t origin);
+void yc_store_set_resume(int64_t thread, const char *resume_at, int64_t limit_until, int limit_item);   /* NULL: none */
+void yc_store_set_marks(int64_t thread, bool pinned, bool archived, int64_t snooze_until);
+bool yc_store_html_matches(int64_t thread, int seq, const char *id);
+char *yc_store_user_files(int64_t thread, int seq);
+bool yc_store_put_item(const yc_item_row *row);
+void yc_store_point(int64_t thread, int seq, const char *identity, const char *session, const char *point);
+bool yc_store_get_point(int64_t thread, int seq, const char *identity, const char *session, char **point);
+int64_t yc_store_fork_request(uint64_t request);
+bool yc_store_fork(int64_t id, const yc_fork_meta *f, uint64_t request);
+bool yc_store_fork_finish(bool ok);
+int yc_store_fork_copy(int64_t id, int64_t source, int seq);
+void yc_store_delete_items_from(int64_t thread, int seq);   /* removes items with seq >= seq */
+/* translations (docs/design/agent/translation.md TR5): put and delete on the loop; the reads any thread (their own connection) */
+void yc_store_put_translation(int64_t thread, int seq, const char *lang, uint64_t hash, const char *text, bool cut, const char *agent,
+                              const char *model);
+void yc_store_delete_translations_from(int64_t thread, int seq);
+char *yc_store_read_item_text(int64_t thread, int seq, int *kind);   /* NULL: not there */
+/* 1 kept for this text (hash), its text, agent, model (malloc'd); 0 none (or for another text); -1 not read */
+int yc_store_read_translation(int64_t thread, int seq, const char *lang, uint64_t hash, char **text, bool *cut, char **agent, char **model);
+bool yc_store_list_translations(int64_t thread, const char *lang, int max, yc_buf *out);   /* "seq\n" each, the newest first */
+void yc_store_put_checkpoint(int64_t thread, int turn, const char *ref);
+void yc_store_delete_checkpoints_after(int64_t thread, int turn);
+/* The UI's own state (tabs, sidebar), a JSON text per key; get returns NULL or a malloc'd copy. */
+char *yc_store_get_ui(const char *key);
+void yc_store_put_ui(const char *key, const char *value);
+void yc_store_begin(void);
+void yc_store_commit(void);
+
+#endif

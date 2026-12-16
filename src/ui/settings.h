@@ -1,0 +1,142 @@
+/* The settings the window reads (settings.c): their keys, values and defaults, what the core
+ * keeps of them (EV_SETTINGS, CMD_SETTINGS_SET) and what changing one does. The settings window
+ * (views/settingsview.c) lays them out in pages; everything else reads ui_pref.
+ *
+ * A setting is an int: a switch 0 or 1, a number between min and max, or a choice, the index of
+ * one of its values (written to JSON as that value's string). A font is the exception: a family
+ * and where it was found, {"family": "JetBrains Mono", "path": "...", "face": 0} (ui_pref_font);
+ * its int is 1 when one is chosen. The core keeps only those changed
+ * from their default; one it sends that is out of range or of the wrong kind reads as the
+ * default. Changing one applies here at once and goes to the core; its answer (EV_SETTINGS) is
+ * taken unless a later change of this client's is still on its way. */
+#ifndef YC_UI_SETTINGS_H
+#define YC_UI_SETTINGS_H
+
+#include <cui/cui.h>
+#include <stdbool.h>
+
+enum {
+    PREF_LANGUAGE,          /* ui.language: auto, en-US, zh-CN */
+    PREF_THEME,             /* ui.theme: light, dark, system */
+    PREF_ANIMATIONS,        /* ui.animations */
+    PREF_CODE_SIZE,         /* editor.fontSize: 9..24 */
+    PREF_CARET,             /* editor.smoothCaret: off, snappy, gliding */
+    PREF_STICKY,            /* editor.stickyScroll */
+    PREF_SELECTION_SPACES,  /* editor.selectionWhitespace: spaces in the selection drawn as dots */
+    PREF_PREVIEW_TABS,      /* files.previewTabs: one click opens a file in a preview tab */
+    PREF_NET_IMAGES,        /* files.networkImages: Markdown's https pictures fetched (F10; off: no request on its own) */
+    PREF_DIFF_INLINE,       /* git.diffInline: the diff tab in one column */
+    PREF_TERM_SIZE,         /* terminal.fontSize: 9..24 */
+    PREF_TERM_PLACE,        /* 终端位置，保留已有存储键。 */
+    PREF_FOLLOWUP,          /* chat.followUp: queue, steer (a message sent while the agent works; Cmd+Enter the other) */
+    PREF_NOTIFY,            /* chat.notifications: a system notification when an agent ends (F11: the others below) */
+    PREF_NOTIFY_FAILED,     /* chat.notifyFailed: when its turn fails */
+    PREF_NOTIFY_WAITING,    /* chat.notifyWaiting: when it waits for your answer */
+    PREF_AGENT_TOOLS,       /* agents.ycodeTools: the agents ycode runs get its MCP tools (list, read, start, wait threads) */
+    PREF_NAMED_NO_ASK,      /* agents.namedNoAsk: a named role's start answered by ycode (J11; the core reads it) */
+    PREF_HTML_WIDTH,       /* 当前聊天、加宽或铺满 */
+    PREF_TOOL_DENSITY,      /* chat.toolCalls: all, failed (finished ones that worked hidden), none (only what runs; thoughts too) */
+    PREF_BG_TOLD,           /* app.backgroundTold: the note that the core works on with the windows closed was shown (not in the window) */
+    PREF_CODE_FONT,         /* editor.fontFamily: the editor's (and the code's) font; none the system's code font */
+    PREF_TERM_FONT,         /* terminal.fontFamily: the terminal's; none the editor's */
+    PREF_STARTED_AT_ONCE,   /* agents.startedAtOnce: threads started by agents that work at once (G46; the core reads it) */
+    PREF_UNATTENDED_ASK,    /* agents.unattendedAsk: minutes a request waits in a thread nobody is at, then refused (J52; the core) */
+    PREF_RUN_TURNS,         /* agents.runTurns: an automation's run at most this many turns (J51; a bot's own over it; the core) */
+    PREF_RUN_MINUTES,       /* agents.runMinutes: ... this many minutes */
+    PREF_RUN_TOKENS_K,      /* agents.runTokensK: ... this many thousand tokens, 0 none (auto mode needs one somewhere) */
+    PREF_WT_START,          /* git.worktreeStart: head, remote (a new worktree's start when the project has none remembered) */
+    PREF_WT_CLEAN_DAYS,     /* git.worktreeCleanDays: merged, clean worktrees idle this many days deleted (0 off; the core reads it) */
+    PREF_PROBLEMS,          /* editor.problems: the editor shows the file's problems (lint) */
+    PREF_PROBLEM_TOOLS,     /* editor.problemTools: the installed checkers too (the core reads it, core/fs/checkers.c) */
+    PREF_WORD_COMPLETE,     /* editor.wordComplete: this file's words offered at the caret, Tab takes one; off */
+    PREF_PROBLEM_HINTS,     /* editor.problemHints: the hint level checks (code after return, a local never used); off */
+    PREF_SUGGEST,           /* editor.suggest: the completion list while typing (names, keywords, words, paths); on */
+    PREF_AUTO_CLOSE,        /* editor.autoClosePairs: a bracket or quote typed puts its closer after the caret; on */
+    PREF_CONTINUE_COMMENTS, /* editor.continueComments: Return in a line comment starts the next line with it; on */
+    PREF_INLINE_BLAME,      /* git.inlineBlame: after the caret's line, who changed it last (git blame); on */
+    PREF_TRAY_ICON,         /* app.trayIcon: the resident process's icon in the menu bar; off, the process stays (ui/tray/tray.c reads it) */
+    PREF_TERM_TITLES,       /* terminal.programTitles: a program's title (OSC 0 / 2) names its terminal's tab; on */
+    PREF_TERM_NOTIFY,       /* terminal.notifications: a program's notification (OSC 9 / 777) and bell shown (term.c); on */
+    PREF_DOCK_POSITION,     /* dock.workbench: side, bottom, composer, top */
+    PREF_RUNNING_GLOW,      /* chat.runningGlow: a light in the spectrum's colors running round the composer while its agent works; on */
+    PREF_DOCK_TILES,        /* dock.tiles: solid, plain, gradient, glass */
+    PREF_UPDATE_CHECK,      /* update.check: a check for a new version once a day (the core reads it; core/update/update.c); on */
+    PREF_UPDATE_AUTO,       /* update.autoDownload: a new version downloaded without asking first; off */
+    PREF_UPDATE_CHANNEL,    /* update.channel: stable, preview (a preview build: preview by default) */
+    PREF_MD_MODE,           /* files.markdownOpens: source, split, preview (FILE_MODE_*): how a Markdown file's tab starts */
+    PREF_TRANSLATE_SEND,    /* translation.send: the person's messages translated before they are sent (the core reads it; translation-send.md); off */
+    PREF_UI_ZOOM,           /* ui.zoom: the whole interface's size, 80..150 percent in tens (UI_ZOOMS; cui_app_set_zoom) */
+    PREF_BOTS,              /* bots.enabled (12-10): bots shown (the Bots section, the bot page, homes, automations); off by
+                             * default: the roles alone (the core and the tray read it too; self tests: on) */
+    PREF_WINTER, PREF_WINTER_DECOR, PREF_WINTER_FEEDBACK, PREF_WINTER_DESKTOP,
+    PREF_GROUP, PREF_SORT, PREF_TIME, PREF_AGENT_ICONS, PREF_LIST_DENSITY, PREF_RUNNING_GROUP,
+    PREF_CONFIRM_UNPIN, PREF_CONFIRM_ARCHIVE, PREF_SIDE_STAY,
+    PREF_UI_SIZE, PREF_MESSAGE_SIZE, PREF_WALLPAPER,
+    PREF_COUNT
+};
+
+enum { PREF_SWITCH, PREF_NUMBER, PREF_CHOICE, PREF_FONT };
+
+/* 背景透明度，100% 隐藏图片。保留原来四个档位作为快捷选择。 */
+enum { UI_WALL_STANDARD = 57 };
+extern const int ui_wall_presets[4];
+
+typedef struct {
+    const char *key;
+    int kind;                       /* PREF_SWITCH, PREF_NUMBER, PREF_CHOICE */
+    int dflt, min, max;             /* a choice: max is the last value's index */
+    const char *const *values;      /* a choice's values as written to JSON */
+} ui_pref_def;
+
+const ui_pref_def *ui_pref_info(int p);
+int ui_pref(int p);
+void ui_pref_set(int p, int value);      /* applies it and sends it to the core */
+bool ui_settings_loaded(void);
+const char *ui_pref_theme(bool dark);    /* S6: the theme chosen for the dark (or light) look, "" the built-in */
+void ui_pref_set_theme(bool dark, const char *id);           /* the core's settings came */
+void ui_pref_set_json(const char *key, const char *json);   /* one not in the table (keys.bindings), its JSON; NULL none */
+void ui_pref_reset(int p);               /* back to its default */
+enum { UI_ZOOMS = 8 };                   /* PREF_UI_ZOOM's values: 80, 90 ... 150 percent; 100 the default */
+int ui_zoom_percent(int value);          /* a PREF_UI_ZOOM value's percent */
+void ui_zoom_step(int d);                /* the keys: a size larger (+1), smaller (-1), back to 100 % (0) */
+/* text settings (not in the table: their JSON a string): worktree step 3's location and branch prefix; the terminal's
+ * shell (terminal.shell: a path or a name on the PATH, "" the system's default; the core reads it, core/term/termhost.c) */
+/* the reply translation's (docs/design/agent/translation.md TR8; the core reads the agent, model and level): translation.agent
+ * ("" Claude, else the first Claude or Codex one installed), .model and .effort ("" the cheapest, the lowest; they go with the
+ * agent chosen), .language ("" the interface's) */
+enum { PREF_TEXT_WT_LOCATION, PREF_TEXT_WT_PREFIX, PREF_TEXT_TERM_SHELL, PREF_TEXT_TR_AGENT, PREF_TEXT_TR_MODEL, PREF_TEXT_TR_EFFORT,
+       PREF_TEXT_TR_LANG, PREF_TEXT_TR_SEND_LANG, PREF_TEXT_DEFAULT_AGENT, PREF_TEXT_DEFAULT_MODEL, PREF_TEXTS };   /* SEND_LANG: translation.sendLanguage ("" English) */
+const char *ui_pref_text(int which);                       /* "" its default */
+void ui_pref_set_text(int which, const char *value);       /* "" or NULL: back to its default */
+typedef struct { char family[128], path[1024]; int face; } ui_font_pref;
+const ui_font_pref *ui_pref_font(int p);   /* a PREF_FONT's; family "" none chosen */
+void ui_pref_set_font(int p, const char *family, const char *path, int face);   /* family NULL or "": none */
+bool ui_pref_changed(int p);             /* not its default */
+
+void ui_settings_received(const char *json, int seq);   /* EV_SETTINGS */
+void ui_settings_frame(cui_ctx *ui);     /* each frame before the window: applies what changed (theme, motion) */
+
+/* the settings window (views/settingsview.c) */
+void ui_settings_open(int page);         /* -1: the page shown last */
+void ui_settings_close(void);
+void ui_settings_window(cui_ctx *ui);    /* each frame, over the window */
+bool ui_settings_shown(void);
+enum { SET_PAGE_GENERAL, SET_PAGE_APPEARANCE, SET_PAGE_EDITOR, SET_PAGE_FILES, SET_PAGE_AGENTS, SET_PAGE_ACCOUNTS, SET_PAGE_TERMINAL,
+       SET_PAGE_ROLES, SET_PAGE_SKILLS, SET_PAGE_MCP, SET_PAGE_GIT, SET_PAGE_USAGE, SET_PAGE_STORAGE, SET_PAGE_PERMISSIONS, SET_PAGE_KEYS, SET_PAGE_ABOUT,
+       SET_PAGE_TOOLBOX, SET_PAGE_TOOL_KEYS,
+       SET_PAGE_CHAT, SET_PAGE_LIST, SET_PAGE_NOTIFY, SET_PAGE_TRANSLATION, SET_PAGE_MODELS, SET_PAGE_COLLAB,
+       SET_PAGE_ENV, SET_PAGES };
+int ui_settings_test_rows(void);         /* self test: setting rows built last frame */
+void ui_settings_test_scroll(float y);   /* self test: the body scrolled there next frame */
+float ui_settings_test_overflow(void);   /* self test: how much wider the body's content is than its view (0: fits) */
+void ui_settings_test_search(const char *q);
+void ui_settings_test_close(void);
+void ui_settings_test_font(int pref, const char *family);   /* that family picked as its row would ("": the default) */
+void ui_settings_test_font_menu(int pref, const char *query);   /* its menu opened, the query typed (NULL: closed) */
+int ui_settings_test_font_rows(void);    /* the font menu's rows built last frame */
+void ui_settings_test_account(bool open);   /* the Agent page's "Add an account" dialog, a name typed */
+
+/* values the parts read, kept in step with the settings */
+extern float ui_code_font, ui_code_line, ui_term_font;
+
+#endif

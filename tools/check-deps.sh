@@ -1,0 +1,107 @@
+#!/bin/bash
+# The layers of src/ include only what is below them (CLAUDE.md, 目录):
+#   base < text < syntax;  base < proto;  base < os;  base < media;  base < diagram;
+#   core: base proto text syntax media os;   ui: base proto text syntax media diagram os (and CUI).
+# core and ui never include each other: they meet only in proto/ (messages, the link).
+# Also: CUI only in ui/; the UI does not open the project's files itself (CLAUDE.md R1), except the
+# files listed in R1_EXCEPTIONS, each with the reason it still does.
+# Prints what breaks a rule and exits 1. tests/run.sh runs it.
+cd "$(dirname "$0")/.."
+status=0
+
+allowed() {   # allowed <layer>: the include prefixes it may use
+    case $1 in
+    base)   echo "base" ;;
+    proto)  echo "base proto" ;;
+    text)   echo "base text" ;;
+    syntax) echo "base text syntax" ;;
+    os)     echo "base os" ;;
+    media)  echo "base media" ;;
+    diagram) echo "base diagram" ;;
+    core)   echo "base proto text syntax media os core" ;;
+    ui)     echo "base proto text syntax media diagram os ui" ;;
+    esac
+}
+
+for layer in base proto text syntax media diagram os core ui; do
+    ok=" $(allowed $layer) "
+    while IFS= read -r hit; do
+        file=${hit%%:*}
+        rest=${hit#*:}; line=${rest%%:*}
+        dep=$(sed -n 's/.*#include "\([a-z_]*\)\/.*/\1/p' <<<"$rest")
+        if [[ "$ok" != *" $dep "* ]]; then
+            echo "check-deps: $file:$line: $layer may not include $dep/"
+            status=1
+        fi
+    done < <(grep -rn '#include "[a-z_]*/' "src/$layer" --include='*.c' --include='*.h' --include='*.m' --include='*.inc')
+done
+
+while IFS= read -r hit; do
+    case $hit in src/ui/*) ;; *) echo "check-deps: $hit: CUI is for src/ui only"; status=1 ;; esac
+done < <(grep -rn '#include <cui/' src)
+
+# the tray (ui/tray/, run in the resident process `ycode --core` beside the core: batch 11): base, proto, os and ui/lang;
+# never CUI or the window's code (docs/design/product/tray-resident.md)
+while IFS= read -r hit; do
+    case $hit in
+        *'"base/'*|*'"proto/'*|*'"os/'*|*'"ui/lang/'*|*'"ui/tray/'*) ;;
+        *) echo "check-deps: $hit: the tray uses base, proto, os and ui/lang only"; status=1 ;;
+    esac
+done < <(grep -rn '#include ["<]' src/ui/tray | grep -v '#include <[a-z]*\.h>\|#include <uv.h>\|#include <yyjson.h>')
+
+# R1: the UI asks the core for the project's files. These still read them themselves:
+R1_EXCEPTIONS=(
+    src/ui/look/fonts.c      # the system's font files, not the project's
+    src/ui/look/fontlist.c   # the system's and the user's font folders, scanned for the font settings: not the project's
+    src/ui/tray/tray.c       # the self test's menu file and its click file (YCODE_TRAY_TEST), in the data folder's place
+    src/ui/link_socket.c     # the core process's token in the data folder (run/core.token): the link's own, not the project's
+    src/ui/editor/park.c     # files over 1 MB, read or mapped by the editor (remote: a range resource, design 18.2)
+    src/ui/test/selftest.c   # self tests
+    src/ui/test/bench.c      # benchmarks
+)
+while IFS= read -r hit; do
+    file=${hit%%:*}
+    skip=0
+    for e in "${R1_EXCEPTIONS[@]}"; do [ "$file" = "$e" ] && skip=1; done
+    [ $skip = 1 ] && continue
+    echo "check-deps: $hit: the UI opens a file itself (CLAUDE.md R1)"
+    status=1
+done < <(grep -rnE '\b(fopen|opendir|yc_read_file|yc_file_map|cui_image_load)\(|[^_a-z]stat\(' src/ui --include='*.c')
+
+# A8: the core sends no English: a toast is an id (YC_T / yc_t) or an outside program's own words, never a literal
+while IFS= read -r hit; do
+    echo "check-deps: $hit: a toast with English in it (CLAUDE.md: core 不发英文; use YC_T)"
+    status=1
+done < <(grep -rnE 'yc_toast\("' src/core --include='*.c')
+
+# UTF-8: text is never cut inside a character (a split one draws as U+FFFD; 2026-12-07). yc_snprintf takes an
+# unfinished character off the end of what it wrote; a cut followed by more text uses yc_utf8_cut (base/util.h)
+while IFS= read -r hit; do
+    echo "check-deps: $hit: bare snprintf (use yc_snprintf: it does not leave half a UTF-8 character)"
+    status=1
+done < <(grep -rnE '(^|[^_a-z])snprintf\(' src --include='*.c' --include='*.m' --include='*.h' | grep -v '^src/base/util\.[ch]:')
+# qsort's array must not be NULL even for no elements (glibc's nonnull; UBSan stops on Linux): yc_qsort skips fewer than two
+while IFS= read -r hit; do
+    echo "check-deps: $hit: bare qsort (use yc_qsort: an empty list may be NULL)"
+    status=1
+done < <(grep -rnE '(^|[^_a-z])qsort\(' src --include='*.c' --include='*.m' --include='*.h' | grep -v '^src/base/util\.[ch]:')
+
+# Windows (MSVC) has no <strings.h> and no setenv/unsetenv (2026-12-10: both broke the MSVC build, and check-cross's
+# MinGW headers have strings.h). strncasecmp/strcasecmp come from base/util.h on every platform; a <strings.h> is
+# only allowed in a POSIX branch (the line before it an #else or a #ifndef _WIN32). setenv/unsetenv only in POSIX-only
+# files or a branch of their own; the unit tests use unit_setenv/unit_unsetenv (tests/unit/unit.h)
+while IFS= read -r hit; do
+    file=${hit%%:*}; rest=${hit#*:}; line=${rest%%:*}
+    prev=$(sed -n "$((line - 1))p" "$file")
+    [[ $prev =~ ^#[[:space:]]*(else|ifndef[[:space:]]+_WIN32|if[[:space:]]+!defined\(_WIN32\)) ]] && continue
+    echo "check-deps: $hit: <strings.h> outside a POSIX branch (MSVC has none; base/util.h gives strncasecmp)"
+    status=1
+done < <(grep -rnE '^#[[:space:]]*include[[:space:]]*<strings\.h>' src tests --include='*.c' --include='*.h')
+while IFS= read -r hit; do
+    file=${hit%%:*}
+    grep -q '_WIN32' "$file" && continue   # (a file with its own Windows branch)
+    echo "check-deps: $hit: setenv/unsetenv (Windows has neither: _putenv_s, or unit_setenv in the unit tests)"
+    status=1
+done < <(grep -rnE '(^|[^_a-zA-Z])(un)?setenv\(' src tests --include='*.c' --include='*.h' | grep -v '_posix\.c:\|_mac\.c:\|_mac\.m:\|^tests/unit/unit\.h:')
+
+exit $status

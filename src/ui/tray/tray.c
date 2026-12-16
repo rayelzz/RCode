@@ -1,0 +1,520 @@
+/* The tray of the resident process (docs/design/product/tray-resident.md, plan 11): `ycode --core` is the core and
+ * this menu bar item together, the tray on the main thread (AppKit's status item needs its event loop), the core on a
+ * thread of its own with its own loop (proto/link.h YC_LINK_RESIDENT), the windows other processes connecting to it.
+ * The item shows that the core is there and what it does, opens the window, and stops everything ("Quit ycode").
+ *
+ * Client-side code in the core's process: base, proto, os, the interface's text (ui/lang); never CUI, never core's
+ * headers (tools/check-deps.sh). It is a client in process (id 1): the core sends it only the kinds its menu shows
+ * (proto/route.c yc_audience_tray): threads and their summaries, bots, settings, the windows' state (EV_CLIENTS). It
+ * keeps the few fields its menu needs and builds the menu again when they change. It lives as long as the core: the
+ * core ending (a complete quit, an update retiring it) ends it; its "Quit" quits the core (and the windows, EV_BYE).
+ *
+ * The windows: "Open ycode" starts `ycode` (this program; a window already there comes to the front instead, ui/main.c).
+ * One that went without its goodbye while the core worked: the warning icon, a row saying so with "Reopen", a system
+ * notification, and it is opened again once by itself (not a second time: no crash loop). One that does not answer:
+ * a row with "Restart the window" (it is killed, then started).
+ *
+ * YCODE_TRAY_TEST=<file>: no menu bar item; the menu written to the file as text each time it changes, a click read
+ * from <file>.click (a row's id or the start of its label), an alert answered by YCODE_TRAY_TEST_CONFIRM (yes/no), the
+ * windows it would open, the notifications and the windows' states logged to <file>.log, <file>.stop quits (the self
+ * tests TRAY, TRAYLOST). */
+#include "base/util.h"
+#include "proto/link.h"
+#include "proto/msg.h"
+#include "os/autostart.h"
+#include "os/daemon.h"
+#include "os/locale.h"
+#include "os/notify.h"
+#include "os/tray.h"
+#include "ui/lang/tr.h"
+#include "ui/tray/tray.h"
+#ifdef __APPLE__
+#include "ui/tray/tool_menu.h"
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <uv.h>
+#include <yyjson.h>
+
+extern const unsigned char yc_tray_template[], yc_tray_color[];   /* packaging/icons/tray, 36 x 36 RGBA (CMake makes them) */
+
+#define TRAY_THREADS 4096   /* the threads it keeps (id, title, waiting, running); past it newer ones are not known */
+#define TRAY_BOTS 64
+#define GROUP_ROWS 8        /* a group's rows in the menu; past it "N more…" */
+#define MENU_MAX 64
+#define TITLE_CHARS 40      /* a title longer: its middle left out */
+#define DEAD_WAIT 2.0       /* seconds a window killed by "Restart the window" has to end before another starts */
+
+enum { ID_OPEN = 1, ID_MORE, ID_PAUSE, ID_LOGIN, ID_SETTINGS, ID_QUIT, ID_REOPEN, ID_RESTART, ID_THREAD = 100 };
+
+static struct { int64_t id; char title[160]; int waiting, status; bool archived, sub; } th[TRAY_THREADS];
+static int nth;
+static struct { int64_t id; char name[96]; bool paused; int next_min, bits; } bots[TRAY_BOTS];
+static int nbots;
+static bool paused_all, hello, dirty = true, quitting, core_gone, icon_shown = true;
+static int settings_seq;
+static char *window_exe, *data_dir, *test_file;
+static const yc_link_impl *lk = &YC_LINK_RESIDENT;
+/* the windows (EV_CLIENTS): how many, one lost (and the work it left), one stuck (its process) */
+static struct { int n, lost_work; bool lost, stuck, reopened; int64_t stuck_pid; } win;
+/* a waiting thread's row is ID_THREAD + its slot here. A thread keeps its slot over rebuilds, and a slot is given to
+ * another thread only after the ring went round: a menu still open (rebuilt meanwhile, by the ticker or the core) opens
+ * the thread it showed, not the one at that place now */
+#define THREAD_SLOTS 64
+static int64_t menu_threads[THREAD_SLOTS];
+static int next_slot;
+
+static int thread_slot(int64_t id, const bool *taken) {
+    for (int k = 0; k < THREAD_SLOTS; k++) if (menu_threads[k] == id) return k;
+    int k = next_slot;
+    for (int tries = 0; tries < THREAD_SLOTS && taken[k]; tries++) k = (k + 1) % THREAD_SLOTS;   /* (not one in this menu) */
+    next_slot = (k + 1) % THREAD_SLOTS;
+    menu_threads[k] = id;
+    return k;
+}
+
+static void test_log(const char *fmt, const char *text) {   /* YCODE_TRAY_TEST: what it did, for the self test */
+    char *log = yc_printf("%s.log", test_file);
+    FILE *f = fopen(log, "a");
+    if (f) { fprintf(f, fmt, text ? text : ""); fputc('\n', f); fclose(f); }
+    free(log);
+}
+
+/* ---- what the core says ---- */
+static int thread_at(int64_t id, bool add) {
+    for (int i = 0; i < nth; i++) if (th[i].id == id) return i;
+    if (!add || nth >= TRAY_THREADS) return -1;
+    memset(&th[nth], 0, sizeof th[nth]);
+    th[nth].id = id;
+    return nth++;
+}
+
+static int bot_at(int64_t id, bool add) {
+    for (int i = 0; i < nbots; i++) if (bots[i].id == id) return i;
+    if (!add || nbots >= TRAY_BOTS) return -1;
+    memset(&bots[nbots], 0, sizeof bots[nbots]);
+    bots[nbots].id = id;
+    return nbots++;
+}
+
+#ifdef RCODE_C99_TOOLS
+#include "os/tools.h"
+#include "os/tool_markup.h"
+static void tool_action(const char *action,const char *text,const char *source) {
+    if (quitting || core_gone) return;
+    yc_msg *m=yc_msg_new(CMD_TOOLBOX);
+    m->s1=yc_strdup(action); m->s2=yc_strdup(text); m->s3=yc_strdup(source);
+    if (!strcmp(action,"selected")) yc_tools_anchor(&m->i1,&m->i2,&m->i3);
+    lk->send(m);
+}
+
+static void clip_image(const void *data,size_t size,const char *source) {
+    if (quitting || core_gone) return;
+    yc_msg *m=yc_msg_new(CMD_TOOLBOX);
+    m->s1=yc_strdup("clipImage"); m->s2=yc_strdup("image"); m->s3=yc_strdup(source);
+    m->blob=yc_strndup(data,size); m->nblob=size;
+    lk->send(m);
+}
+
+static bool pref(yyjson_val *root,const char *key,bool fallback) {
+    yyjson_val *v=yyjson_obj_get(root,key);
+    return yyjson_is_bool(v) ? yyjson_get_bool(v) : fallback;
+}
+#endif
+
+static void settings(const char *json) {
+    yyjson_doc *d = json ? yyjson_read(json, strlen(json), 0) : NULL;
+    yyjson_val *root = yyjson_doc_get_root(d);
+    const char *lang = yyjson_get_str(yyjson_obj_get(root, "ui.language"));
+    int locale = -1;
+    if (lang && strcmp(lang, "auto")) locale = yc_tr_match(lang);
+    else if (getenv("YCODE_LANG")) locale = yc_tr_match(getenv("YCODE_LANG"));
+    else { char tag[64]; yc_os_language(tag, sizeof tag); locale = yc_tr_match(tag); }
+    yc_tr_set_locale(locale < 0 ? YC_TR_EN_US : locale);
+    paused_all = yyjson_get_bool(yyjson_obj_get(root, "bots.paused"));
+    yyjson_val *shown = yyjson_obj_get(root, "app.trayIcon");   /* (absent: its default, on) */
+    bool show = !yyjson_is_bool(shown) || yyjson_get_bool(shown);
+    if (show != icon_shown) { icon_shown = show; if (!test_file) yc_tray_show(show); }
+#ifdef RCODE_C99_TOOLS
+    if (json && !test_file && !getenv("RCODE_NO_TOOLS")) {
+        if (!pref(root,"toolbox.enabled",true)) yc_tools_unwatch();
+        else yc_tools_watch(pref(root,"toolbox.selection",true),pref(root,"toolbox.clipboard",true),pref(root,"toolbox.plain",false),clip_image,
+            yyjson_get_str(yyjson_obj_get(root,"toolbox.exclude")),yyjson_get_str(yyjson_obj_get(root,"toolbox.bindings")),tool_action);
+    }
+#endif
+    yyjson_doc_free(d);
+}
+
+static void open_window(const char *arg);
+#ifdef __APPLE__
+enum { TOOL_BASE = 20 };
+#endif
+static void window_lost(int work);
+
+static void apply(const yc_msg *m) {
+    int i;
+    switch (m->kind) {
+    case EV_THREAD:
+        if ((i = thread_at(m->thread, true)) < 0) return;
+        yc_snprintf(th[i].title, sizeof th[i].title, "%s", m->s1 ? m->s1 : "");
+        th[i].status = m->i1;
+        th[i].sub = m->ver > 0 || m->seq == -1;
+        break;
+    case EV_THREAD_GONE:
+        if ((i = thread_at(m->thread, false)) >= 0) th[i] = th[--nth];
+        break;
+    case EV_STATUS: if ((i = thread_at(m->thread, false)) >= 0) th[i].status = m->i1; break;
+    case EV_SUMMARY: if ((i = thread_at(m->thread, false)) >= 0) th[i].waiting = m->i1; break;
+    case EV_MARKS: if ((i = thread_at(m->thread, false)) >= 0) th[i].archived = m->i2 != 0; break;
+    case EV_BOT:
+        if ((i = bot_at((int64_t)m->ver, true)) < 0) return;
+        yc_snprintf(bots[i].name, sizeof bots[i].name, "%s", m->s1 ? m->s1 : "");
+        bots[i].paused = m->i1 != 0;
+        bots[i].next_min = m->i2;
+        bots[i].bits = m->i3;
+        break;
+    case EV_BOT_GONE: if ((i = bot_at((int64_t)m->ver, false)) >= 0) bots[i] = bots[--nbots]; break;
+    case EV_TOOLBOX:
+        if (m->s1 && !strcmp(m->s1,"wake")) open_window(m->s2 && !strcmp(m->s2,"permissions") ? "--open-permissions" : NULL);
+#ifdef RCODE_C99_TOOLS
+        else if (m->s1 && !strcmp(m->s1,"desktop") && m->s2 && !test_file)
+        {
+            if (!strcmp(m->s2,"pinImage")) yc_tools_pin(m->s3);
+            else yc_tools_desktop(m->s2,m->s3,m->s4,tool_action);
+        }
+#endif
+        break;
+    case EV_SETTINGS: settings(m->s1); break;
+    case EV_HELLO: hello = true; break;
+    case EV_CLIENTS: {
+        bool was_lost = win.lost;
+        win.n = m->i1;
+        win.lost = m->i2 != 0;
+        win.lost_work = m->seq;
+        win.stuck = m->i3 != 0;
+        win.stuck_pid = (int64_t)m->ver;
+        if (test_file) {
+            char t[96];
+            yc_snprintf(t, sizeof t, "windows=%d lost=%d stuck=%d", win.n, win.lost, win.stuck);
+            test_log("clients: %s", t);
+        }
+        if (win.lost && !was_lost) window_lost(win.lost_work);
+        break;
+    }
+    case EV_BYE: quitting = true; break;   /* a window quit everything: the core ends now, the tray after it */
+    case EV_LINK: if (m->i1 == YC_LINK_DOWN) core_gone = true; break;   /* the core ended (resident_main) */
+    default: return;
+    }
+    dirty = true;
+}
+
+/* ---- the menu ---- */
+static void middle_cut(const char *s, char *out, size_t cap) {   /* TITLE_CHARS characters at most, the middle as "…" */
+    size_t n = strlen(s), chars = 0;
+    for (size_t i = 0; i < n; i++) chars += ((unsigned char)s[i] & 0xC0) != 0x80;
+    if (chars <= TITLE_CHARS) { yc_snprintf(out, cap, "%s", s); return; }
+    size_t keep = TITLE_CHARS / 2 - 1, head = 0, tail = n, c = 0;
+    while (head < n && c < keep) { head++; while (head < n && ((unsigned char)s[head] & 0xC0) == 0x80) head++; c++; }
+    c = 0;
+    while (tail > head && c < keep) { tail--; while (tail > head && ((unsigned char)s[tail] & 0xC0) == 0x80) tail--; c++; }
+    yc_snprintf(out, cap, "%.*s…%s", (int)head, s, s + tail);
+}
+
+static int waiting_count(void) {
+    int n = 0;
+    for (int i = 0; i < nth; i++) n += th[i].waiting > 0 && !th[i].sub && !th[i].archived;
+    return n;
+}
+
+static int running_count(void) {
+    int n = 0;
+    for (int i = 0; i < nth; i++) n += th[i].status == TH_RUNNING || th[i].status == TH_STARTING;
+    return n;
+}
+
+static int resident_bots(void) {   /* bots with an automation on: what quitting stops, what the tray stays for */
+    int n = 0;
+    for (int i = 0; i < nbots; i++) n += (bots[i].bits & 6) == 6;   /* (one not shown as a bot runs nothing: 12-10) */
+    return n;
+}
+
+typedef struct { char label[200], detail[64]; } row_text;
+
+static void build(void) {
+    static yc_tray_item rows[MENU_MAX];
+    static row_text text[MENU_MAX];
+    int n = 0;
+#define ROW(...) do { if (n < MENU_MAX) { rows[n] = (yc_tray_item){ __VA_ARGS__ }; n++; } } while (0)
+    ROW(.label = TR(tray_open), .id = ID_OPEN);
+    int nw = waiting_count(), nr = running_count();
+    ROW(.separator = true);   /* the core's state, always there: what goes on in the background */
+    if (nr) yc_snprintf(text[n].label, sizeof text[n].label, "%s", TRS(tray_status_running, TN("n", nr)));
+    else yc_snprintf(text[n].label, sizeof text[n].label, "%s", TR(tray_status_idle));
+    if (nw) yc_snprintf(text[n].label + strlen(text[n].label), sizeof text[n].label - strlen(text[n].label), " · %s", TRS(tray_status_waiting, TN("n", nw)));
+    ROW(.label = text[n].label, .disabled = true);
+    if (win.lost) {
+        yc_snprintf(text[n].label, sizeof text[n].label, "⚠ %s", TRS(tray_lost, TN("n", win.lost_work)));
+        ROW(.label = text[n].label, .disabled = true);
+        ROW(.label = TR(tray_reopen), .id = ID_REOPEN, .child = true);
+    }
+    if (win.stuck) {
+        yc_snprintf(text[n].label, sizeof text[n].label, "⚠ %s", TR(tray_stuck));
+        ROW(.label = text[n].label, .disabled = true);
+        ROW(.label = TR(tray_restart), .id = ID_RESTART, .child = true);
+    }
+    if (nw) {
+        ROW(.separator = true);
+        yc_snprintf(text[n].label, sizeof text[n].label, "● %s", TRS(tray_waiting, TN("n", nw)));
+        ROW(.label = text[n].label);
+        int shown = 0;
+        bool taken[THREAD_SLOTS] = { false };
+        for (int i = 0; i < nth && n < MENU_MAX - 1; i++) {
+            if (th[i].waiting <= 0 || th[i].sub || th[i].archived) continue;
+            if (shown == GROUP_ROWS) { yc_snprintf(text[n].label, sizeof text[n].label, "%s", TRS(tray_more, TN("n", nw - GROUP_ROWS))); ROW(.label = text[n].label, .id = ID_MORE, .child = true); break; }
+            middle_cut(th[i].title, text[n].label, sizeof text[n].label);
+            int k = thread_slot(th[i].id, taken);
+            taken[k] = true;
+            ROW(.label = text[n].label, .id = ID_THREAD + k, .child = true);
+            shown++;
+        }
+    }
+    int shown_bots = 0;   /* (12-10: bots off, or a plain role's home, not in the menu) */
+    for (int i = 0; i < nbots; i++) shown_bots += (bots[i].bits & 4) != 0;
+    if (shown_bots) {
+        ROW(.separator = true);
+        ROW(.label = TR(tray_bots));
+        for (int i = 0, listed = 0; i < nbots && listed < GROUP_ROWS; i++) {
+            if (!(bots[i].bits & 4)) continue;
+            listed++;
+            yc_snprintf(text[n].label, sizeof text[n].label, "%s", bots[i].name);
+            if (bots[i].bits & 1) yc_snprintf(text[n].detail, sizeof text[n].detail, "%s", TR(tray_bot_running));
+            else if (bots[i].paused || paused_all) yc_snprintf(text[n].detail, sizeof text[n].detail, "%s", TR(tray_bot_paused));
+            else if (bots[i].next_min > 0) {
+                time_t t = (time_t)bots[i].next_min * 60;
+                struct tm tm;
+                yc_localtime((int64_t)t, &tm);
+                char when[32];
+                strftime(when, sizeof when, (int64_t)t - (int64_t)time(NULL) < 20 * 3600 ? "%H:%M" : "%m-%d %H:%M", &tm);
+                yc_snprintf(text[n].detail, sizeof text[n].detail, "%s", TRS(tray_bot_next, TS("time", when)));
+            } else text[n].detail[0] = 0;
+            ROW(.label = text[n].label, .detail = text[n].detail[0] ? text[n].detail : NULL, .child = true);
+        }
+        ROW(.label = TR(tray_pause_all), .id = ID_PAUSE, .checked = paused_all);
+    }
+    ROW(.separator = true);
+#ifdef __APPLE__
+    ROW(.label = TR(toolbox_name), .submenu = true);
+    for (int i=0;i<TOOL_MENU_COUNT && n < MENU_MAX-6;i++)
+        ROW(.label=yc_tr(tool_menu[i].label),.id=TOOL_BASE+i,.child=true);
+    ROW(.separator = true);
+#endif
+    ROW(.label = TR(tray_login), .id = ID_LOGIN, .checked = yc_autostart_get(NULL));
+    ROW(.label = TR(tray_settings), .id = ID_SETTINGS);
+    ROW(.separator = true);
+    ROW(.label = TR(tray_quit), .id = ID_QUIT);
+#undef ROW
+    int state = win.lost || win.stuck ? YC_TRAY_WARN : nw ? YC_TRAY_DOT : YC_TRAY_PLAIN;
+    /* a window to answer or work going on: the system does not throttle the process (os/tray.h yc_tray_busy) */
+    bool busy = win.n > 0 || nr > 0;
+    for (int i = 0; i < nbots && !busy; i++) busy = (bots[i].bits & 1) != 0;
+    static int was_busy = -1;
+    if (was_busy != (int)busy) {
+        was_busy = busy;
+        if (test_file) test_log("busy: %s", busy ? "1" : "0");
+        else yc_tray_busy(busy);
+    }
+    if (!test_file) { yc_tray_menu(rows, n); yc_tray_state(state); return; }
+    yc_buf b = { 0 };   /* the self test's copy: a line a row */
+    char *head = yc_printf("icon: %s%s\n", state == YC_TRAY_WARN ? "warn" : state == YC_TRAY_DOT ? "dot" : "plain", icon_shown ? "" : " (hidden)");
+    yc_buf_puts(&b, head);
+    free(head);
+    for (int i = 0; i < n; i++) {
+        char *line = rows[i].separator ? yc_strdup("----\n")
+                   : yc_printf("%s#%d %s%s%s%s%s\n", rows[i].child ? "  " : "", rows[i].id, rows[i].checked ? "[x] " : "", rows[i].label,
+                               rows[i].detail ? " · " : "", rows[i].detail ? rows[i].detail : "", rows[i].submenu ? " >" : "");
+        yc_buf_puts(&b, line);
+        free(line);
+    }
+    yc_write_atomic(test_file, b.p ? b.p : "", b.len);
+    yc_buf_free(&b);
+}
+
+/* ---- what a click does ---- */
+/* the window started (one already there comes to the front instead: its own single instance, ui/main.c) */
+static void open_window(const char *arg) {
+    if (test_file) { test_log("open: %s", arg ? arg : "-"); return; }
+    char *err = NULL;
+    if (!yc_spawn_detached(window_exe, arg, data_dir, NULL, &err)) fprintf(stderr, "ycode tray: the window not started: %s\n", err ? err : "?");
+    free(err);
+}
+
+/* the app opened again (the Dock, the Finder) and the system came here instead of starting a window: one started (or
+ * the open one to the front) */
+static void reopened(void) { open_window(NULL); }
+
+/* a window went without its goodbye while the core worked: said (the menu, the icon, a notification) and opened again,
+ * once (a second time it is only said: a window that crashes as it starts would come back for ever) */
+static void window_lost(int work) {
+    const char *text = TRS(tray_lost, TN("n", work));
+    if (test_file) test_log("notify: %s", text);
+    else {
+        static bool ready, tried;
+        if (!tried) { tried = true; ready = yc_notify_init(TR(tray_reopen), TR(tray_cancel)); }
+        if (ready) yc_notify_post("ycode-window-lost", "ycode", text, false);
+    }
+    if (!win.reopened && !getenv("YCODE_TRAY_NO_REOPEN")) { win.reopened = true; open_window(NULL); }
+}
+
+/* "Restart the window": the one that does not answer killed (when it is this program), then another started */
+static void restart_window(void) {
+    int64_t pid = win.stuck_pid;
+    if (test_file) { char t[32]; yc_snprintf(t, sizeof t, "%lld", (long long)pid); test_log("restart: %s", t); }
+    else if (pid > 0 && pid != yc_self_pid() && yc_pid_runs_self(pid) && yc_pid_kill(pid)) {
+        double until = yc_now() + DEAD_WAIT;   /* (its window lock goes with it: the next one must not find it held) */
+        while (yc_pid_alive(pid) && yc_now() < until) uv_sleep(20);
+    }
+    open_window(NULL);
+}
+
+static bool confirm(const char *title, const char *text) {
+    if (!test_file) return yc_tray_confirm(title, text, TR(tray_quit_ok), TR(tray_cancel));
+    char *log = yc_printf("%s.log", test_file);
+    FILE *f = fopen(log, "a");
+    if (f) { fprintf(f, "confirm: %s\n", text); fclose(f); }
+    free(log);
+    const char *a = getenv("YCODE_TRAY_TEST_CONFIRM");
+    return a && !strcmp(a, "yes");
+}
+
+static void clicked(int id) {
+#ifdef __APPLE__
+    if (id>=TOOL_BASE && id<TOOL_BASE+TOOL_MENU_COUNT) {
+        yc_msg *m=yc_msg_new(CMD_TOOLBOX);
+        m->s1=yc_strdup(tool_menu[id-TOOL_BASE].action);
+        lk->send(m);
+        return;
+    }
+#endif
+    if (id == ID_OPEN || id == ID_MORE) open_window(NULL);
+    else if (id >= ID_THREAD && id < ID_THREAD + THREAD_SLOTS && menu_threads[id - ID_THREAD]) {
+        char *arg = yc_printf("--open-thread=%lld", (long long)menu_threads[id - ID_THREAD]);
+        open_window(arg);
+        free(arg);
+    } else if (id == ID_SETTINGS) open_window("--open-settings");
+    else if (id == ID_PAUSE) {
+        yc_msg *m = yc_msg_new(CMD_SETTINGS_SET);
+        m->s1 = yc_strdup("bots.paused");
+        m->s2 = yc_strdup(paused_all ? "false" : "true");
+        m->seq = ++settings_seq;
+        lk->send(m);
+    } else if (id == ID_REOPEN) open_window(NULL);
+    else if (id == ID_RESTART) restart_window();
+    else if (id == ID_LOGIN) {
+        char *self = yc_self_exe();
+        yc_autostart_set(!yc_autostart_get(NULL), self);
+        free(self);
+        dirty = true;
+    } else if (id == ID_QUIT) {
+        int nb = resident_bots(), nr = running_count();
+        char text[600] = "";
+        if (nb) yc_snprintf(text, sizeof text, "%s", TRS(tray_quit_bots, TN("n", nb)));
+        if (nr) yc_snprintf(text + strlen(text), sizeof text - strlen(text), "%s%s", nb ? " " : "", TRS(tray_quit_running, TN("n", nr)));
+        if ((nb || nr) && !confirm(TR(tray_quit_title), text)) return;
+        lk->send(yc_msg_new(CMD_QUIT));   /* the core stops (its agents and its windows with it); the tray after it */
+        quitting = true;
+    }
+    if (dirty) build(), dirty = false;
+}
+
+/* ---- the loop's turns ---- */
+static void drain(void) {
+    for (yc_msg *m = lk->take_events(), *n; m; m = n) {
+        n = m->next;
+        apply(m);
+        yc_msg_free(m);
+    }
+    if (dirty && hello) { build(); dirty = false; }
+}
+
+static void woken(void) {
+    drain();
+    if (core_gone) yc_tray_stop();   /* (quitting: the core is ending; it says so when it has) */
+}
+
+static void ticker(void *u) {   /* a wake each 15 s: the times in the menu */
+    (void)u;
+    for (;;) { uv_sleep(15000); dirty = true; yc_tray_wake(); }
+}
+
+static void test_loop(void) {
+    char *click = yc_printf("%s.click", test_file), *stop = yc_printf("%s.stop", test_file);
+    double last_build = 0;
+    while (!core_gone) {
+        drain();
+        if (yc_file_exists(stop) && !quitting) { remove(stop); lk->send(yc_msg_new(CMD_QUIT)); quitting = true; }
+        size_t n = 0;
+        char *c = yc_read_file(click, 256, &n);
+        if (c) {
+            remove(click);
+            int id = atoi(c);
+            if (!id) {   /* by the start of a label */
+                if (!strncmp(c, "quit", 4)) id = ID_QUIT;
+                else if (!strncmp(c, "pause", 5)) id = ID_PAUSE;
+                else if (!strncmp(c, "login", 5)) id = ID_LOGIN;
+                else if (!strncmp(c, "reopen", 6)) id = ID_REOPEN;
+                else if (!strncmp(c, "restart", 7)) id = ID_RESTART;
+                else if (!strncmp(c, "open", 4)) id = ID_OPEN;
+            }
+            if (id) clicked(id);
+            free(c);
+        }
+        if (yc_now() - last_build > 2) { dirty = true; last_build = yc_now(); }
+        uv_sleep(50);
+    }
+    free(click);
+    free(stop);
+}
+
+bool ui_tray_wanted(void) {
+    if (getenv("YCODE_TRAY_TEST") && *getenv("YCODE_TRAY_TEST")) return true;
+    return yc_tray_available() && !getenv("YCODE_NO_TRAY");
+}
+
+int ui_tray_resident(void) {
+    data_dir = getenv("RCODE_DATA_DIR") ? yc_strdup(getenv("RCODE_DATA_DIR")) : yc_data_dir();
+    window_exe = yc_self_exe();   /* the window is this program without --core */
+    if (!window_exe) return yc_core_serve();
+    settings(NULL);   /* the system's language until the core says */
+    test_file = getenv("YCODE_TRAY_TEST") && *getenv("YCODE_TRAY_TEST") ? getenv("YCODE_TRAY_TEST") : NULL;
+#ifdef _WIN32   /* (no template images there: the colored one, on a light or a dark taskbar) */
+    if (!test_file && !yc_tray_init(yc_tray_color, 36, 36, false, clicked)) {
+#else
+    if (!test_file && !yc_tray_init(yc_tray_template, 36, 36, true, clicked)) {
+#endif
+        fprintf(stderr, "ycode core: no tray on this system: the core alone\n");
+        return yc_core_serve();
+    }
+    if (!lk->start(test_file ? NULL : yc_tray_wake)) return yc_core_resident_status();   /* another core has the data folder: 3 */
+    if (!test_file) yc_tray_on_reopen(reopened);
+#ifndef RCODE_C99_TOOLS
+    if (!test_file) yc_autostart_follow(window_exe);   /* the app moved since it was set: set again for here */
+#endif
+    yc_msg *h = yc_msg_new(CMD_HELLO);
+    h->i1 = YC_PROTO_VERSION;
+    h->i2 = (int)yc_self_pid();
+    h->s2 = yc_strdup("tray");   /* a window's state is not kept for it (core/clients.c) */
+    lk->send(h);
+    if (test_file) test_loop();
+    else {
+        uv_thread_t t;
+        uv_thread_create(&t, ticker, NULL);
+        yc_tray_run(woken);
+#ifdef RCODE_C99_TOOLS
+        yc_tools_unwatch();
+#endif
+    }
+    lk->stop();   /* the core asked to quit (when it has not), its thread waited for */
+    return 0;
+}

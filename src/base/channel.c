@@ -1,0 +1,67 @@
+/* 在窗口、后台和辅助进程读取任何配置前核对目录，测试仍可使用独立临时目录。 */
+#include "base/channel.h"
+#include "base/util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef _WIN32
+#include <strings.h>
+#include <sys/stat.h>
+
+static bool other_profile(const char *path) {
+    for (const char *s = path; *s; ) {
+        size_t n = strcspn(s, "/");
+        if (n == 2 && !strncmp(s, "..", 2)) return true;
+        if ((n == 6 && !strncasecmp(s, ".rcode", n)) ||
+            (n == 10 && (!strncasecmp(s, ".rcode-dev", n) || !strncasecmp(s, ".rcode-c99", n)))) {
+            if (n != sizeof(RCODE_HOME_NAME)-1 || strncasecmp(s, RCODE_HOME_NAME, n)) return true;
+        }
+        s += n;
+        if (*s) s++;
+    }
+    return false;
+}
+
+static bool isolated(const char *path) {
+    if (!path || !*path) return true;
+    if (*path != '/' || other_profile(path)) return false;
+    char *existing = yc_strdup(path), *real = NULL;
+    while (*existing && !(real = realpath(existing, NULL))) {
+        struct stat st;
+        if (!lstat(existing, &st)) break; /* 无法解析的链接 */
+        char *slash = strrchr(existing, '/');
+        if (!slash || slash == existing) break;
+        *slash = 0;
+    }
+    bool ok = real && !other_profile(real);
+    free(real);
+    free(existing);
+    return ok;
+}
+#endif
+
+bool yc_channel_init(void) {
+#ifndef _WIN32
+    char *dir = yc_data_dir();
+    char *tmp = yc_printf("%s/tmp", dir);
+    bool ok = isolated(dir) && isolated(tmp) && isolated(getenv("RCODE_LOCAL_DATA")) &&
+              isolated(getenv("YCODE_WORKTREES_DIR"));
+    const char *const paths[] = {"state.sqlite","visuals","run","remote","remote.key","remote.sqlite","toolbox","toolbox/data","update","usage.db","core.log"};
+    for (size_t i = 0; ok && i < sizeof paths / sizeof *paths; i++) {
+        char *path = yc_printf("%s/%s",dir,paths[i]);
+        ok = isolated(path);
+        free(path);
+    }
+    if (ok) {
+        yc_mkdirs(dir);
+        ok = yc_mkdirs(tmp) && !setenv("TMPDIR", tmp, 1);
+    }
+    free(dir);
+    free(tmp);
+    if (!ok) {
+        fprintf(stderr, RCODE_APP_NAME " 无法使用指定的数据目录，请核对版本及目录权限。\n");
+        return false;
+    }
+#endif
+    return true;
+}

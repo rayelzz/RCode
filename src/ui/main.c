@@ -1,0 +1,315 @@
+#include "proto/link.h"
+#include "os/html_preview.h"
+#include "os/html_view.h"
+#include "ui/views/html_reply.h"
+#include "base/channel.h"
+#include "os/daemon.h"
+#ifdef RCODE_C99_TOOLS
+#include "os/tools.h"
+#include "os/tool_scroll.h"
+#include "media/scroll.h"
+#endif
+#include "os/selfupdate.h"
+#include "os/tray.h"
+#include "os/wake.h"
+#include "ui/model.h"
+#include "ui/res.h"
+#include "ui/test/selftest.h"
+#include "ui/term/term.h"
+#include "ui/tray/tray.h"
+#include "ui/ui_internal.h"
+#include "ui/look/bench_style.h"
+#include "ui/view.h"
+#include <cui/cui.h>
+#include <cui/cui_app.h>
+#include <uv.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* The core's events, applied to the read model at the start of a frame, within a budget: a burst
+ * (a terminal printing a large file, an agent streaming fast) is spread over frames instead of
+ * holding one for seconds. What is left waits here, in order, ahead of what comes next. */
+#define DRAIN_SECONDS 0.004
+#define DRAIN_BYTES (8u << 20)
+
+static yc_msg *pending, *pending_tail;
+static size_t drained_most;   /* the most events one frame applied, for the self test */
+
+size_t ui_drain_most(void) { return drained_most; }
+
+static double slowest_frame;   /* the longest frame build since ui_frame_slowest last reset it */
+
+double ui_frame_slowest(bool reset) {
+    double s = slowest_frame;
+    if (reset) slowest_frame = 0;
+    return s;
+}
+
+static void drain(cui_ctx *ui) {
+    yc_msg *fresh = yc_core_take_events();
+    if (fresh) {
+        if (pending_tail) pending_tail->next = fresh; else pending = fresh;
+        while (fresh->next) fresh = fresh->next;
+        pending_tail = fresh;
+    }
+    double t0 = yc_now();
+    size_t bytes = 0, n = 0;
+    while (pending) {
+        yc_msg *m = pending;
+        pending = m->next;
+        if (!pending) pending_tail = NULL;
+        bytes += yc_msg_bytes(m);
+        model_apply(m);
+        yc_msg_free(m);
+        n++;
+        if (pending && (bytes >= DRAIN_BYTES || yc_now() - t0 >= DRAIN_SECONDS)) break;
+    }
+    if (n > drained_most) drained_most = n;
+    if (pending) cui_request_wakeup(ui, 0);   /* the rest next frame, at once */
+#if !defined(__APPLE__) && !defined(_WIN32) && !defined(YCODE_X11_WAKE)
+    /* no cross-thread wake on this backend: poll while an agent works */
+    for (int i = 0; i < M.nthreads; i++)
+        if (M.threads[i]->status == TH_RUNNING || M.threads[i]->status == TH_STARTING) { cui_request_wakeup(ui, 0.05f); break; }
+    cui_request_wakeup(ui, 0.5f);
+#endif
+}
+
+/* Making the window takes a few hundred ms (AppKit), while the core has the projects, the threads and
+ * the session ready in a few (EV_HELLO comes after them). They are applied first, at most PREFETCH_WAIT
+ * spent waiting for them, and what the restored window shows first is asked for (ui_session_prefetch):
+ * its answers come while the window is made, and the first frame draws them (research/bench/restore). */
+#define PREFETCH_WAIT 0.03
+
+static void prefetch(void) {
+    double until = yc_now() + PREFETCH_WAIT;
+    for (;;) {
+        for (yc_msg *m = yc_core_take_events(), *n; m; m = n) {
+            n = m->next;
+            model_apply(m);
+            yc_msg_free(m);
+        }
+        if (ui_res_epoch() || yc_now() >= until) break;
+        uv_sleep(1);
+    }
+    if (ui_res_epoch()) ui_session_prefetch();
+}
+
+static void set_env(const char *name, const char *value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+/* Single instance (plan 11 step 4): the window holds <data>/run/window.lock for as long as it runs. A second launch
+ * finds it held: it says hello to the core as "raise" (not greeted, not a window), asks it to bring the window to the
+ * front with what it was started for (CMD_RAISE, EV_RAISE to that window), says goodbye and ends. Only with a core of
+ * its own process; not for the self tests (two windows on one core: tests/run.sh), unless YCODE_SINGLE_INSTANCE. */
+static bool another_window(const char *arg) {
+    char *dir = yc_data_dir(), *run = yc_printf("%s/run", dir), *lock = yc_printf("%s/window.lock", run);
+    yc_mkdirs(run);
+    bool mine = yc_lock_take(lock);
+    free(dir); free(run); free(lock);
+    if (mine) return false;
+    yc_core_start(NULL);
+    if (yc_link_state() != YC_LINK_LOCAL) {
+        yc_msg *h = yc_msg_new(CMD_HELLO);
+        h->i1 = YC_PROTO_VERSION;
+        h->i2 = (int)yc_self_pid();
+        h->s2 = yc_strdup("raise");
+        yc_core_send(h);
+        yc_msg *r = yc_msg_new(CMD_RAISE);
+        r->s1 = arg ? yc_strdup(arg) : NULL;
+        yc_core_send(r);
+        yc_core_send(yc_msg_new(CMD_BYE));
+        fprintf(stderr, "ycode: a window is open for this data folder: brought to the front\n");
+    }
+    yc_core_stop();   /* (the link writes what was sent before it closes) */
+    return true;
+}
+
+int main(int argc, char **argv) {
+    if (!yc_channel_init()) return 2;
+#if defined(__APPLE__) || defined(__linux__)
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--html-preview"))
+        return yc_html_preview(atoi(argv[2]), argv[3], argc == 5 ? argv[4] : NULL);
+#endif
+    /* the resident process (plan 11): the core and, where there is a tray, the tray with it on this thread */
+    if (argc > 1 && !strcmp(argv[1], "--core")) return ui_tray_wanted() ? ui_tray_resident() : yc_core_serve();
+    /* a copy of this program the core started as it ended (os/selfupdate.h): the new app put in place, nothing else */
+    if (argc > 1 && !strcmp(argv[1], "--apply-update")) return yc_selfupdate_apply();
+#ifdef RCODE_C99_TOOLS
+    if (argc==5 && !strcmp(argv[1],"--tool-whisper")) {
+        char *text=yc_tools_whisper(argv[2],argv[3],argv[4]);
+        if (!text) return 1;
+        fputs(text,stdout); free(text); return 0;
+    }
+    if (argc==3 && !strcmp(argv[1],"--tool-scroll")) {
+        yc_scroll session={0};
+        int result=yc_tools_scroll(argv[2],&session,yc_scroll_append,yc_scroll_png);
+        yc_scroll_end(&session);
+        return result;
+    }
+    if (((argc==3 || argc==5) && !strcmp(argv[1],"--tool-ocr")) || (argc==4 && !strcmp(argv[1],"--tool-speech"))) {
+        char *text=argc==4 ? yc_apple_speech(argv[2],argv[3]) :
+            yc_tools_ocr(argv[2],argc==5 ? argv[3] : "auto",argc==5 && !strcmp(argv[4],"layout"));
+        if (!text) return 1;
+        fputs(text,stdout); free(text);
+        return 0;
+    }
+    if (argc==2 && !strncmp(argv[1],"--tool=",7)) return ui_tool_panel(argv[1]+7);
+#endif
+    double started = yc_now();   /* YCODE_BENCH=start: to the first frame built */
+    /* from the tray (ui/tray/tray.c), or a second launch's (EV_RAISE): a thread to show, or the settings */
+    const char *arg = argc > 1 ? argv[1] : NULL;
+    int64_t open_thread = arg && !strncmp(arg, "--open-thread=", 14) ? atoll(arg + 14) : 0;
+    bool open_settings = arg && !strcmp(arg, "--open-settings");
+#ifdef RCODE_C99_TOOLS
+    int toolsPage=arg && !strcmp(arg,"--open-permissions") ? SET_PAGE_PERMISSIONS :
+                  arg && !strcmp(arg,"--open-toolbox") ? SET_PAGE_TOOLBOX : -1;
+#endif
+    /* the link (research/ycode-core拆分设计.html 3, 5): a core of its own process, which keeps working with the window
+     * closed (the resident process with its tray); in process for the self tests and benchmarks (they count on a core
+     * of their own each run). Where there is no tray (Linux until its StatusNotifierItem, plan 11 step 8) the core is a
+     * process of its own too, so that a second launch finds this window (another_window) instead of opening a second
+     * one on a second core; it ends with the window (CMD_QUIT at the end). YCODE_LINK (socket, inproc) decides otherwise */
+    const char *link = getenv("YCODE_LINK");
+    bool test = selftest_enabled() || getenv("YCODE_BENCH");
+    bool remote = getenv("RCODE_REMOTE_ENV") != NULL;
+    char *desktop = yc_self_exe();
+    if (desktop) { set_env("RCODE_DESKTOP_EXE", desktop); free(desktop); }
+    bool sock = remote || (link ? !strcmp(link, "socket") : !test);
+    /* a self test's core gets no menu bar item (the person's menu bar is not the tests'), but the tray test's */
+    if (test && !getenv("YCODE_TRAY_TEST")) set_env("YCODE_NO_TRAY", "1");
+    if (sock) yc_link_use(&YC_LINK_SOCKET);
+    if (sock && !remote && (!test || getenv("YCODE_SINGLE_INSTANCE")) && another_window(arg)) return 0;
+    yc_core_start(yc_wake_ui);
+    ui_res_hooks(yc_core_send);
+    model_res_kinds();
+    extern int ui_res_hello_pid;
+    ui_res_hello_pid = (int)yc_self_pid();
+    ui_res_hello();
+    prefetch();
+    double t_core = yc_now();
+    /* 主窗口默认按桌面可用区域最大化，保留普通窗口的还原尺寸。 */
+    int win_w = 1360, win_h = 860;
+    const char *window_size = getenv("YCODE_WINDOW");
+    bool sized = window_size && sscanf(window_size, "%dx%d", &win_w, &win_h) == 2;
+    const cui_window_placement maximized = { .state = CUI_WINDOW_MAXIMIZED };
+    char title[192] = RCODE_APP_NAME;
+    if (remote) yc_snprintf(title, sizeof title, RCODE_APP_NAME " · SSH · %s", ui_remote_label());
+    const char *show = selftest_enabled() ? getenv("YCODE_SELFTEST_SHOW") : NULL;
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = title, .width = win_w, .height = win_h, .min_width = 720, .min_height = 480,
+                                                   .placement = test || sized ? NULL : &maximized,
+                                                   .follow_system_theme = !selftest_enabled(), .accent = CUI_ACCENT_NEUTRAL,
+                                                   .custom_titlebar = true,
+#ifndef __APPLE__
+                                                   .titlebar_height = UI_WIN_TITLEBAR,
+#else
+                                                   .titlebar_height = 2 * UI_MARGIN + UI_TOP_BAR,
+#endif
+                                                   .titlebar_buttons_left = UI_TRAFFIC_LEFT,
+                                                   .theme = getenv("YCODE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT,
+                                                   .app_id = RCODE_BUNDLE_ID,
+                                                   /* the platform's GPU renderer (Metal on macOS); CUI_RENDERER=opengl|software overrides */
+                                                   .renderer = getenv("CUI_RENDERER") ? CUI_RENDERER_AUTO : CUI_RENDERER_GPU,
+                                                   /* self tests run without a window on screen (YCODE_SELFTEST_SHOW=1 shows it) */
+                                                   .hidden = selftest_enabled() && !show,
+                                                   .background = show && !strcmp(show, "background") });
+    yc_core_settle();   /* a core started for this window came up while it was made, or the core runs in process */
+    if (!app) { yc_core_stop(); return 1; }
+    bool timing = getenv("YCODE_BENCH") && !strcmp(getenv("YCODE_BENCH"), "start");   /* where the start goes */
+    bool restore = getenv("YCODE_BENCH") && !strcmp(getenv("YCODE_BENCH"), "restore");   /* a restart's things, as they come */
+    double t_app = yc_now();
+    ui_look_install(cui_app_ui(app));
+    double t_look = yc_now();
+    ui_fonts_install(cui_app_ui(app));
+    double t_fonts = yc_now();
+    term_install(cui_app_ui(app));
+    yc_wake_init(cui_app_native_window(app));
+#ifdef __APPLE__
+    yc_html_view_start(cui_app_native_window(app));
+#endif
+    double t_ready = yc_now();
+    if (timing) fprintf(stderr, "bench: start-core %.0f ms\nbench: start-window %.0f ms\nbench: start-look %.0f ms\nbench: start-fonts %.0f ms\nbench: start-terminal %.0f ms\n",
+                        (t_core - started) * 1000, (t_app - t_core) * 1000, (t_look - t_app) * 1000, (t_fonts - t_look) * 1000, (t_ready - t_fonts) * 1000);
+    bool first = true;
+    for (;;) {
+        if (!cui_app_frame(app)) {
+            /* ⌘Q (the application asked to quit, not its window closed) is a complete quit with a core of its own
+             * process: the background too (plan 11 step 5), asked first while agents work. Closing the window only
+             * closes it: the core and its tray stay */
+            if (cui_app_quit_asked(app) && yc_link_state() != YC_LINK_LOCAL && !M.quit_all && !M.core_bye) {
+                ui_quit_all();
+                if (!M.quit_all) { cui_app_keep_running(app); continue; }   /* the dialog asks */
+            }
+            break;
+        }
+        double frame_t0 = yc_now();
+        if (first && timing) fprintf(stderr, "bench: start-wait %.0f ms\n", (frame_t0 - t_ready) * 1000);   /* the first frame's events */
+        cui_ctx *ui = cui_app_ui(app);
+        ui_editor_frame_begin();   /* the keys of this frame went to last frame's editors already */
+        term_frame_begin();        /* last frame painted: the terminals closed while building it go */
+        model_frame();
+        ui_settings_frame(ui);
+        ui_fonts_frame(ui);
+        ui_pictures_frame();   /* the pictures drawn this frame are counted from here */
+        ui_diagrams_frame();
+        drain(ui);
+        ui_res_frame_begin();
+        ui_res_use(ui_rkey(RK_AGENTS, 0), YC_PRIO_BACKGROUND);   /* the catalog: the whole window uses it */
+        ui_themes_frame(ui);   /* S6: the user's themes, the ones chosen applied */
+        ui_syntaxes_frame();   /* Y4: the user's language files, a new set swapped in */
+        if (!restore) selftest_frame(ui, app);   /* the restart is measured alone, the steps would change the window */
+        if (open_settings) { ui_settings_open(-1); open_settings = false; }
+        if (M.raise) {   /* a second launch: this window to the front, what it was started for done here */
+            M.raise = false;
+            cui_app_activate(app);
+            const char *ra = M.raise_args;
+            if (ra && !strncmp(ra, "--open-thread=", 14)) { open_thread = atoll(ra + 14); started = yc_now(); }
+            if (ra && !strcmp(ra, "--open-settings")) open_settings = true;
+#ifdef RCODE_C99_TOOLS
+            if (ra && !strcmp(ra,"--open-permissions")) toolsPage=SET_PAGE_PERMISSIONS;
+            if (ra && !strcmp(ra,"--open-toolbox")) toolsPage=SET_PAGE_TOOLBOX;
+#endif
+            selftest_raised(ra);
+        }
+#ifdef RCODE_C99_TOOLS
+        if (toolsPage>=0) { ui_settings_open(toolsPage); toolsPage=-1; }
+#endif
+        if (M.front) { M.front = false; cui_app_activate(app); }   /* (a notification clicked: ui_go_to_thread) */
+        if (open_thread && model_thread(open_thread)) { ui_select_thread(open_thread); open_thread = 0; }
+        else if (open_thread && yc_now() - started > 10) open_thread = 0;   /* (not there: deleted meanwhile) */
+        view_frame(ui);
+        ui_html_frame(ui);
+        if (restore && ui_bench_restore(ui, started)) cui_app_quit(app);
+        double res_due = ui_res_frame_end(cui_time(ui));   /* subscribe, let go; the clock kit_skeleton reads */
+        if (res_due >= 0) cui_request_wakeup(ui, (float)res_due + 0.01f);
+        ui_session_frame(ui);
+        selftest_after(ui, app);
+        if (M.quit_all || M.core_bye) cui_app_quit(app);   /* "Quit completely": the core told after the loop; EV_BYE: it is ending */
+        ui_bench_frame_done(yc_now() - frame_t0);
+        if (yc_now() - frame_t0 > slowest_frame) slowest_frame = yc_now() - frame_t0;
+        if (first && timing) fprintf(stderr, "bench: start-frame %.0f ms\nbench: start %.0f ms\n", (yc_now() - frame_t0) * 1000, (yc_now() - started) * 1000);
+        first = false;
+    }
+#ifdef __APPLE__
+    yc_html_view_stop();
+#endif
+    for (yc_msg *m = pending, *n; m; m = n) { n = m->next; yc_msg_free(m); }   /* left over at quit */
+    pending = pending_tail = NULL;
+    ui_session_flush();
+    ui_editor_flush_backups();   /* sent before the core stops */
+    /* its agents and shells end with it; else a goodbye: closed, not crashed. No tray (Linux): nothing would show the
+     * core working on, so it ends with the window as an in-process one did */
+    if (yc_link_state() != YC_LINK_LOCAL && !M.core_bye)
+        yc_core_send(yc_msg_new(!remote && (M.quit_all || !yc_tray_available()) ? CMD_QUIT : CMD_BYE));
+    ui_wallpaper_release(cui_app_ui(app));
+    ui_bench_text_release(cui_app_ui(app));
+    cui_app_destroy(app);
+    ui_fonts_release();
+    yc_core_stop();
+    return 0;
+}

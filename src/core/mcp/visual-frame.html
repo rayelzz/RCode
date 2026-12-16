@@ -1,0 +1,186 @@
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'unsafe-inline' https: http:; style-src 'unsafe-inline' https: http:; img-src https: http: data: blob:; font-src https: http: data:; media-src https: http: data: blob:; connect-src https: http:">
+<meta name="referrer" content="no-referrer">
+<style>
+html{box-sizing:border-box;padding:8px;font:14px/1.5 var(--font-sans);color-scheme:light dark;background:var(--background);color:var(--foreground);scrollbar-width:none;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+html::-webkit-scrollbar{display:none}body{margin:0}code,pre,kbd,samp{font-family:var(--font-mono)}
+:where(:focus-visible){outline:2px solid var(--ring)}:focus-visible{outline-offset:-2px!important}
+:where(img:not(a img,button img)){cursor:zoom-in}
+:root{--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--font-mono:"SF Mono",Menlo,Consolas,monospace;--radius:0.625rem;
+--background:light-dark(#fcfcfc,#24292e);--foreground:light-dark(#27272a,#e1e4e8);--muted:light-dark(#fafafa,#20252a);--muted-foreground:light-dark(#71717b,#9ba2ab);--card:light-dark(white,#1f2428);--card-foreground:var(--foreground);--popover:var(--background);--popover-foreground:var(--foreground);--secondary:light-dark(#f4f4f5,#2f363d);--secondary-foreground:var(--foreground);--border:light-dark(#e4e4e7,#1b1f23);--input:var(--border);--accent:light-dark(#1b4ed8,#589df5);--accent-foreground:white;--accent-surface:color-mix(in srgb,var(--accent) 18%,var(--background));--accent-surface-foreground:var(--foreground);--primary:var(--accent);--primary-foreground:var(--accent-foreground);--ring:var(--accent);
+--destructive:light-dark(#c10007,#ff6467);--warning:light-dark(#bb4d00,#ffb900);--success:light-dark(#047857,#34d399);--info:light-dark(#1d4ed8,#60a5fa);--destructive-foreground:var(--destructive);--warning-foreground:var(--warning);--success-foreground:var(--success);--info-foreground:var(--info);--warning-surface:color-mix(in srgb,var(--warning) 15%,var(--background));--destructive-surface:color-mix(in srgb,var(--destructive) 15%,var(--background));--code-background:var(--secondary);--code-foreground:var(--foreground);
+--chart-1:var(--accent);--chart-2:light-dark(#0d9488,#2dd4bf);--chart-3:light-dark(#d97706,#fbbf24);--chart-4:light-dark(#9333ea,#c084fc);--chart-5:light-dark(#e11d48,#fb7185);--chart-6:light-dark(#65a30d,#a3e635)}
+</style>
+<script>
+(()=>{
+'use strict'
+const root=document.documentElement,send=(type,value)=>parent.postMessage({rcode:'visual',type,value},'*')
+let height=0,logs=0,preview=false
+function measure(){
+ // 正好贴合视口时，保留浏览器已取整的实测高度。内容缩短时仍读取自然高度。
+ const natural=root.getBoundingClientRect().height
+ const h=root.scrollHeight>root.clientHeight||Math.round(natural)===root.clientHeight?root.scrollHeight:Math.ceil(natural)
+ if(h!==height&&h>0){height=h;send('height',h)}
+}
+function theme(o){
+ if(!o||!['dark','light'].includes(o.appearance))return
+ const changed=root.style.colorScheme&&root.style.colorScheme!==o.appearance
+ root.style.colorScheme=o.appearance
+ for(const [k,v] of Object.entries(o.variables||{}))
+  if(/^--[a-z0-9-]{1,40}$/.test(k)&&/^#[a-f0-9]{6,8}$/i.test(v))root.style.setProperty(k,v)
+ // WebKit 在窗口失焦时会暂停过渡。只结束本次换肤的颜色过渡，保留正在播放的页面动画。
+ if(changed)for(const a of document.getAnimations())if(a.transitionProperty?.endsWith('color'))a.finish()
+}
+try {
+ const o=JSON.parse(window.name)
+ if(o.rcode==='visual'){theme(o);preview=!!o.preview}
+ window.name=''
+}catch{}
+addEventListener('message',e=>{
+ if(e.source===parent&&e.data?.rcode==='theme')theme(e.data)
+})
+if(preview){
+ const note=(level,args)=>{
+  if(logs++>=20)return
+  const text=args.map(x=>{try{return typeof x==='object'?JSON.stringify(x):String(x)}catch{return String(x)}}).join(' ').slice(0,500)
+  send('console',{level,text})
+ }
+ for(const k of ['log','info','warn','error']){
+  const original=console[k].bind(console)
+  console[k]=(...args)=>{note(k==='warn'?'warning':k,args);original(...args)}
+ }
+ addEventListener('error',e=>note('error',[e.message||'页面资源加载失败']),true)
+ addEventListener('unhandledrejection',e=>note('error',[e.reason]))
+}
+// 部分 WebKit 版本按整数排文字。用当前引擎的测量结果识别，只还原每行丢掉的小数。
+// 忽略显式高度和复杂排版，保留作者的尺寸。只在首次加载、可用宽度改变时重新计算。
+let subpixels,lastWidth=0
+const corrected=new WeakMap()
+function fitLines(){
+ if(!document.body||subpixels===false||!root.computedStyleMap||!document.body.children.length||lastWidth===innerWidth)return
+ lastWidth=innerWidth
+ if(subpixels==null){
+  const probe=document.createElement('div')
+  probe.style='all:initial;display:block;position:absolute;visibility:hidden;font:12px/19.75px sans-serif'
+  probe.textContent='M'
+  document.body.append(probe)
+  subpixels=probe.getBoundingClientRect().height===19
+  probe.remove()
+  if(!subpixels)return
+ }
+ const elements=document.body.getElementsByTagName('*'),adjusted=[]
+ if(elements.length>2000)return
+ for(const n of elements){
+  if(corrected.has(n)&&n.style.paddingBlockEnd===corrected.get(n))n.style.removeProperty('padding-block-end')
+  corrected.delete(n)
+ }
+ const px=v=>parseFloat(v)||0
+ for(const n of elements){
+  if(!(n instanceof HTMLElement)||!n.childNodes.length||n.childNodes.length>20||n.isContentEditable||
+     n.style.paddingBlockEnd||n.style.paddingBottom||n.matches('pre,code,textarea,input,select,style,script'))continue
+  const s=getComputedStyle(n)
+  if(!['block','inline-block','flow-root','flex','inline-flex'].includes(s.display)||
+     s.writingMode!=='horizontal-tb'||String(n.computedStyleMap().get('height'))!=='auto')continue
+  let line=px(s.lineHeight),text=false
+  const h=n.getBoundingClientRect().height
+  if(!line||!h)continue
+  let inner=h-px(s.paddingTop)-px(s.paddingBottom)-px(s.borderTopWidth)-px(s.borderBottomWidth)
+  for(const c of n.childNodes){
+   if(c.nodeType===3){if(c.data.trim())text=true;continue}
+   if(c.nodeType!==1)continue
+   const cs=getComputedStyle(c)
+   if(cs.display==='none'||/absolute|fixed/.test(cs.position))continue
+   const ch=c.getBoundingClientRect().height
+   if(s.display.endsWith('flex')&&s.flexDirection==='row'&&ch<=Math.floor(line))continue
+   if(cs.display==='inline'&&c instanceof HTMLElement){line=Math.max(line,px(cs.lineHeight));text=true}
+   else if(cs.display==='block'&&s.display==='block')inner-=ch+px(cs.marginTop)+px(cs.marginBottom)
+   else{line=0;break}
+  }
+  if(!text||line<1)continue
+  const count=inner/Math.floor(line)
+  if(!Number.isInteger(count)||count<1||count>8)continue
+  const lost=count*(Math.floor(line*64+.0001)/64-Math.floor(line))
+  if(lost>0)adjusted.push([n,(px(s.paddingBottom)+lost)+'px'])
+ }
+ for(const [n,value] of adjusted){n.style.paddingBlockEnd=value;corrected.set(n,n.style.paddingBlockEnd)}
+}
+addEventListener('resize',fitLines)
+addEventListener('DOMContentLoaded',fitLines)
+// 被遮挡的 WebKit 可能暂停 ResizeObserver。操作完成后再测一次，收起时无需等待窗口重新聚焦。
+let check=0
+function afterInteraction(){
+ clearTimeout(check)
+ check=setTimeout(measure,0)
+}
+for(const name of ['click','input','change','toggle','transitionend'])addEventListener(name,afterInteraction,true)
+const ro=new ResizeObserver(measure)
+ro.observe(root)
+addEventListener('DOMContentLoaded',()=>{if(document.body)ro.observe(document.body);measure()})
+addEventListener('load',async()=>{
+ await document.fonts.ready
+ let done=false
+ function ready(){if(!done){done=true;measure();send('ready',height)}}
+ requestAnimationFrame(()=>requestAnimationFrame(ready))
+ // 离屏窗口可能暂停动画帧。
+ setTimeout(ready,140)
+})
+// 桌面滚轮由宿主分配。只在可滚方向改变时通知，边界处立即交还会话。
+if(!preview){
+ let pointed=null,last=0
+ function scrollRoom(){
+  let mask=0
+  for(let el=pointed;el;el=el.parentElement){
+   const style=getComputedStyle(el),isRoot=el===root
+   if(isRoot||/auto|scroll/.test(style.overflowY)){
+    if(el.scrollTop>.5)mask|=1
+    if(el.scrollHeight-el.clientHeight-el.scrollTop>1)mask|=2
+   }
+   if(isRoot||/auto|scroll/.test(style.overflowX)){
+    if(el.scrollLeft>.5)mask|=4
+    if(el.scrollWidth-el.clientWidth-el.scrollLeft>1)mask|=8
+   }
+  }
+  if(mask!==last){last=mask;send('innerScroll',mask)}
+ }
+ addEventListener('pointerover',e=>{pointed=e.target;scrollRoom()},{passive:true})
+ addEventListener('pointerout',e=>{if(!e.relatedTarget){pointed=null;scrollRoom()}},{passive:true})
+ addEventListener('scroll',scrollRoom,{capture:true,passive:true})
+ addEventListener('resize',scrollRoom)
+}
+document.addEventListener('click',e=>{
+ if(!e.isTrusted||e.defaultPrevented)return
+ const el=e.composedPath()[0],a=el.closest?.('a[href]')
+ if(a){
+  const href=a.getAttribute('href')
+  if(href.startsWith('#'))return
+  e.preventDefault()
+  if(/^https?:\/\//i.test(href))send('link',href)
+ }else if(el.tagName==='IMG'&&!el.closest('button,label,input,a,[role=button]')){
+  const src=el.currentSrc||el.src
+  if(/^(https?:\/\/|data:image\/)/i.test(src))send('image',src)
+ }
+})
+addEventListener('load',()=>addEventListener('keydown',e=>{
+ if(!e.isTrusted||e.isComposing||e.defaultPrevented)return
+ if(e.key==='Escape')setTimeout(()=>{if(!e.defaultPrevented)send('escape',true)},0)
+ else if((e.metaKey||e.ctrlKey)&&!e.target.closest?.('input,textarea,select,[contenteditable]')&&['k','p','f',','].includes(e.key)){
+  e.preventDefault();send('key',e.key)
+ }
+}))
+// 消息外层的阅读位置由宿主掌控；文档内部定位仅移动自己的滚动容器。
+const nativeScroll=Element.prototype.scrollIntoView
+Element.prototype.scrollIntoView=function(opts){
+ if(parent===window)return nativeScroll.call(this,opts)
+ const align=opts===false?'end':opts?.block||'start'
+ for(let p=this.parentElement;p;p=p.parentElement){
+  const top=p===root,box=top?{top:0,bottom:innerHeight,left:0,right:innerWidth}:p.getBoundingClientRect()
+  const r=this.getBoundingClientRect()
+  if(p.scrollHeight>p.clientHeight&&(top||/auto|scroll|hidden/.test(getComputedStyle(p).overflowY))){
+   const a=r.top-box.top,b=r.bottom-box.bottom
+   p.scrollTop+=align==='nearest'?(a<0?a:b>0?b:0):align==='center'?(a+b)/2:align==='end'?b:a
+  }
+  if(p.scrollWidth>p.clientWidth)p.scrollLeft+=Math.min(0,r.left-box.left)+Math.max(0,r.right-box.right)
+ }
+}
+})()
+</script>

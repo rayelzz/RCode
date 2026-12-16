@@ -1,0 +1,1092 @@
+/* What the core's own files share: the state they own (projects, threads,
+ * items), the normalized events drivers report, and the driver interface.
+ *
+ * Everything here runs on the core thread (or its pool, where noted). The UI
+ * only ever sees EV_* messages (proto/msg.h); it never touches these structs.
+ * core/ never includes ui/ or CUI (tools/check-deps.sh).
+ *
+ *   core.c            the loop, command dispatch, startup and shutdown; the in-process link (proto/link.h)
+ *   state.c           projects, threads, items, the event API below
+ *   projsum.c         EV_PROJECT_SUMMARY: what each project's threads are at, counted again at a loop turn's end (batch 14)
+ *   store.c           SQLite persistence (items upserted, WAL; the hot statements kept prepared)
+ *   sched.c           the thread pool's lanes (sched.h): every job goes through it, never uv_queue_work
+ *   res.c             resources (res.h): who subscribes to which key, computing them, versions, EV_RES
+ *   settings.c        the settings window's values: kept, stored, sent to the clients (EV_SETTINGS); the core's own keys
+ *   agent/            the agents
+ *     agents.c        the agent catalog (built in + agents.json): profiles (accounts, providers), their environment
+ *     catalog.c       each agent's models and levels (from its sessions and from probes with no turn) and the person's
+ *                     last picks: the options a draft, an old thread or a switch not made yet shows (RK_AGENTOPTS)
+ *     accounts.c      an account or provider added, changed or removed from the settings window: agents.json
+ *     providers.c     a provider's models as its API lists them (curl on the NET lane)
+ *     modellist.c     that list's shapes parsed, where a base URL's list is (pure)
+ *     login.c         the CLIs' logins driven from the window (claude auth, codex app-server's account methods)
+ *     acp.c           JSON-RPC over a child's stdio (jsonl.c frames the lines)
+ *     drv_acp.c       driver: Agent Client Protocol v1
+ *     drv_claude.c    driver: Claude Code stream-json control protocol
+ *     drv_codex.c     driver: codex app-server
+ *     fork.c          侧聊与分叉的位置、历史和首次接续
+ *     handoff.c       a thread's conversation as text for the agent it is switched to
+ *     handoff_send.c  交接时按目标会话剩余空间准备历史，必要时改用新会话
+ *     roles.c         batch 8: roles (roles.json, RK_ROLES, CMD_ROLE), what a session gets of its role
+ *     roles_json.c    roles.json parsed and written (pure: fuzz_roles)
+ *     skills.c        batch 8 step 4: RK_SKILLS, the skills on disk and who sees them
+ *     skillmd.c       a SKILL.md's frontmatter (pure: fuzz_skillmd)
+ *     (mcp/) mcplib.c ycode's MCP library and Claude's own servers parsed (pure: fuzz_mcpimport); mcpstate.c the library's state,
+ *                     RK_MCP, CMD_MCP, what a session gets; mcptest.c "test connection" (ycode as an MCP client once);
+ *                     mcpoauth.c a Codex server's OAuth login through its app-server (J45)
+ *     skillsoff.c     J32, J33: skills turned off (skills-off.json), the catalog, a role's own; what a session gets
+ *     skillinstall.c  J31: skills staged (cloned, copied), confirmed, installed with links, removed; skills.json
+ *     import.c        Claude Code's and Codex's own session files read into items (no I/O; fuzz_import)
+ *     tooldetail.c    a tool call's detail from each agent's own fields: a command, an edit's diffs (no I/O; fuzz_tooldetail)
+ *     import_scan.c   finding those files (RK_IMPORTS) and making a thread of one (CMD_IMPORT_THREAD)
+ *     textjob.c       a CLI asked once, its answer streamed, no session kept (Claude -p, Codex app-server ephemeral; TR2)
+ *     textparse.c     those CLIs' messages read, the translation's prompt (pure: fuzz_textjob)
+ *     translate.c     a reply translated (docs/design/agent/translation.md): CMD_TRANSLATE, RK_TRANSLATION(S), the table
+ *     sendtr.c        a message of the person's translated before it is sent (translation-send.md): its item's detail
+ *   remote/access.c   远程环境身份、手机配对、授权与事件过滤
+ *   remote/requests.c 远程命令权限、状态校验与跨连接回执
+ *   clients.c         the clients and where each event goes (proto/route.h): in process, one; a core process's
+ *                     connections, and the tray in the resident process (batch 11); EV_CLIENTS, EV_RAISE, EV_BYE
+ *   mcp/              ycode's MCP service for the agents it runs
+ *     http.c          just enough HTTP/1.1: requests from a connection's bytes (fuzz_http)
+ *     mcp.c           the service on 127.0.0.1: a token per thread, list / read / start / wait threads
+ *   git/              git, on the thread pool
+ *     jobs.c          work on the pool: diffs, commit, push, checkpoints
+ *     gitops.c        the git and gh commands those jobs run
+ *     gitrepos.c      the repositories inside a folder, a repository's worktrees (the Git view)
+ *     worktree.c      a thread's own worktree made on the pool (registered, cancellable, rolled back on failure); a thread's branch
+ *     wtname.c        a worktree's branch named from the first message (pure)
+ *     storage.c       the storage page's worktrees and loose folders, sizes, keep/delete/restore, the auto clean
+ *     history.c       the recent commits, a commit's patch, a file's conflicts and resolving one, the stashes (F7)
+ *   bot/              bots (docs/design/bot/bot.md)
+ *     bot.c           a bot's record and folder (a project of its own): made, deleted, its AGENTS.md before each turn
+ *     botfiles.c      a bot's name checked, its AGENTS.md's text, when a schedule runs (pure)
+ *     memlines.c      MEMORY.md as lines: kinds, the owner's, a turn's end reconciled, the edits (pure: fuzz_memlines)
+ *     memory.c        a bot's memory kept: the record, its history and pending lines, the tools, RK_BOT_MEMORY
+ *     auto.c          its automations: schedules looked at, caught up or missed, runs recorded (RK_BOT)
+ *   fs/               the thread's folder
+ *     files.c         the files panel and @ mentions: file operations; RK_FILE, RK_BACKUP, RK_DIR, RK_MARKS, RK_FILEINDEX
+ *     watch.c         folder watches (FSEvents, ReadDirectoryChangesW, inotify): changes compute those resources again
+ *     backup.c        the editor's unsaved text kept in the data dir
+ *     themes.c        the user's theme files (RK_THEMES, watched), a sample written (S6)
+ *     syntaxes.c      the user's language files (RK_SYNTAXES, watched), the core's language set held by its tasks, a sample written (Y4, Y5)
+ *     attach.c        pictures pasted into the composer, kept in the data dir
+ *     search.c        search across the folder, RK_SEARCH streamed from the pool (matching: text/searchmatch.c); replace all
+ *     refs.c          lint step 5: a file's relative references looked for on disk (includes, imports, links, anchors)
+ *     checkers.c      a file's problems on disk: ycode's checks and an installed checker (RK_PROBLEMS, lint step 2)
+ *     format.c        formatting a document with its language's installed formatter (formatters.c: which, by extension)
+ *     perms.c         the system's permissions for what the core's programs touch (RK_PERMS; os/perms.h): whose they are, Full Disk Access
+ *   usage/            batch 13: the usage statistics (docs/design/product/usage.md; usage.h has the files' table)
+ *     uparse.c        a line of an agent CLI's session file to its requests (pure: fuzz_usage)
+ *     udb.c           usage.db: cursors, hourly sums, names, the dedupe ledger; prices of a request
+ *     uindex.c        which files and when; the scan and the batches on the pool; RK_USAGE's extra
+ *     uquery.c        RK_USAGE, RK_USAGE_HEAT from the sums
+ *     qparse.c        a provider's quota or balance answer read into one shape; which way to ask a base URL (pure: fuzz_quota)
+ *     quota.c         RK_QUOTA: asking (NET lane), keeping, backing off, the last answers in usage.db; a session's own limits
+ *     qcli.c          a CLI's own account asked its own way (claude get_usage, codex rateLimits, agy /usage, omp usage)
+ *     qsign.c         SigV4 request signing (AWS's and Volcengine's), for Volcengine's control plane (pure)
+ *   term/             shells
+ *     termhost.c      a root's shells (up to YC_TERMS, the terminal panel's tabs), each on a PTY; shared by its threads
+ *     runconfig.c     a project's run configurations: .ycode/run.json, or commands recognized from its files
+ *   update/           the in-app update (research/ycode-发布与更新设计.html, docs/releasing.md)
+ *     manifest.c      the signed manifest: minisign (Monocypher) and the JSON, for this platform (pure)
+ *     update.c        RK_UPDATE, CMD_UPDATE: the daily check, the download and its checks, putting it in place at the end
+ *
+ * Below the core: proto/ (msg.c: yc_msg and the queues; wire.c: a message as bytes; items.c: a thread's index, pages and
+ * cut outputs), base/ (util.c: strings, buffers,
+ * paths, the data dir), text/ (regex.c, searchmatch.c, rx.c, linediff.c), syntax/ (definition.c), and
+ * os/: env.c (the login shell's environment), proc_*.c (short commands with captured output),
+ * pty_*.c (forkpty, ConPTY; paused while the UI is behind), trash_*.c (the system trash, the file manager), selfupdate_*.c
+ * (an update put in place), win32.c (UTF-16,
+ * command lines, job objects). */
+#ifndef YC_CORE_INTERNAL_H
+#define YC_CORE_INTERNAL_H
+
+#include "proto/msg.h"
+#include "proto/items.h"   /* yc_review */
+#include "base/util.h"
+#include "core/agent/modelmeta.h"   /* models.dev's table (modelmeta.c, modelmeta_state.c) */
+#include <stdbool.h>
+#include <stdint.h>
+#include <uv.h>
+#include <yyjson.h>
+
+typedef struct yc_driver yc_driver;
+
+/* files attached to a prompt */
+typedef struct { char **paths; int n; char **b64; char **labels; } yc_files;   /* b64: each picture's data, read and encoded on the pool (C3); NULL none.
+                                                                               * labels: what the message calls each ("[Image 1]": its placeholder in the
+                                                                               * text), sent just before the picture; NULL, or NULL ones, none */
+const char *yc_files_b64(const yc_files *f, int i);   /* the picture's base64 made before, NULL none (not a picture, too big) */
+#define YC_IMAGE_MAX (10u << 20)   /* larger images are sent as links */
+struct yc_pty;
+
+/* ---- state ---- */
+
+#define YC_UNLOAD_SECONDS 30.0   /* a thread's items stay in memory this long after the UI let go of them (and no agent runs) */
+
+typedef struct {
+    int seq, kind, status, resolved;
+    yc_buf text;
+    char *title, *input, *output;
+    char *detail;         /* a tool's detail (agent/tooldetail.h): what its row and card draw, JSON; NULL none */
+    char *tool_id;        /* the driver's id for a tool call */
+    char *token;          /* a pending permission's reply handle, driver specific */
+    char *msg_id;         /* the driver's message id of a text or thought item */
+    uint64_t ver;         /* the items' version when it last changed (0: as read) */
+    uint32_t out_full;    /* a tool's output read cut (proto/items.h): its length in the database, which has it whole; 0 whole here */
+    uint64_t live_seen;   /* a running tool's output bytes come in (yc_ev_tool_output), kept or not */
+    /* K3: the index entry's counts, for the item as it was at ver (sizes_key = ver + 1; 0 not worked out) and text.len
+     * sizes_len: the snapshot counts only items that changed; an append adds its own newlines */
+    uint64_t sizes_key;
+    size_t sizes_len;
+    uint32_t lines, out_len;
+    bool dirty;
+    size_t saved_len;     /* K5: its text's length when last written */
+    double grew_at;       /* when text last came in (yc_ev_text) */
+    double asked_at;      /* J52: a permission asked, the core's clock (yc_now); 0 none (or read back: expired anyway) */
+    bool acp_visual;      /* ACP 已确认的内置页面调用。只供本轮的一次授权使用。 */
+    bool runs_on;         /* a tool that goes on past its turn (a sub-agent in the background, yc_ev_tool_runs_on): the turn's
+                           * end leaves it running; its own end, or its agent's process going, settles it. Not kept */
+} yc_item;
+
+/* J54: tokens and money an agent spent (a turn's, or a thread's in all); usd < 0 not said */
+typedef struct { int64_t in, out, cache_read, cache_write; double usd; } yc_spent;
+#define YC_SPENT_NONE ((yc_spent){ 0, 0, 0, 0, -1 })
+static inline int64_t yc_spent_tokens(const yc_spent *s) { return s->in + s->out + s->cache_read + s->cache_write; }
+
+typedef struct yc_thread {
+    int64_t id, project;
+    int64_t updated;                       /* when it was last saved (a turn ended, a title came): Unix seconds */
+    char *title, *agent, *session, *branch, *worktree;
+    int status;
+    int seen_turn;                         /* batch 14 D1: the last turn the person saw the end of (CMD_THREAD_SEEN) */
+    yc_item *items;
+    int nitems, cap, next_seq;
+    int text_seq, thought_seq, plan_seq;   /* the open streaming items of the current turn, -1 none */
+    int dirty_from;                        /* the first item that may be dirty (an index), -1 none: the flush starts there */
+    int turn;                              /* turns started so far; checkpoints are numbered by it */
+    char *config_json;                     /* ACP-shaped configOptions, the format every driver reports in */
+    char *bg;                              /* the agent's background tasks running, "id \t kind \t what" a line each (EV_SUMMARY's
+                                            * blob), NULL none; the agent's whole list each time (yc_ev_background) */
+    char *want_config;                     /* choices made before the session (a draft's): JSON {id: value}; read by the driver at
+                                            * start (yc_want_get), each one gone once its session reports it in effect or it is
+                                            * set then (yc_ev_config's apply_wanted) */
+    char *config_now;                      /* J59: the options in effect as its agent last reported them, JSON {id: value}, kept
+                                            * in its row: what the next session starts with after a crash or a lost session */
+    const yc_driver *driver;
+    void *drv;                             /* the driver's session state */
+    char *resume_at;                       /* after a rollback: where the driver resumes the conversation on its next start */
+    /* its items in memory or not (state.c): a thread from the database is read when the UI subscribes to its items
+     * or a command needs them, and let go a while after neither does; its counts are right either way */
+    bool loaded, loading;
+    yc_msg *deferred, *deferred_tail;      /* commands that wait for its items (a prompt, a revert), in order */
+    uint32_t items_watched;                /* the clients subscribed to RK_ITEMS (a bit each): changes to its items go to them */
+    uint64_t items_ver;                    /* goes up with every change to its items */
+    uint64_t snapshot_have;                /* the version the last subscriber holds, for the snapshot once loaded */
+    double unwatched_since;                /* when the UI let go of its items (yc_now), 0 while it holds them */
+    int total_items, last_seq;             /* kept in its row (store.h) */
+    bool counts_dirty;
+    int pending;                           /* permission requests not answered */
+    int64_t turn_started_ms;               /* the current turn's start (Unix ms), 0 none */
+    bool turn_unasked;                     /* G11: the turn running is one the agent began itself (yc_ev_turn_unasked): no
+                                            * message of the person's, so the last one's time is not its */
+    yc_review review;                      /* the last turn's changes, not looked at yet (turn 0 none): kept in its row */
+    char *review_list;                     /* the new problems it brought (lint step 3; yc_review_list's lines), NULL none */
+    char *usage;                           /* the context as the agent last said, "used size\tcost" (EV_USAGE): kept in its row */
+    struct { int seq; int64_t started_ms, ended_ms; int tokens; } subs[YC_SUBAGENTS];   /* the sub-agent rows (kind agent)
+                                            * of this turn and the ones still running from before: EV_SUMMARY's; their time and
+                                            * tokens also go into the row once it ends ("agent \t seconds \t tokens", its first line) */
+    int nsubs;
+    struct yc_bg_state *bgs;               /* its background tasks' times and the ones just ended (state.c); allocated while it
+                                            * has some, freed once it has none and the ended ones are past YC_BG_LINGER_MS */
+    int64_t parent;                        /* a sub-agent's own conversation (yc_sub_thread): its parent thread and the row there
+                                            * (parent_seq), 0 none; no session, no prompts, not in the thread list */
+    int parent_seq;
+    /* messages for after the running turn (CMD_PROMPT while it runs): kept in its row (schema 6), held after a
+     * stopped or failed turn and after a restart */
+    struct { int id; char *text, *files; int reports, from; char *cards; } queue[YC_QUEUE];   /* reports: G41's merged into it (0 the person's);
+                                            * from: YC_FROM_*; cards: J60's, a JSON array, one per message from another thread in it */
+    int nqueue, queue_ids;
+    bool queue_held, queue_due;
+    bool rename_pending;                   /* renamed in ycode while its agent was not running: told the agent when its session is
+                                            * ready (yc_driver.rename); till then the agent's own name for it is not taken. Not kept */
+    double cancel_at;                      /* when a stop was asked (yc_now), 0 none; unresponsive past YC_STOP_GRACE */
+    int revert_turn;                       /* G8: a rollback asked of the agent, applied when it answers; -1 none */
+    bool revert_keep;
+    int64_t origin;                        /* G40: the thread that started it (MCP start_thread), 0 the person (schema 14) */
+    bool report_quiet;                     /* G41: start_thread's notify false: its turns' ends not reported to its origin (not kept) */
+    bool cap_wait;                         /* G46: its message waits in its queue for an agent to end (agents.startedAtOnce) */
+    int turn_result;                       /* 本轮明确的结束原因，不从空闲状态反推。 */
+    bool ask_form;                         /* 最早等待的请求是提问。 */
+    int last_end;                          /* G43: how its last turn ended: YC_END_* (mcp.c's reports) */
+    int last_turn_secs;                    /* J60: how long its last turn took (s), for its report's card; 0 not known */
+    yc_spent spent;                        /* J54: what its agents spent in all (threads.spent) */
+    yc_spent turn_spent;                   /* J54: what the current (or last) turn spent: from its start */
+    int turn_open;                         /* J50: the turn going, kept in its row as it begins and ends: one found at start
+                                            * was cut off when the app went */
+    bool interrupted;                      /* J50: found so at start (its note shown), until it goes on: its next message tells
+                                            * the agent, its queue waits for that */
+    int chain_saved;                       /* J56: the chain's state as last written (chain_save), -1 not yet */
+    bool resume_auto;                      /* J50: an automation's run cut off by a restart, its bot's "go on": continued when found */
+    char *said;                            /* J53: what the person said to it while another drives it, not yet passed on (its next
+                                            * report carries it); at most YC_SAID_MAX */
+    int taken;                             /* J53: the turn the person took it over at (threads.taken), 0 not taken */
+    char *told;                            /* J57: its tell_driver progress (wait false) not yet passed on: with its next report,
+                                            * as said; at most YC_SAID_MAX */
+    int tells;                             /* J57: tell_driver calls this turn (at most YC_TELLS_MAX) */
+    int asking;                            /* J57: the question it waits on an answer to (tell_driver wait true), 0 none: not
+                                            * counted among the agents at work (G46) meanwhile */
+    double ended_at;                       /* J58: when its last turn ended (yc_now), 0 none since start */
+    double wake_at;                        /* J58: reports that came within YC_REPORT_THROTTLE of that start then, 0 none */
+    unsigned facts_gen;                    /* J58: its report's git facts asked (mcp.c): an answer of an older one is dropped */
+    bool facts_waiting;                    /* J58: its report waits for them (at most YC_FACTS_WAIT) */
+    void *held_report;                     /* J58: that report, made as its turn ended (mcp.c), NULL none */
+    double facts_until;
+    char mcp_tok[33];                      /* its token for ycode's MCP service (mcp.c), "" none yet */
+    char *agent_next, *agent_next_model;   /* G20: the agent (and model) chosen for the next message, switched to when it is sent */
+    char *agent_next_config;               /* the choices for that agent (JSON {id: value}), its session's start takes them; NULL none */
+    char *pref_pending;                    /* the person's picks its agent has not taken yet (catalog.c), JSON {id: value}; not kept */
+    char *role;                            /* batch 8: the role it runs as (roles.c), NULL the agent's own */
+    int turn_from;                         /* YC_FROM_*: who started its current (or last) turn (bot memory M1) */
+    int64_t driven;                        /* J15: the thread that drives it (sent out by start_thread): no prompt of the person's */
+    int driven_turns;                      /* J17: turns that thread sent it since the person last spoke there (in memory) */
+#define YC_MENTIONS_MAX 4                  /* J10: roles named in a message; past it plain text */
+    char named[YC_MENTIONS_MAX][40];       /* J10, J13: the roles (or agents) the person named in their last message */
+    int nnamed;
+    unsigned named_used;                   /* J11: the named ones already allowed a start this turn (a bit each) */
+    unsigned named_started;                /* J12: the named ones started this turn (start_thread with their role) */
+    char *named_text;                      /* J12: the person's message that named them (the task when sent directly) */
+    char *named_note;                      /* J10: appended to the next message the agent gets (taken by cmd_prompt) */
+    char *refs_ns;                         /* B1: its checkpoint refs' install id ("refs/ycode/<it>/checkpoints/<thread>"); NULL: an
+                                            * older thread's "refs/ycode/checkpoints/<thread>" */
+    int wt_state;                          /* its worktree's YC_WT_* (worktree.c), YC_WT_NONE: none (the project's folder) */
+    char *wt_error;                        /* why it could not be made (git's words), or NULL */
+    int64_t wt_id;                         /* its row in the worktrees table, 0 none */
+    bool wt_making;                        /* `git worktree add` runs for it (made or made again): its folder not there yet,
+                                            * so terminals asked for it wait (termhost.c); in memory */
+    char *wt_base;                         /* the commit it started from (the row's base_oid), NULL not known */
+    bool wt_merging;                       /* step 5: an update to its base left conflicts in it (EV_WORKTREE i2) */
+    bool wt_busy;                          /* step 5: an apply or update of it runs */
+    void *wt_wait;                         /* the message waiting for the worktree (core.c's pending prompt), NULL none */
+    unsigned turn_gen;                     /* G1: a stop adds one; a prompt waiting for its checkpoint carries the number it was sent under */
+    bool prompt_waiting;                   /* a prompt sent, its "before" checkpoint still being made: the agent not told yet */
+    bool pinned, archived;                 /* the list's: kept in its row (schema 7) */
+    int64_t snooze_until;                  /* out of the list until then (Unix s), 0 not; the core clears it when it passes */
+    int64_t limit_until;                   /* its last turn hit a usage limit that resets then (Unix s): it goes on then, 0 none */
+    int limit_item;                        /* the error item that says so (its seq) */
+    bool unresponsive;
+    yc_fork_meta fork;
+    char *fork_session, *fork_at, *fork_fallback;   /* 只供新会话首次启动，绝不作为自己的 session */
+    int handoff_turn;                      /* its turns when its agent was switched (0 never): no rewinding past it */
+    int handoff_from;                      /* the next message carries the conversation after this item (handoff.c): 0
+                                              all of it (an agent new to it), n what happened since that agent left; -1 none */
+    char *parked;                          /* the sessions it left, by continuation: {key: {agent, session, seq}} (JSON) */
+    bool handoff_sent;                     /* this turn's message carried the handoff: cleared when it ends well */
+    double idle_since;                     /* when it last went idle with its agent running (yc_now), 0 not: hibernation's clock */
+    yc_buf append;                         /* K1: text streamed this loop turn, not sent yet (append_seq's item) */
+    int append_seq;
+    struct yc_thread *next;
+} yc_thread;
+
+typedef struct yc_project {
+    int64_t id;
+    char *name, *path;
+    int sort_order;                        /* its place among the projects (CMD_PROJECT_MOVE; EV_PROJECT i3) */
+    char *icon;                            /* D6: the person's picture (a whole path), "-" its initials, NULL found in its folder;
+                                            * "=text" a name of the person's in place of its initials (12-10, EV_PROJECT s3) */
+    /* EV_PROJECT_SUMMARY (projsum.c): what was last sent, and whether to count again at the end of this turn of the loop */
+    int sum_running, sum_waiting, sum_review, sum_error;
+    unsigned sum_marks;
+    char *sum_list;
+    uint64_t sum_ver;
+    bool sum_dirty, sum_sent;
+    struct yc_project *next;
+} yc_project;
+
+typedef struct {
+    uv_loop_t loop;
+    yc_project *projects;
+    yc_thread *threads;
+    char *data_dir;
+    bool quitting;
+} yc_core;
+
+extern yc_core CORE;
+
+void yc_emit(yc_msg *m);                       /* to the UI, from any thread */
+void yc_core_handle(yc_msg *m);                /* runs one UI command (the loop calls it; so do the fuzz targets); does not free m */
+void yc_format(int64_t root, int seq, const char *rel, const char *text);   /* CMD_FORMAT */
+void yc_toast(const char *text, int tone);     /* 0 info, 1 success, 2 danger */
+
+/* the settings (settings.c), core thread */
+/* update/update.c: the in-app update (RK_UPDATE, CMD_UPDATE) */
+void yc_update_start(void);     /* at start: its timer (the first check a minute later) */
+void yc_update_cmd(int op);     /* CMD_UPDATE's i1 (YC_UPDATE_*) */
+void yc_update_at_exit(void);   /* after the loop: a checked download put in place */
+void yc_update_stats(unsigned long *checks, unsigned long *downloads, unsigned long *failures);
+void yc_tool_text(int64_t id, const char *task, const char *system, const char *prompt);
+void yc_tool_cancel(int64_t id);
+void yc_tool_reply(int64_t id, const char *text, const char *error);
+void yc_toolbox_start(void);
+void yc_toolbox_settings(void);
+void yc_toolbox_command(const yc_msg *m);
+void yc_toolbox_history(uint32_t id,const char *text,const char *file);
+void yc_toolbox_connect(uint32_t client, const char *panel);
+void yc_toolbox_window(uint32_t client, bool joined);
+void yc_toolbox_stop(void);
+void yc_settings_load(void);                   /* at start, from the database */
+void yc_settings_emit(void);                   /* EV_SETTINGS */
+void yc_settings_set(const char *key, const char *value_json, int seq);   /* CMD_SETTINGS_SET */
+bool yc_setting_bool(const char *key, bool dflt);
+bool yc_setting_str(const char *key, char *out, size_t cap);   /* a string setting; false not set */
+int yc_setting_int(const char *key, int dflt);
+void yc_settings_free(void);
+yc_project *yc_project_get(int64_t id);
+yc_project *yc_add_project_named(const char *path, const char *name);   /* core.c: NULL name its folder's; NULL when one already */
+void yc_remove_project(int64_t id, bool keep);   /* keep: its threads set aside with it (the person's), else deleted (a bot's) */
+void yc_purge_kick(void);                        /* core.c (C7): deleted rows removed a step at a time from now */
+
+/* who started a turn (docs/design/bot/memory.md: a bot's memory takes the owner's words from the owner's turns only) */
+enum { YC_FROM_OWNER, YC_FROM_AUTO, YC_FROM_AGENT, YC_FROM_CHANNEL, YC_FROM_TIDY };
+/* bots (bot/bot.c), the loop's */
+void yc_bots_load(void);                        /* at start, after the projects */
+void yc_bots_emit(void);                        /* EV_BOT each (a client's first view) */
+void yc_bots_free(void);
+void yc_bot_create(const char *name, const char *agent, const char *persona, const char *role);   /* CMD_BOT_CREATE (role: a home for that one) */
+void yc_project_rename(int64_t id, const char *name);   /* core.c: its name, saved and sent */
+void yc_project_move(int64_t id, const char *path);     /* core.c: its folder (a bot's home after the data folder moved), saved and sent */
+void yc_bot_delete(int64_t id);                 /* CMD_BOT_DELETE (and removing its project) */
+int64_t yc_bot_of_project(int64_t project);     /* the bot whose folder it is, 0 none */
+const char *yc_bot_agent(int64_t project);      /* that bot's agent, NULL none */
+/* a thread in a bot's folder: its AGENTS.md written again on the pool, then go(thread, u) on the loop; false (go not
+ * called) for any other thread */
+bool yc_bot_before_turn(yc_thread *t, void (*go)(int64_t thread, void *u), void *u);
+int64_t yc_bot_project(int64_t id);             /* its project, 0 none (or being made) */
+bool yc_bot_paused(int64_t id);                 /* true when paused or gone */
+bool yc_bots_on(void);                          /* (12-10) the setting bots.enabled: off (the default), no bot shown, made or run */
+bool yc_bot_shown(int64_t id);                  /* on, and its role a bot (an older one with no role: yes) */
+bool yc_bot_of_role(const char *role);          /* it has a home */
+char *yc_bot_folder(int64_t id);                /* malloc'd, NULL none */
+void yc_bot_changed(int64_t id);                /* its EV_BOT again (auto.c: its next time, a run) */
+void yc_bot_pause(int64_t id, bool paused);     /* CMD_BOT_PAUSE */
+void yc_bot_limits_set(int64_t id, const char *json);   /* J51: CMD_BOT_LIMITS */
+void yc_bot_projects_set(int64_t id, const char *json);   /* J55: CMD_BOT_PROJECTS */
+bool yc_bot_may_go(int64_t bot, int64_t project);   /* J55: may its home's threads work there (asked at each call) */
+bool yc_bot_auto(int64_t id);                   /* J51: its auto mode */
+bool yc_bot_resume(int64_t id);                 /* J50: its runs cut off by a restart go on */
+void yc_bot_caps(int64_t id, int *turns, int *minutes, int *tokens_k);   /* J51: its own caps, 0 the settings' */
+bool yc_bot_still_ask(int64_t id, const char *words);   /* J51: words on its "still ask" list */
+yc_thread *yc_bot_new_thread(int64_t project, const char *title, const char *prompt);   /* core.c: a thread titled so, sent prompt */
+yc_thread *yc_bot_new_thread_as(int64_t project, const char *title, const char *prompt, int from);   /* the same, from (YC_FROM_*) */
+void yc_memory_tick(void);                      /* bot/memory.c: auto.c's tick (a tidy-up due at night) */
+/* a bot's memory (bot/memory.c, docs/design/bot/memory.md), the loop's */
+int64_t yc_bot_nth(int i);
+yc_thread *yc_bot_home_thread(int64_t bot);     /* bot.c, the bot page: its main conversation, NULL none */
+void yc_bot_home_claim(yc_thread *t);           /* a thread its draft made with "bot_home": its main conversation, when there is none */
+void yc_bot_home_new(int64_t bot);              /* CMD_BOT_HOME_NEW */
+void yc_bot_summary_changed(const yc_thread *t);   /* state.c: a thread's summary sent; a home's: its bot's EV_BOT again */
+void yc_bot_activity_changed(int64_t bot);      /* RK_BOT_ACTIVITY computed again */
+char *yc_bot_activity_extra(int64_t bot);       /* RK_BOT_ACTIVITY's: its home's project id */
+void yc_bot_send(yc_thread *t, const char *text, int from);   /* core.c: a message into a thread from (YC_FROM_*): queued when it works */
+void yc_thread_take_queue(yc_thread *to, yc_thread *from);    /* core.c: from's queued messages moved after to's */                      /* bot.c: the i-th bot's id, 0 past the last */
+void yc_memory_load(void);                       /* at start, after the bots: a turn cut off reconciled */
+void yc_memory_before_turn(yc_thread *t, int64_t bot);   /* a turn in its home about to start */
+void yc_memory_turn_ended(yc_thread *t);         /* state.c: any thread's; a home's reconciled */
+bool yc_memory_tool(yc_thread *t, const char *name, const char *text, const char *kind, const char *scope, char **now);   /* mcp.c */
+void yc_memory_command(int64_t bot, int op, int64_t row, const char *s1, const char *s2);   /* CMD_BOT_MEMORY */
+void yc_memory_forget_bot(int64_t bot);          /* its home taken down */
+int yc_memory_pending(int64_t bot);              /* lines waiting for the owner */
+char *yc_memory_extra(int64_t bot);              /* RK_BOT_MEMORY's: its home's folder */
+void yc_mcp_memory_done(int64_t thread, const char *text, bool error);   /* mcp.c: a memory tool's answer */
+/* automations (bot/auto.c), the loop's */
+void yc_autos_load(void);                       /* at start, after the bots: runs left going marked unknown */
+void yc_autos_free(void);
+void yc_autos_tick(void);                       /* each second */
+bool yc_autos_resident(void);                   /* one can fire: the core stays */
+int64_t yc_autos_next(int64_t bot);             /* its soonest time, 0 none */
+bool yc_autos_running(int64_t bot);
+bool yc_autos_has(int64_t bot);                 /* one of it is on */
+void yc_autos_forget_bot(int64_t bot);          /* a deleted bot's */
+void yc_autos_turn_ended(yc_thread *t, const char *stop, const char *error);
+void yc_autos_note(yc_thread *t, const char *note);   /* J52: a word on the run going in t (kept as the run's note when it ends) */
+int64_t yc_autos_chain_bot(const yc_thread *t, bool *auto_on);   /* J51: the bot whose unattended run t is in, 0 none */
+bool yc_autos_chain_capped(const yc_thread *t);   /* J51: its run reached a cap: no more work sent out */
+bool yc_autos_wake_ok(yc_thread *t);              /* J51: a report may wake it for another turn (its run's caps) */
+void yc_autos_turn_began(const yc_thread *t);     /* J51: it began a turn (counted for its run's chain) */
+void yc_autos_approved(const yc_thread *t);       /* J51: a request answered by auto mode, counted for its run */
+void yc_queue_hold(yc_thread *t);                 /* J51: its queue waits (it is not woken by what comes) */
+int64_t yc_spent_with_kids(const yc_thread *t);   /* J51: tokens it and the threads it started spent in all */
+bool yc_permission_auto(yc_thread *t, yc_item *it);   /* J51: answered by its bot's auto mode (allowed once); false asked as before */
+extern const char *yc_answer_reason;   /* J52: set around a driver's answer: why ycode refused it (the agent is told, where it can be) */
+void yc_auto_set(int64_t id, const char *json); /* CMD_AUTOMATION_SET */
+void yc_auto_delete(int64_t id);                /* CMD_AUTOMATION_DELETE */
+void yc_auto_run_now(int64_t id);               /* CMD_AUTOMATION_RUN */
+int64_t yc_bot_now(void);                       /* the bots' clock (YCODE_NOW_OFFSET moves it on, for the self tests) */
+void yc_conflict_take_cmd(int64_t root, const char *rel, int which, int how);
+void yc_stash_cmd(int64_t root, int op, const char *s1);   /* git/history.c: CMD_GIT_STASH */
+void yc_storage_command(int op, int64_t id, const char *path, int value);   /* git/storage.c: CMD_STORAGE */
+/* agent/roles.c (batch 8, docs/design/roles/roles.md) */
+void yc_roles_load(void);                        /* at start: roles.json */
+void yc_role_command(int op, const char *s1, const char *s2, const char *s3, const char *s4, int i2, const char *blob, size_t nblob);   /* CMD_ROLE */
+char *yc_role_background_file(const yc_thread *t);   /* Claude: its role's background as a file, NULL none */
+char *yc_role_preamble(const yc_thread *t, const char *prompt);   /* ACP: the first message with the background before it */
+const char *yc_role_background(const yc_thread *t);  /* Codex: developerInstructions, NULL none */
+char *yc_role_want(const char *role_id, const char *draft_json);   /* a role's starting choices under the draft's */
+const char *yc_role_agent(const char *role_id);  /* the agent a role runs on, NULL none */
+const char *yc_role_name(const char *role_id);   /* NULL none (or deleted) */
+/* J13, J14: who may be sent work. "role" a role's id or an agent's (its implicit role); named: the person named it
+ * this turn. NULL may: else why not, with the next step (for the agent) */
+const char *yc_role_may_call(const yc_thread *caller, const char *who, bool named);
+char *yc_roles_roster(int max);
+char *yc_roles_roster_ex(int max, bool choices);   /* choices: each one's models and efforts under it (list_roles) */
+/* start_thread's model or effort ("model", "thought_level") for that agent: NULL fine, else why not (malloc'd, for the agent) */
+char *yc_agent_choice_refusal(const char *agent, const char *category, const char *value);
+const char *yc_role_start_choice(const char *role, const char *agent, const char *key, const char *asked, char **refusal);   /* start_thread's model or effort */
+char *yc_skills_dirs(const char *root);
+/* J30: what a running agent reports itself: lines made with yc_skill_report_add (own_row: a skill not in the folders
+ * gets its own row), taken (NULL: none) and kept as its last report */
+void yc_skill_report_add(yc_buf *b, const char *name, const char *desc, const char *path, const char *source, bool own_row);
+void yc_skills_reported(const char *agent, char *lines);
+void yc_skills_watch(bool on);   /* res.c: RK_SKILLS subscribed (counted): its folders watched while so */
+char *yc_role_for_bot(const char *name, const char *agent, const char *persona, bool suffix_if_taken);   /* J7: "New bot…"'s definition, its id */
+void yc_role_rename(const char *id, const char *name);   /* J7: an older bot moved over */
+bool yc_role_sessions(const char *id);           /* J7: used in other threads (true: none such) */
+bool yc_role_bot(const char *id);                /* (12-10) shown as a bot (true: none such) */
+const char *yc_bot_role(int64_t project);        /* bot.c: the role of the bot whose folder that is, NULL none */
+void yc_bot_threads_follow(int64_t project, const char *role);   /* core.c: its home's threads take the bot's agent */
+void yc_bot_role_changed(const char *role);      /* bot.c, J7: its home's name follows the bot's */
+void yc_bot_role_gone(const char *role);         /* bot.c, J7: the bot deleted: its home goes */
+void yc_skill_command(int op, const char *s1, const char *role, int i2, int64_t root);   /* role: STAGE into its own folder */
+/* agent/skillsoff.c (J32, J33) */
+void yc_skills_off_load(void);
+void yc_skills_catalog_refresh(void);
+void yc_skill_enable(const char *name, bool on);
+bool yc_skill_is_off(const char *name);
+char *yc_skills_off_joined(void);
+char *yc_skills_claude_settings(const yc_thread *t);
+char *yc_skills_claude_plugin(const yc_thread *t);
+bool yc_skills_codex(const yc_thread *t, void *doc, void *cfg, char **extra_root);
+int yc_skills_catalog_size(void);
+const char *yc_skills_role_list(const yc_thread *t);   /* ACP: its role's own skills, lines; NULL none */
+bool yc_role_skills_listed(const yc_thread *t);   /* roles.c */
+bool yc_role_skill_allowed(const yc_thread *t, const char *name);
+const char *yc_role_id_of(const yc_thread *t);
+bool yc_role_exists(const char *id);
+void yc_skills_sweep(void);                      /* at start: .ycode-tmp-* left */
+/* mcp/mcpstate.c (batch 8 step 5) */
+void yc_mcp_lib_load(void);
+void yc_mcp_lib_stop(void);
+void yc_mcp_command(int op, const char *s1, const char *s2, const char *s3, int i2, const char *blob, size_t nblob);
+char *yc_mcp_extra(const char *root);
+char *yc_mcp_lib_claude_config(const yc_thread *t, bool *strict);   /* Claude: its library servers' --mcp-config file, NULL none; *strict: --strict-mcp-config (J43, J44) */
+bool yc_mcp_own_off(int cli, const char *name);   /* J43: that CLI's own server turned off in ycode's sessions (YC_MCP_CLI_*) */
+bool yc_mcp_own_off_any(int cli);
+void yc_mcp_own_refresh(void);   /* J43: Claude's own servers read again (IO lane) */
+void yc_mcp_oauth_start(const char *agent, const char *name);   /* J45 (mcpoauth.c): a Codex server's login, its URL to the page */
+void yc_mcp_oauth_cancel(void);
+void yc_mcp_oauth_stop(void);    /* at shutdown */
+char *yc_mcp_oauth_line(void);   /* RK_MCP's "#login" line, NULL none */
+void yc_mcp_lib_acp(const yc_thread *t, void *doc, void *servers, bool http);   /* ACP: added to session/new's mcpServers */
+bool yc_mcp_lib_codex(const yc_thread *t, void *doc, void *cfg);
+void yc_mcp_seen_set(const char *name, const char *status, const char *error, int64_t thread);   /* a server's last status (thread 0: a test) */
+void yc_ev_mcp_status(yc_thread *t, const char *name, const char *status, const char *error);   /* J42: a server's, as a session saw it */   /* Codex: the thread's config's mcp_servers */
+bool yc_role_mcp_allowed(const yc_thread *t, const char *server);   /* roles.c, J44 */
+bool yc_role_mcp_only(const yc_thread *t);
+bool yc_role_mcp_listed(const yc_thread *t, const char *server);   /* J44: named in the role's list */          /* agent/skills.c: the folders to scan and who reads each, on the loop */
+bool yc_role_worktree(const char *role_id);                  /* the roster, a line each (for the agents, English); malloc'd */
+char *yc_role_named_note(const char *const *ids, int n);   /* J10: what the main agent is told of the roles named */
+bool yc_role_mode_allowed(const yc_thread *t, const char *option, const char *value);   /* its role's ceiling (J1) */
+int yc_mode_rank(const char *v);                 /* mcp.c: a permission mode's rank, 0 plans .. 3 anything; -1 not known */
+void yc_storage_tick(void);                      /* each second: the auto clean, hourly */
+bool yc_wt_delete_row(int64_t id);               /* worktree.c: a worktree by its row (the storage page) */
+bool yc_wt_restore_row(int64_t id);   /* git/history.c (F7): CMD_CONFLICT_TAKE */
+void yc_themes_start(void);                      /* fs/themes.c (S6): the folder made and watched */
+void yc_themes_stop(void);
+void yc_theme_new(void);                         /* CMD_THEME_NEW */
+void yc_themes_reveal(void);                     /* CMD_THEMES_REVEAL */
+void yc_syntaxes_start(void);                    /* fs/syntaxes.c (Y4): the folder made and watched, the core's set built */
+void yc_syntaxes_stop(void);
+void yc_syntax_cmd(int op);                      /* CMD_SYNTAX (YC_SYNTAX_*) */
+void yc_syntaxes_stats(yc_buf *b);               /* RK_STATS' "syntaxes" line */
+/* Y5: the core's language set for a task, any thread: held until dropped (a set replaced meanwhile is kept for it); the
+ * languages found in it are used only until then. Never NULL (the built-in set before the files are read). */
+const struct yc_syn_set *yc_core_syn_hold(void);
+void yc_core_syn_drop(const struct yc_syn_set *s);
+char *yc_attach_shrink(const char *path);   /* fs/attach.c (F12, the pool): a picture too large shrunk to a PNG beside the pasted ones; NULL as it is */
+char *yc_bg_output_path(int64_t thread, const char *task);   /* state.c, F5: a background task's output file, NULL none */
+bool yc_bg_stoppable(yc_thread *t, const char *task);
+bool yc_bot_name_ok(const char *name);          /* botfiles.c: letters, digits, spaces, hyphens, CJK; 1-40 characters */
+char *yc_bot_agents_md(const char *name, const char *soul, size_t soul_n, const char *memory, size_t memory_n);
+char *yc_bot_agents_md_ex(const char *name, bool by_role, const char *soul, size_t soul_n, const char *memory, size_t memory_n);
+enum { YC_AUTO_WAIT, YC_AUTO_RUN, YC_AUTO_MISSED };
+struct yc_cron; struct yc_cron_clock;
+/* botfiles.c: what a schedule due at next_at does now: YC_AUTO_RUN (*due the latest time due: within grace), _MISSED
+ * (past it), _WAIT (not due); *next its next time after now */
+int yc_auto_decide(const struct yc_cron *c, const struct yc_cron_clock *clock, int64_t next_at, int64_t now, int grace_min, int64_t *due, int64_t *next);
+yc_thread *yc_thread_get(int64_t id);
+const char *yc_thread_cwd(yc_thread *t);       /* the worktree, else the project folder */
+int64_t yc_root_of(const char *path);          /* the folder's root id (made the first time), the key of its resources */
+const char *yc_root_path(int64_t id);          /* NULL: no such root */
+bool yc_root_in_use(int64_t id);               /* a project's folder, or a thread's worktree, now */
+int64_t yc_root_project(int64_t root);         /* the project it is of (its folder, or a worktree of it), 0 none */
+void yc_emit_project(yc_project *p);
+void yc_emit_thread(yc_thread *t);
+void yc_set_status(yc_thread *t, int status);
+void yc_save_thread(yc_thread *t);
+yc_thread *yc_thread_alloc(int64_t id, int64_t project);
+void yc_thread_free(yc_thread *t);             /* shuts the driver and the shell down first */
+void yc_flush_all(void);                       /* writes dirty items (at most 500 a call, C7) */
+void yc_flush_everything(void);                /* all of them (shutdown) */
+void yc_thread_truncate(yc_thread *t, int keep); /* drops items from index keep on (memory only) */
+
+yc_item *yc_item_get(yc_thread *t, int seq);
+/* its items: loaded when needed (state.c) */
+void yc_thread_unload(yc_thread *t);
+void yc_thread_load(yc_thread *t);                          /* on the pool; deferred commands and the snapshot follow */
+void yc_thread_defer(yc_thread *t, const yc_msg *cmd);      /* runs cmd (a copy) once its items are in */
+void yc_items_sub(int64_t thread, uint64_t have, int client);   /* RK_ITEMS subscribed by a client (res.c) */
+void yc_items_unsub(int64_t thread, int client);
+void yc_emit_summary(yc_thread *t);                         /* EV_SUMMARY */
+/* projsum.c (batch 14 D1): EV_PROJECT_SUMMARY, counted again for a project at the end of the loop's turn when one of its
+ * threads changed */
+void yc_projsum_init(uv_loop_t *loop);
+void yc_project_dirty(int64_t project);                     /* one of its threads changed: counted again soon */
+void yc_projsum_all(void);                                  /* every project's, counted and sent (start, a client come) */
+void yc_projsum_forget(yc_project *p);                      /* what it holds, freed (the project goes) */
+char *yc_project_icon_extra(int64_t id);                    /* core.c: RK_PROJECT_ICON's extra (D6) */
+void yc_set_review(yc_thread *t, const yc_review *r);         /* NULL clears it; kept in its row, then EV_SUMMARY */
+void yc_set_review_list(yc_thread *t, const yc_review *r, const char *list);   /* with its new problems (lint step 3) */
+char *yc_review_text(const yc_thread *t);                     /* the row's and EV_SUMMARY's text: counts, then the list */
+void yc_permission_settled(yc_thread *t);                   /* one waiting permission request was answered or expired */
+void yc_emit_truncate(yc_thread *t, int seq);               /* EV_TRUNCATE, to a subscribed UI */
+yc_item *yc_item_new(yc_thread *t, int kind);
+void yc_item_emit(yc_thread *t, yc_item *it);  /* sends the whole item to the UI and marks it dirty */
+void yc_item_save(yc_thread *t, yc_item *it);
+void yc_item_dirty(yc_thread *t, yc_item *it);  /* to be written at the next flush */
+void yc_add_note(yc_thread *t, int kind, const char *text);   /* IT_INFO / IT_ERROR / IT_USER, saved at once */
+
+/* ---- normalized events, reported by drivers ---- */
+
+void yc_ev_session(yc_thread *t, const char *session_id);
+void yc_agent_gone(yc_thread *t);
+void yc_agent_stop(yc_thread *t);   /* its agent ended on purpose (driver->shutdown) and what it left running settled (yc_agent_gone) */
+void yc_appends_init(uv_loop_t *loop);   /* state.c: K1, the streamed text's appends sent at each loop turn's end */
+void yc_appends_flush(yc_thread *t);     /* t's waiting append sent now (before another event of its items) */
+void yc_save_resume(yc_thread *t);
+enum { YC_ROLLBACK_FAILED = 0, YC_ROLLBACK_DONE = 1, YC_ROLLBACK_ASKED = 2 };
+void yc_rollback_answered(yc_thread *t, bool ok);   /* core.c: the agent's answer to a rollback asked (Codex's thread/revert) */   /* G8: resume_at, limit_until, limit_item into its row */   /* G9: its agent's process ended (each driver's exit): what it left open is settled */
+void yc_ev_text(yc_thread *t, bool thought, const char *msg_id, const char *text, size_t len);
+/* upsert by tool id; NULL fields are left as they are; status < 0 keeps it */
+void yc_ev_tool(yc_thread *t, const char *tool_id, const char *title, const char *kind, int status,
+                const char *input, const char *output);
+void yc_ev_plan(yc_thread *t, const char *entries_json);   /* [{content, status}] */
+/* a sub-agent's step under the tool that started it (its tool's title, "Read: a.c"): a line after the kind in
+ * the tool's text, at most YC_SUB_LINES of them; past them only counted */
+void yc_ev_tool_note(yc_thread *t, const char *tool_id, const char *line);
+/* the running tool goes on past the turn (a sub-agent the agent left running in the background): its row stays
+ * running when the turn ends, until the driver reports its end or the agent's process goes (yc_agent_gone) */
+void yc_ev_tool_runs_on(yc_thread *t, const char *tool_id);
+/* a running tool's output as it comes, added to what it has (cut in the middle past 256 KB); the window told at most
+ * every 100 ms. Once it ended, chunks are dropped: its whole output comes with yc_ev_tool */
+void yc_ev_tool_output(yc_thread *t, const char *tool_id, const char *chunk, size_t n);
+extern long yc_live_sent;
+/* a tool's detail (agent/tooldetail.h) merged into what it has: objects key by key, anything else replaced */
+void yc_ev_tool_detail(yc_thread *t, const char *tool_id, const char *detail);
+/* the agent's background tasks now: lines "id \t kind \t what \t flags \t output file \t limit" (kind: shell, agent; the
+ * fields after what may be missing; limit the ms the agent gives it, 0 none known), NULL none; sent in the summary when
+ * they change. A thread with some is not idle to the sidebar though its turn ended. One that leaves the list is kept a
+ * while as ended (YC_BG_LINGER_MS), how as yc_ev_bg_ended said (before or after it left), else YC_BG_END_LEFT */
+void yc_ev_background(yc_thread *t, const char *lines);
+/* how one of them ended (YC_BG_END_*); one the core does not know (never listed, or long gone): nothing. A failed, timed
+ * out or killed one also leaves a note in the conversation */
+void yc_ev_bg_ended(yc_thread *t, const char *id, int how);
+/* a background task's command whole, as its agent started it (RK_BGCMD; the list's line has it cut at YC_BG_WHAT): kept while
+ * the task is listed or just ended, cut at YC_BG_CMD_MAX */
+void yc_ev_bg_command(yc_thread *t, const char *id, const char *cmd);
+char *yc_res_bgcmd_now(yc_rkey key, size_t *n, char **err);
+/* its agent's process is gone: its background tasks ended with it (YC_BG_END_GONE, a note each), the list empty */
+void yc_bg_gone(yc_thread *t);
+/* the notes of tasks ended while held are written at the release (a rewind: after the turns it cuts, not among them) */
+void yc_bg_hold(yc_thread *t, bool hold);
+void yc_bg_prune(yc_thread *t);   /* the ended ones past YC_BG_LINGER_MS dropped, the state freed once empty (a tick's) */
+void yc_bg_free(yc_thread *t);
+/* YC_BG_TASKS, YC_BG_WHAT: proto/msg.h */
+#define YC_BG_CMDS (YC_BG_TASKS + YC_BG_ENDED)   /* commands kept whole a thread (RK_BGCMD): its listed and just-ended tasks' */
+#define YC_SUB_LINES 200
+/* options_json: [{optionId, name, kind}] with ACP kinds (allow_once, allow_always, reject_once, reject_always) */
+yc_item *yc_ev_permission(yc_thread *t, const char *title, const char *detail, const char *options_json, const char *token);
+/* a request that asks questions (proto/msg.h YC_QUESTIONS_KEY): `questions` the agent's array of them, each {id?, header,
+ * question, options: [{label, description}], multiSelect?, isOther?, isSecret?} (Claude's and Codex's shapes); other_default
+ * whether one takes a typed answer when it does not say. A permission item whose detail is the form */
+yc_item *yc_ev_question(yc_thread *t, yyjson_val *questions, bool other_default, const char *token);
+/* its answer as {question id: [answers]} from the option the UI sent ("answers:{...}" or "answer:label"); NULL another */
+yyjson_doc *yc_question_answers(const yc_item *it, const char *option);
+void yc_ev_config(yc_thread *t, const char *config_json);
+void yc_ev_usage(yc_thread *t, int used, int size, const char *cost);
+void yc_ev_commands(yc_thread *t, const char *commands_json);   /* yc_cmd_add's list; kept for the agent (drafts, old threads) */
+/* one command into a list for yc_ev_commands: its description one line of at most YC_CMD_DESC bytes */
+#define YC_CMD_DESC 240
+#define YC_CMDS 400            /* commands a list keeps; past them, not listed */
+void yc_cmd_add(yyjson_mut_doc *d, yyjson_mut_val *arr, const char *name, const char *description, const char *hint, const char *group);
+/* the agent compacting its context: state 0 it starts (the row, running), 1 it is done, 2 it failed;
+ * trigger "manual" or "auto" (NULL kept), tokens before and after (0 not known, kept) */
+void yc_ev_compact(yc_thread *t, int state, const char *trigger, int before, int after);
+void yc_ev_title(yc_thread *t, const char *title);
+void yc_ev_turn_started(yc_thread *t);
+/* G11: a turn the agent began by itself (after a background task's end, a message it took after its turn's end):
+ * running, no message of the person's; its end is yc_ev_turn_ended as any. Nothing when one runs already */
+void yc_ev_turn_unasked(yc_thread *t);
+/* stop: "end_turn", "cancelled", "max_tokens", ...; error: shown as an error item (the turn failed) */
+void yc_ev_turn_ended(yc_thread *t, const char *stop, const char *error);
+void yc_ev_ready(yc_thread *t);                /* session open, nothing to send: back to idle */
+/* A driver-specific marker for "the conversation as it was after this turn"
+ * (a message id to resume at), kept on the turn's user item and persisted. */
+void yc_ev_resume_point(yc_thread *t, const char *point);
+const char *yc_turn_resume_point(yc_thread *t, int turn);   /* turn is 1 based; NULL when unknown */
+
+/* ---- drivers ---- */
+
+struct yc_driver {
+    const char *id;
+    /* Sends a prompt, starting the agent and its session first when needed.
+     * The core has already added the user item and set TH_STARTING.
+     * files: attached files (absolute paths), may be NULL. */
+    void (*prompt)(yc_thread *t, const char *text, const yc_files *files);
+    void (*cancel)(yc_thread *t);
+    /* answers a permission item; option NULL means cancelled */
+    void (*answer)(yc_thread *t, yc_item *it, const char *option);
+    void (*set_config)(yc_thread *t, const char *config_id, const char *value);
+    /* Ends the agent. After this the driver must never call back into t. */
+    void (*shutdown)(yc_thread *t);
+    /* can the agent go back to an earlier turn of its conversation? (checkpoint revert) */
+    bool (*can_rollback)(yc_thread *t);
+    /* forgets the conversation after turn `keep` (0 = everything); false when it cannot */
+    int (*rollback)(yc_thread *t, int keep);   /* YC_ROLLBACK_*: done, refused, or asked (G8: yc_rollback_answered later) */
+    /* puts a message into the turn running now; false when it cannot (no such way, no turn): the core queues it.
+     * NULL: the agent has none. One that fails later says so with yc_ev_steer_failed */
+    bool (*steer)(yc_thread *t, const char *text, const yc_files *files);
+    /* F5: stops a background task of its (the id as yc_ev_background listed it); false when it cannot. NULL: no way */
+    bool (*bg_stop)(yc_thread *t, const char *task);
+    /* tells the agent the thread's new name (renamed in ycode), so its own list shows the same; false when it cannot now
+     * (not running, the session not ready): the core sets rename_pending and the driver sends it once ready
+     * (yc_rename_flush). NULL: the agent has no names */
+    bool (*rename)(yc_thread *t, const char *title);
+    bool (*can_steer)(yc_thread *t);   /* 本轮已经可以接收插话 */
+};
+void yc_remote_steer_changed(yc_thread *t);
+void yc_rename_flush(yc_thread *t);   /* a driver whose session became ready: a rename made meanwhile sent (state.c) */
+
+extern const yc_driver YC_DRIVER_ACP, YC_DRIVER_CLAUDE, YC_DRIVER_CODEX;
+
+/* ---- agents ---- */
+
+#define YC_AGENT_ENV 16   /* a profile's own variables; more are left out */
+
+/* An agent ycode can start: a built-in CLI, or a profile of agents.json (research/ycode-多账号与多供应商设计.html 2):
+ * another of them (`base`) with a config folder of its own (an account), variables (a provider's endpoint, `${NAME}`
+ * taken from the login shell's), its models */
+typedef struct {
+    char *id, *name, *cmd, *detail;
+    char *args[8];
+    const yc_driver *driver;
+    char *brand;                  /* whose mark it shows (yc_brand_for): its base's id for a profile */
+    char *base;                   /* the agent it is a profile of, NULL a built-in or a whole entry of its own */
+    char *home;                   /* its config folder (CLAUDE_CONFIG_DIR, CODEX_HOME), ~ expanded; NULL the CLI's own */
+    char *env[YC_AGENT_ENV];      /* NAME=value as written: ${NAME} expanded when it starts (yc_agent_env) */
+    char *models;                 /* its models, JSON [{value, name}], NULL the agent's own report */
+    char *continuation;           /* sessions of agents with the same one continue in each other (yc_agent_continuation) */
+    char *url, *key;              /* a provider's API (a relay's, any): its base URL and key (as written: a ${NAME} expanded) */
+    char *wire;                   /* Codex: "responses" (default) or "chat", the API it speaks to the provider */
+    char *models_url;             /* where the provider lists its models, NULL: derived from url (providers.c) */
+    char *provider;               /* whose API it is ("DeepSeek", the preset it was made from), NULL: the window guesses by url */
+    char *quota;                  /* batch 13 (usage.md Q8): how its quota is asked, agents.json's "quota" object as JSON
+                                   * ({kind, path, method, header, body, fields, unit, scale}); NULL: by its URL */
+    char *quota_cred;             /* another credential its quota needs (Volcengine's AK/SK; new-api's access token), as written */
+    bool user;                    /* from agents.json */
+    bool disabled;                /* switched off (agents.json's {"id", "enabled": false}): not offered, not available */
+    bool builtin;                 /* one of agents.c's own, maybe with an override in agents.json (its switch, args, env) */
+    int nown_args;                /* the override's arguments: the last nown_args of args (shown to edit) */
+} yc_agent;
+
+void yc_agents_load(void);                     /* built ins, then <data dir>/agents.json */
+const yc_agent *yc_agent_nth(int i);           /* the catalog's i-th, NULL past its end */
+const yc_agent *yc_agent_find(const char *id);
+bool yc_toolbox_model_exists(const yc_agent *a, const char *model);
+bool yc_toolbox_api(const yc_agent *a, const char *model, const char *system, const char *text, int64_t id,
+                    uint64_t serial, void (*done)(uint64_t,int64_t,const char *));
+
+/* ---- text jobs (agent/textjob.c; docs/design/agent/translation.md TR2): an agent CLI asked once, nothing kept by it ---- */
+#define YC_TEXTJOB_RUNNING 2          /* at once; more wait */
+#define YC_TEXTJOB_QUEUE 16           /* waiting; past it yc_textjob_start refuses (0) */
+#define YC_TEXTJOB_SECONDS 120.0      /* each one's deadline: past it ended, its process group with it */
+#define YC_TEXTJOB_OUT (128u << 10)   /* its answer's bytes when the caller gives none; past it cut (at a character) and ended */
+enum { YC_TEXTJOB_DELTA, YC_TEXTJOB_DONE, YC_TEXTJOB_FAILED };
+/* DELTA: a piece; DONE: the whole text (cut: it was cut at the limit); FAILED: why (a message id, or the CLI's words). After
+ * DONE or FAILED (or a cancel) nothing more comes */
+typedef void (*yc_textjob_fn)(void *u, int what, const char *text, size_t n, bool cut);
+typedef struct {
+    const char *agent;     /* an agent of the Claude or Codex driver (a profile too) */
+    const char *model, *effort;   /* NULL: the CLI's own */
+    const char *system;    /* its system prompt (replacing the CLI's) */
+    const char *prompt;    /* the one message */
+    const char *folder;    /* the empty folder it runs in: <data dir>/agents/<folder> */
+    size_t max_out;        /* 0: YC_TEXTJOB_OUT */
+} yc_textjob_req;
+uint64_t yc_textjob_start(const yc_textjob_req *r, yc_textjob_fn fn, void *u);   /* its id; 0 refused (queue full, not such an agent) */
+void yc_textjob_cancel(uint64_t id);   /* its process ended; fn not called again */
+void yc_textjob_shutdown(void);
+const yc_agent *yc_textjob_agent(const char *want);   /* want's (when a Claude or Codex one), or "" / NULL: Claude, else the first installed */
+char *yc_textjob_default_model(const yc_agent *a);    /* its cheapest by name (haiku, luna, mini, flash ...), else its default; NULL the CLI's */
+char *yc_textjob_default_effort(const yc_agent *a, const char *model);   /* the model's lowest level, else "low" */
+typedef struct {
+    unsigned long started, done, failed, cancelled, timeouts, refused;
+    int running, waiting, waiting_peak;
+    uint64_t bytes_in, bytes_out, tokens_in, tokens_out;
+} yc_textjob_stats;
+void yc_textjob_get_stats(yc_textjob_stats *out);
+/* one message of the CLI's output (pure: unit tests, fuzz_textjob): YC_TJ_*, text/n its words (a piece, the whole, an error) */
+enum { YC_TJ_NONE, YC_TJ_DELTA, YC_TJ_RESULT, YC_TJ_END, YC_TJ_ERROR };
+int yc_textjob_claude_msg(yyjson_val *msg, const char **text, size_t *n);
+int yc_textjob_codex_msg(yyjson_val *msg, const char **text, size_t *n);
+
+/* ---- translations (agent/translate.c; translation.md TR4, TR5) ---- */
+#define YC_TRANSLATE_INPUT (32u << 10)   /* a reply's bytes translated; past it its start (at a character), the translation marked cut */
+void yc_translate_cmd(const yc_msg *m);              /* CMD_TRANSLATE */
+void yc_translate_thread_gone(int64_t thread);       /* its jobs stopped (its rows go with its row) */
+void yc_translate_items_gone(int64_t thread, int seq);   /* items from seq on removed (a revert): their translations too */
+void yc_translate_shutdown(void);
+char *yc_res_translation_now(yc_rkey key, size_t *n, char **err);   /* RK_TRANSLATION: a job's, in memory */
+char *yc_translate_prompt(const char *lang, const char *text, size_t n, bool *cut);   /* the message (agent/textparse.c: pure) */
+const char *yc_translate_system(void);
+uint64_t yc_translate_hash(const char *text, size_t n);   /* FNV-1a 64 */
+/* the settings' agent, model and level for a translation (translation.agent, .model, .effort): *agent the agent's id; all
+ * malloc'd (model, effort NULL: the CLI's own). NULL when there is one, else why not (a message id) */
+const char *yc_translate_pick(char **agent, char **model, char **effort);
+
+/* ---- a message of the person's translated before it is sent (agent/sendtr.c; docs/design/agent/translation-send.md) ---- */
+#define YC_SENDTR_MAX 32   /* messages being translated at once (all threads); past it the next fails (it can go as written) */
+#define YC_SENDTR_FLUSH_MS 33   /* pieces that came, the item pushed again at most this often */
+/* translation.send on, the message the person's own (not "/", not a sub-agent's thread) and not in translation.sendLanguage
+ * already. lang: that language (at least 24 bytes) */
+bool yc_sendtr_wanted(const yc_thread *t, const char *text, char *lang, size_t cap);
+/* the item seq (IT_USER, or IT_STEER when steer) translated now, into lang: its detail says how it goes; done, the user
+ * message goes on (yc_prompt_send), the steered one into the turn (yc_steer_item) */
+void yc_sendtr_start(yc_thread *t, int seq, const char *lang);
+bool yc_sendtr_blocked(yc_thread *t);   /* a message of the person's not sent yet (being translated, or it failed): new ones wait */
+bool yc_sendtr_cancel(yc_thread *t);    /* Stop: its translations stopped (failed: retried or sent as written); true when one was */
+void yc_sendtr_cmd(yc_thread *t, int seq, int op);   /* CMD_TRANSLATE's YC_TRANSLATE_SEND_* */
+bool yc_sendtr_live(int64_t thread, int seq);        /* being translated now */
+void yc_sendtr_items_gone(int64_t thread, int seq);  /* items from seq on removed (a revert), or the thread (seq 0): stopped */
+void yc_sendtr_shutdown(void);
+/* agent/textparse.c (pure): */
+const char *yc_send_system(void);
+bool yc_send_needs_translation(const char *lang, const char *text, size_t n);   /* TS3: not in lang's script already */
+int yc_send_state(const char *detail, size_t n, char **text);   /* YC_SEND_*, -1 not one; text: a done one's (malloc'd) */
+char *yc_send_detail(int state, const char *lang, const char *text, size_t n, const char *agent, const char *model, const char *error);
+/* core.c: the message the item seq is goes to the agent as text (its translation, or as written): its turn goes on */
+void yc_prompt_send(yc_thread *t, int seq, const char *text);
+/* core.c: the steered item seq into the running turn as text; false (not running, the agent cannot take it now): it is
+ * marked skipped and queued as written */
+bool yc_steer_item(yc_thread *t, int seq, const char *text);
+void yc_queue_release(yc_thread *t);   /* core.c: its queue goes on after this turn (it was held for a message not sent) */
+
+void yc_ev_tool_tokens(yc_thread *t, const char *tool_id, int tokens);
+void yc_ev_steer_failed(yc_thread *t, const char *text);
+void yc_ev_limits(yc_thread *t, const char *limits_json);   /* the agent's usage limits (msg.h), kept for it */
+void yc_ev_limit_hit(yc_thread *t, int64_t resets);        /* the turn ending now hit a limit that resets then */   /* a steer the agent refused (its turn had ended): queued first */
+void yc_queue_turn_ended(yc_thread *t, bool ok);   /* core.c: the next queued message after a turn that ended well, else held */
+void yc_driven_send(yc_thread *t, const char *text, bool steer);   /* J16: a turn from the thread that drives it */
+void yc_driven_stop(yc_thread *t);                /* J16: its turn stopped by the thread that drives it */
+bool yc_driven_may_send(const yc_thread *t);      /* J17: under DRIVEN_TURNS_MAX */
+bool yc_thread_named(const yc_thread *t, const char *who);
+bool yc_permission_named(yc_thread *t, yc_item *it);
+void yc_thread_named_started(yc_thread *t, const char *who);   /* J12: start_thread with a named role */
+void yc_named_turn_ended(yc_thread *t);          /* J12: the named not sent: said, with "send it directly" */
+bool yc_acp_takes_mcp(const yc_thread *t);       /* drv_acp.c (J12) */   /* J11: answered here (a named role's start); true when it was */   /* J10: the person named it in their last message */
+void yc_ev_spent(yc_thread *t, const yc_spent *s);   /* a driver: what a turn (or a part of it) spent, added to the thread's */
+
+/* J60: a message one thread sends another (a report, a task, more work), for its card: drawn from these, apart from the text
+ * the agent is sent. from: the thread it comes from; body: the part of the text shown as markdown (byte offset and length in
+ * it), cut the body's whole length when it was cut there (0 not cut) */
+typedef struct {
+    const char *kind;   /* YC_CARD_* */
+    const yc_thread *from;
+    int end;            /* a report's: YC_END_*, -1 none (a task) */
+    bool waiting;       /* a report's: it waits for the person (a permission) */
+    int files;          /* files it edited this turn, -1 not said */
+    size_t body_at, body_len, cut;
+} yc_card;
+#define YC_CARD_REPORT "report"
+#define YC_CARD_TASK "task"
+#define YC_CARD_MORE "more"
+#define YC_CARD_TAKEN "taken"
+#define YC_CARD_CONTINUE "continue"         /* J50: ycode's word to go on after the app went (no thread it is from) */
+#define YC_CARD_INTERRUPTED "interrupted"   /* J50: a thread it drives was cut off when the app went */
+#define YC_CARD_SAID "said"                 /* J53: what the person said to a thread it drives */
+#define YC_CARD_BACK "back"                 /* J53: a thread the person took over, given back */
+#define YC_SAID_MAX 2048                    /* J53: the person's words passed on at most (cut there, said so) */
+#define YC_CARD_PROGRESS "progress"         /* J57: what a thread it drives said of how it goes (tell_driver, wait false) */
+#define YC_CARD_ASK "ask"                   /* J57: a thread it drives asks it, waiting (tell_driver, wait true) */
+#define YC_TELLS_MAX 3                      /* J57: tell_driver calls in one turn; past it refused */
+#define YC_ASK_WAIT 600                     /* J57: an ask waits this long (s) for its answer: then "no one answered" */
+#define YC_REPORT_THROTTLE 20               /* J58: reports that come this long (s) after the thread's turn ended wait till then */
+#define YC_FACTS_WAIT 5                     /* J58: a report waits this long (s) for its git facts: then sent without them */
+void yc_queue_ask(yc_thread *t, const char *text, const yc_card *card);   /* J57: as yc_queue_report, waking it at once */
+void yc_queue_report_json(yc_thread *t, const char *text, const char *card);   /* J58: a card made before (its JSON) */
+void yc_queue_now(yc_thread *t, const char *text, const yc_card *card);   /* J58: not held after its turn (the person's doing) */
+int yc_agents_working(void);                /* G46: agents at work now (a thread asking its driver not counted, J57) */
+bool yc_agents_room(void);                  /* G46: room for one more (agents.startedAtOnce) */
+void yc_queue_room(void);                   /* G46: a place freed: the threads waiting for one looked at */
+void yc_chain_stats(unsigned *throttled, unsigned *asks, unsigned *answered, unsigned *cap_waits);   /* J57, J58: counts (RK_STATS) */
+void yc_chain_answered(void);                /* J57: an ask answered (counted) */
+void yc_chain_save(yc_thread *t);   /* J56: the chain's state into its row, when it changed */
+char *yc_card_json(const yc_card *c, size_t base);
+char *yc_thread_facts(const yc_thread *t);   /* J54: its model, thinking, context, spending, last turn's time: a line for an agent */   /* J60: one card, a JSON object; base added to body_at (a merged message) */
+void yc_queue_report(yc_thread *t, const char *text, const yc_card *card);   /* card NULL: none (the text alone) */   /* core.c, G41: a report for the thread into its queue, merged, started when idle */
+enum { YC_END_DONE = 0, YC_END_ERROR, YC_END_STOPPED };
+/* A sub-agent's own conversation: a thread under the parent's row (tool_id), made the first time (its title,
+ * its prompt the first message), running; the driver reports its text and tools into it with the yc_ev_*
+ * calls (no session of its own: no yc_set_status, no turns), and ends it. NULL: no such row. */
+yc_thread *yc_sub_thread(yc_thread *parent, const char *tool_id, const char *title, const char *prompt);
+yc_thread *yc_sub_thread_of(yc_thread *parent, const char *tool_id);   /* the one made, NULL none */
+void yc_sub_thread_end(yc_thread *sub, bool failed);   /* a sub-agent row's tokens so far (its agent's count) */
+void yc_want_put(yc_thread *t, const char *id, const char *value);   /* a choice made with no session: set once it has one */
+void yc_emit_usage(yc_thread *t);   /* the context as last said (t->usage), when known */
+/* worktree.c (docs/design/worktree/model-create.md, step 1). The worktree is made by a GIT task; the thread's first
+ * message waits (t->wt_wait) until it is ready, then yc_wt_settled(t, true) sends it. Failed or cancelled: rolled back
+ * (never left half made), yc_wt_settled(t, false), the thread kept with the reason until retried or moved to the folder */
+void yc_wt_create(yc_thread *t, const char *opts, const char *message);
+void yc_wt_back(yc_thread *t, int what, bool with_changes);
+void yc_git_changed_at(const char *repo);   /* jobs.c: a folder's git resources computed again (it changed) */   /* step 5: YC_WT_APPLY, _UPDATE, _MERGE_ABORT */   /* opts: JSON (worktree.c), NULL the defaults; message: the branch's name from it */
+void yc_wt_branch_name(const char *prefix, const char *message, int64_t thread, char *out, size_t cap);   /* <prefix (ycode/)><words>-<thread> */
+bool yc_wt_prefix_ok(const char *prefix);   /* worktree step 3: a prefix git takes */
+void yc_wt_cancel(yc_thread *t);        /* a stop while it is made */
+void yc_wt_command(yc_thread *t, int what);   /* CMD_WORKTREE: YC_WT_RETRY, YC_WT_IN_PROJECT */
+void yc_wt_startup(void);
+void yc_wt_delete(yc_thread *t, bool force_branch);   /* CMD_DELETE_THREAD i1 1 (2: its branch too, its own commits with it), before the thread goes: its worktree deleted in steps (resumed after a crash) */
+bool yc_wt_deletable(const yc_thread *t);
+char *yc_wt_summary_extra(int64_t thread);
+char *yc_wt_paths_extra(void);          /* RK_REPOS's: the threads' worktree folders, a line each, at most YC_WT_PATHS_MAX (loop) */
+void yc_wt_missing(yc_thread *t);       /* its folder is not there any more: "missing" (recreate, or the project's folder) */   /* RK_WTSUMMARY's: "deletable \t base oid" (loop) */   /* ycode made it, it is there, no other thread uses it */               /* rows left being made by the last run: rolled back, their threads failed */
+void yc_wt_forget(yc_thread *t);        /* the thread goes: one being made is cancelled (and rolled back) */
+void yc_emit_worktree(yc_thread *t);
+void yc_thread_branch_later(yc_thread *t);   /* the branch of its folder, from the pool (EV_THREAD when known) */
+void yc_pending_free(void *p);
+size_t yc_clients_backlog(void);        /* clients.c: bytes waiting to go to the clients (B7: agents' output is not read past 32 MB) */
+const char *yc_install_id(void);        /* core.c: this data folder's own (8 hex, kept in it): refs of two data folders never meet */
+char *yc_checkpoint_prefix(const yc_thread *t);    /* its checkpoint refs' prefix, without the "/<turn>" (malloc'd) */
+char *yc_checkpoint_ref(const yc_thread *t, int turn);
+void yc_job_drop_refs(yc_thread *t, const char *repo);   /* jobs.c: its checkpoint refs deleted, in one transaction (B1) */
+void yc_thread_delete(yc_thread *t);
+#define YC_SUB_KEEP 64                  /* sub-agent conversations a thread keeps; older ones go (B9) */
+void yc_prune_children(int64_t parent);    /* core.c: as CMD_DELETE_THREAD (its row, its sub-agents, EV_THREAD_GONE) */          /* core.c: a waiting message (t->wt_wait) freed */
+void yc_mcp_worktree_settled(yc_thread *t, bool ready);   /* mcp.c: a start_thread held until its worktree is made, answered */
+void yc_wt_settled(yc_thread *t, bool ready);   /* core.c: the worktree is ready (send the waiting message) or not */
+void yc_config_keep(yc_thread *t);   /* G7, J59: its options in effect (config_now) become its next session's start */
+void yc_config_now_clear(yc_thread *t);   /* J59: another agent now: the options the old one had in effect forgotten */
+char *yc_want_get(const yc_thread *t, const char *id);   /* J59: a choice made before the session, left in want_config; NULL none */
+char *yc_want_take(yc_thread *t, const char *id);   /* a choice made before the session, taken out of want_config; NULL none */
+/* catalog.c (research/ycode-agent选择与能力探测.html 4) */
+void yc_catalog_put(const char *agent, const char *models_json, const char *effort, const char *cli);   /* NULL: kept */
+bool yc_catalog_has(const char *agent);
+void yc_catalog_defaults(const char *agent, const char *model, const char *effort);   /* what it uses when none is chosen (Codex's config) */
+char *yc_catalog_options(const char *agent, const char *model, const yc_thread *t);   /* RK_AGENTOPTS' options, NULL none */
+void yc_catalog_load(void);
+void yc_catalog_flush(void);
+void yc_catalog_probe_stale(bool force);   /* the agents with no catalog, or an old one (all: force) probed in small batches */
+struct yc_rpc;
+void yc_catalog_probe_started(struct yc_rpc *r, const char *agent);  /* a driver's probe: its process, ended past the deadline */
+void yc_catalog_probe_done(struct yc_rpc *r);          /* a driver's probe ended, however it ended */
+void yc_catalog_shutdown(void);
+extern long yc_catalog_probes, yc_catalog_probe_fails;
+void yc_prefs_set_agent(const char *agent);
+char *yc_prefs_agent(void);                /* the agent of the person's last new thread (malloc'd), NULL none */
+void yc_prefs_new_thread(yc_thread *t, const char *choices);   /* the person's draft sent: its agent and its choices */
+void yc_prefs_pending(yc_thread *t, const char *id, const char *value);   /* the person picked it: kept once taken */
+void yc_prefs_confirm(yc_thread *t, const char *config_json);   /* its agent reported: the picks it took are kept */
+/* drivers: the options a session with these choices reports, malloc'd JSON; the probes (false: not started) */
+/* literal: the model is named as init gave it, not turned back into an alias of the list (a provider profile points
+ * every alias at its own first model, so "opus" would stand for it) */
+char *yc_claude_options(const char *models_json, const char *mode, const char *model, const char *effort, bool literal);
+char *yc_codex_options(const char *models_json, const char *mode, const char *model, const char *effort, const char *tier);
+bool yc_acp_probe(const yc_agent *a, const char *cwd);
+void yc_catalog_acp_report(const char *agent, yyjson_val *options);
+bool yc_claude_probe(const yc_agent *a, const char *cwd);
+bool yc_codex_probe(const yc_agent *a, const char *cwd);
+void yc_agent_opts_load(void);                      /* agents.c, at start: each agent's options last reported (RK_AGENTOPTS) */
+void yc_agent_opts_put(const char *agent, const char *config_json);
+void yc_agent_opts_flush(void);   /* K6: the options changed since written, into the store (state.c's flush) */
+const char *yc_agent_opts_of(const char *agent);   /* its options as last reported (configOptions JSON), NULL none */   /* what a session reported: kept, RK_AGENTOPTS invalidated */
+void yc_agent_import(uint32_t client, const char *fingerprint, bool include_keys);
+bool yc_agent_builtin_id(const char *id);
+void yc_agent_toggle(const char *id, bool enabled);
+void yc_agent_account(bool add, const char *base, const char *name, const char *home);   /* CMD_AGENT_ACCOUNT (accounts.c) */
+void yc_agent_provider_save(const char *entry_json);
+void yc_agent_entry_save(const char *entry_json);     /* CMD_AGENT_ACCOUNT's agent: a built-in's override, a custom ACP agent */   /* CMD_AGENT_ACCOUNT's provider (accounts.c) */
+char *yc_agents_snapshot(void);                /* RK_AGENTS' input, on the loop: the catalog as text (agents.c) */
+/* argv for spawning: [resolved exe, args..., NULL]; NULL when the command is not installed */
+char **yc_agent_argv(const yc_agent *a, char **err);
+/* the environment it starts in: the login shell's without a host session's variables (and, for a profile with its own
+ * routing, its family's), its home and variables set, `extra` (NAME=value) on top. NULL and *err when a ${NAME} it uses
+ * is not set. Free with yc_env_free_list */
+char **yc_agent_env(const yc_agent *a, char **extra, char **err);
+char *yc_agent_expand(const char *raw, char **missing);
+bool yc_env_name_secret(const char *name, size_t n);
+char *yc_key_hint(const char *key);              /* "••••abcd", or a ${NAME} as written; NULL none (malloc'd) */   /* KEY, TOKEN, SECRET, PASSWORD, AUTH in it: its value is not shown */   /* ${NAME} from the login shell; NULL and *missing when unset */
+/* providers.c: a provider's models (CMD_PROVIDER_MODELS, EV_PROVIDER_MODELS) */
+void yc_provider_models(int64_t seq, const char *url, const char *key, const char *agent, const char *models_url);
+void yc_provider_sweep(void);
+int yc_curl_get(const char *cfg, const char *url, const char *key, char **out, size_t *body, char **err);   /* providers.c: on the pool */
+int yc_curl_req(const char *cfg, const char *url, const char *key, const char *method, const char *const *headers, const char *data,
+                char **out, size_t *body, char **err);   /* the same with a method, its own headers, a body */
+void yc_agent_auth(const char *agent, int op, const char *arg, const char *key);   /* CMD_AGENT_AUTH (login.c) */                    /* at start: curl config files left behind */
+char *yc_models_parse(const char *json, size_t len);   /* any API's list of models as [{value, name}], NULL none */
+int yc_models_urls(const char *base, const char *models_url, char **out, int max);   /* where a list may be */
+char *yc_agent_default_model(const yc_agent *a);   /* a provider's first model (malloc'd), NULL none */
+char *yc_agent_start_model(const yc_agent *a, const char *config_json);   /* a provider's model to start on (malloc'd), NULL none */
+int yc_agent_codex_args(const yc_agent *a, char **out, int max);   /* a provider's -c options for Codex (malloc'd each) */
+char *yc_agent_models_option(const yc_agent *a, const char *current);   /* its models as a configOption (JSON), NULL none */
+/* modelmeta.c / modelmeta_state.c: what a provider's models can do, from models.dev (https://models.dev/api.json),
+ * cached under <data dir>/cache. The lookups are pure (modelmeta.h); the table in use is counted and touched on the
+ * loop only. */
+char *yc_meta_thought_option(const yc_meta *m, const yc_meta_provider *p, const char *model_id, const char *current);   /* its levels as a configOption, NULL none */
+const char *yc_meta_levels_why(const yc_meta *m, const yc_meta_provider *p, const char *model_id);   /* why it has no levels, NULL none to say */
+yc_meta *yc_meta_agent(const yc_agent *a, const yc_meta_provider **provider);   /* a profile's table and provider, counted; NULL nothing */
+int yc_meta_window(const yc_agent *a, const char *model);   /* a profile's model's context window, 0 not told */
+yc_meta *yc_meta_ref(void);          /* the table in use, counted */
+void yc_meta_unref(yc_meta *m);
+void yc_meta_stats_get(yc_meta_stats *out);
+void yc_meta_start(void);            /* at start: the cache, and a fetch when there is none or it is a week old */
+void yc_meta_refresh(void);          /* fetch it now */
+yc_meta *yc_meta_ref(void);          /* the table in use, counted */
+void yc_meta_unref(yc_meta *m);
+void yc_meta_stats_get(yc_meta_stats *out);
+void yc_meta_start(void);            /* at start: the cache, and a fetch when there is none or it is a week old */
+void yc_meta_refresh(void);          /* fetch it now */
+
+char *yc_agent_config_models(const yc_agent *a, const char *config_json);   /* a report with its models in, NULL as is */
+const char *yc_agent_continuation(const yc_agent *a);   /* sessions of agents with the same one continue in each other */
+void yc_argv_free(char **argv);
+
+/* ---- jobs (thread pool) ---- */
+
+void yc_job_git(int kind, int64_t project, int64_t root, const char *path, const char *message, const char *paths, int flags);   /* CMD_GIT_*: EV_GIT_DONE to the root */
+void yc_job_git_cancel(const char *path);   /* CMD_GIT_CANCEL: a push, pull or fetch of that folder stopped */
+void yc_job_stage(int64_t project, const char *repo, const char *path, const char *text);   /* CMD_GIT_STAGE */
+/* Snapshots the thread's files as checkpoint `turn` (0 = before the first turn) in a hidden ref.
+ * done runs on the core loop afterwards, also when the folder is not a git repository. */
+void yc_job_checkpoint(yc_thread *t, int turn, void (*done)(int64_t thread, void *u), void *u);
+/* The checkpoint after a turn, then what the turn changed (its two checkpoints compared): a turn that
+ * changed files waits for review (yc_set_review) */
+void yc_job_turn_end(yc_thread *t, int turn);
+void yc_job_restore(yc_thread *t, int turn);            /* put the files back to after turn `turn` */
+
+/* ---- files (thread pool): saves and file operations; files, folders, marks, backups, the file index and searches are resources (res.h) ---- */
+
+void yc_files_op(int64_t root, int op, const char *rel, const char *to);   /* CMD_FILE_OP */
+void yc_search_replace(int64_t root, const char *query, const char *repl, const char *filters, int flags);   /* CMD_SEARCH_REPLACE */
+void yc_backup_save(int64_t root, const char *rel, const char *text);   /* CMD_BACKUP_SAVE; NULL text removes it */
+/* clients.c: where events go (proto/route.h) */
+void yc_route(yc_msg *m);                  /* yc_emit's: to its recipients, or dropped */
+uint32_t yc_route_to(const yc_msg *m);     /* its recipients: a bit per client */
+uint32_t yc_clients_connected(void);
+void yc_client_named(uint32_t id, const char *name);   /* at its hello */
+char *yc_window_key(uint32_t id);          /* its window state's key in ui_state (malloc'd) */
+void yc_route_only(uint32_t mask);
+/* a core process; with_inproc: and a client in process (the tray, id 1, batch 11) */
+bool yc_clients_listen(uv_loop_t *loop, const char *endpoint, const char *token, void (*gone)(void), bool with_inproc);
+int yc_clients_count(void);                /* the connections that said hello (the windows; not the tray in process) */
+bool yc_clients_inproc(void);              /* the resident process: the tray is a client for as long as the core runs */
+void yc_clients_tick(void);                /* each second: the windows that do not answer (EV_CLIENTS) */
+void yc_clients_raise(uint32_t from, const char *args);   /* CMD_RAISE */
+void yc_clients_bye(void);                 /* CMD_QUIT from a client: EV_BYE to every client */
+int yc_core_work(void);                    /* core.c: threads working and terminals running a program (0 none) */
+void yc_core_retire(void);                 /* core.c: a client of another build: end once idle */
+double yc_clients_alone_for(void);         /* seconds the core had no client before the latest came, 0 none */
+void yc_clients_stop(void);
+void yc_core_accept(yc_msg *m);
+bool yc_term_busy(void);                   /* termhost.c: a terminal runs a program (not only its shell): a core stays for it */            /* core.c: a command from a client, as one from the queue (held for the environment) */         /* nonzero: what is emitted goes to these alone (a greeting), 0 back to normal */
+void yc_greet(uint32_t client, const char *name);   /* core.c: everything a client shows, then EV_HELLO */
+yc_thread *yc_new_thread(int64_t project, const char *agent, bool worktree, const char *prompt, int64_t origin, const char *choices,
+                         const char *wt_opts);   /* core.c: made by the core (mcp.c) */
+/* 切换、恢复失败和上下文不足共用交接逻辑。历史放不下时保留用户消息并报告错误。 */
+#define YC_HANDOFF_FRAME 1280u
+char *yc_handoff_prepare(yc_thread *t, const char *message, const yc_files *files, yyjson_mut_doc *history, const char *lost);
+void yc_handoff_usage(yc_thread *t, const char *usage);
+/* handoff.c: the first message to an agent taking a thread over: the conversation so far, then message */
+typedef struct {
+    int after;              /* back to an agent: only what came after this item's seq; 0 all */
+    const char *from;       /* the agent it was, for the preamble; NULL "another agent" */
+    const char *message;    /* the person's new message, last */
+    size_t budget;          /* 历史可用字节数，0 使用默认上限 */
+    int64_t thread_id;      /* named for read_thread when items were left out; 0 not */
+    bool restart;           /* G28: the conversation taken back and begun again in a new session (the same agent, worded so) */
+    bool forked;
+    yyjson_mut_doc *history; /* 可选，和文本使用同一批条目的原生历史 */
+    int omitted;            /* out: items left out */
+} yc_handoff_opts;
+char *yc_handoff_make(const yc_item *items, int n, yc_handoff_opts *o);
+yc_item *yc_fork_ended(yc_thread *t, bool ok);
+yc_thread *yc_fork_create(yc_thread *source, const yc_msg *m, bool *fresh);
+void yc_fork_prepare_side(yc_thread *t, yc_thread *source);
+char *yc_fork_prompt(yc_thread *t, const char *text);
+void yc_fork_clear(yc_thread *t);
+char *yc_fork_fallback(yc_thread *t);
+void yc_emit_checkpoints(yc_thread *t);
+void yc_reveal_later(const char *path);
+char *yc_backup_serial(const char *folder, const char *rel);   /* backup.c: its saves' serial key (RK_BACKUP waits behind them) */   /* core.c: a folder in the file manager, from the pool */   /* EV_CHECKPOINTS: turns, YC_REVERT_* bits, handoff_turn (core.c) */
+char *yc_handoff_text(const yc_item *items, int n, int after, const char *from, const char *message);   /* after: 0 all; the default budget */
+size_t yc_handoff_budget(int window, int used, const char *message, const yc_files *files);
+char *yc_handoff_page(const yc_item *items, int n, int before, size_t budget);   /* read_thread: the items before seq `before` (0 all) */
+char *yc_handoff_item(const yc_item *it, size_t offset);   /* read_thread: one item whole, 4000 bytes from offset */
+int yc_fence_len(const char *s, size_t n, char mark, int least);
+char *yc_thread_markdown(const char *title, const char *agent, const yc_item *items, int n);   /* handoff.c (F9): whole, as Markdown */   /* G27: one more than the longest run of mark in s, at least least */
+char *yc_res_imports(const char *root, yc_rkey key, const char *extra, size_t *n, char **err);   /* import_scan.c: RK_IMPORTS */
+char *yc_res_perms(const char *root, yc_rkey key, const char *extra, size_t *n, char **err);     /* fs/perms.c: RK_PERMS */
+char *yc_import_known_sessions(void);    /* the loop's: "agent \t session \t thread" a line each, RK_IMPORTS' extra */
+void yc_import_thread(const char *path, const char *agent, const char *cwd, const char *session);   /* CMD_IMPORT_THREAD */
+void yc_attach_image(int64_t thread, int64_t project, int seq, char *png, size_t n, bool text);   /* CMD_ATTACH_IMAGE: owned; EV_ATTACHED */
+void yc_attach_sweep(void);                                                            /* at start: pictures past their days go */
+char *yc_backup_read(const char *folder, const char *rel, const char *old_ids, size_t max);   /* any thread; NULL none */
+char *yc_backup_old_ids(const char *folder);   /* on the loop: the folder's threads (their backups before 2026-11-26), NULL none */
+void yc_files_shutdown(void);                         /* on quit */
+void yc_files_save(int64_t root, const char *rel, const char *data, size_t n, const char *expected);   /* CMD_SAVE_FILE */
+
+/* ---- terminal ---- */
+
+/* the shells belong to a root (a project's folder or a worktree), not a thread: CMD_TERM_* carry the root in `thread` */
+/* a shell in that slot, or (one runs there already) the asking client attached to it from offset `from` (what it holds) */
+void yc_term_open(int64_t root, int slot, int cols, int rows, int gen, uint64_t from, const char *command, const char *cwd, const char *env);
+void yc_term_detach(int64_t root, int slot);   /* CMD_TERM_DETACH: the asking client stops getting its output */
+void yc_term_client_gone(int client);          /* a client's connection closed: its terminals read on without it */
+void yc_term_run_configs(int64_t root);   /* CMD_RUN_CONFIGS: to edit them */
+void yc_term_input(int64_t root, int slot, const char *data, size_t len);
+void yc_term_ack(int64_t root, int slot, int gen, uint64_t upto);   /* CMD_TERM_ACK: the UI took the output up to upto */
+void yc_term_resize(int64_t root, int slot, int cols, int rows);
+void yc_term_close(int64_t root, int slot);   /* -1: every one */
+void yc_term_folder_made(int64_t root, bool ok);   /* worktree.c: a folder being made is there (ok) or will not be: waiting shells start, or are told why */
+void yc_term_reclaim(void);                   /* the shells of folders no project or thread is on any more end */
+void yc_term_close_all(void);                 /* at quit */
+int yc_term_hosts(void);                      /* roots with shells now */
+
+/* ---- attachments ---- */
+
+yc_files *yc_files_copy(const yc_files *f);    /* NULL stays NULL */
+/* a prompt's files JSON into f (its arrays allocated, f's old ones not freed): each element a path, or {"path", "label"} (a
+ * picture's placeholder in the text); NULL or broken JSON: none */
+void yc_files_parse(const char *json, yc_files *f);
+void yc_files_clear(yc_files *f);              /* frees f's arrays (f itself not), as yc_files_parse made them */
+const char *yc_files_label(const yc_files *f, int i);   /* NULL none */
+void yc_files_free(yc_files *f);
+/* the image's bytes as base64, or NULL when it is not an image or too large */
+char *yc_image_base64(const char *path);
+
+/* ---- JSON helpers ---- */
+
+const char *yc_jstr(yyjson_val *o, const char *key);
+int yc_jcount(double v);   /* a count from an agent, kept in 0..INT_MAX */
+const char *yc_effort_name(const char *level);   /* "low" -> its YC_T name; NULL for a level ycode does not know */
+char *yc_jwrite(yyjson_val *v);                /* pretty, or NULL */
+
+#endif

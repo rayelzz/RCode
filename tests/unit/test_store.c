@@ -1,0 +1,294 @@
+/* The database's migrations (core/store.c): schema 11's worktrees table made from the paths the threads named
+ * (docs/design/worktree/model-create.md); the worktree rows' calls. */
+#include "unit.h"
+#include "core/store.h"
+#include "proto/msg.h"
+#include "base/util.h"
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+typedef struct { int n; int64_t wt[8], id[8]; int state[8]; char want[8][64]; } seen;
+
+static struct { int n; int64_t id[8]; int order[8]; char icon[8][16]; } projects_seen;   /* batch 14 D1 */
+static void on_project(void *u, const yc_project_row *r) {
+    (void)u;
+    if (projects_seen.n == 8) return;
+    projects_seen.id[projects_seen.n] = r->id;
+    projects_seen.order[projects_seen.n] = r->sort_order;
+    snprintf(projects_seen.icon[projects_seen.n], sizeof projects_seen.icon[0], "%s", r->icon ? r->icon : "(null)");
+    projects_seen.n++;
+}
+static int seen_turn_of;
+static void on_thread_seen(void *u, const yc_thread_row *r) { (void)u; if (r->id == 4) seen_turn_of = r->seen_turn; }
+static void on_final_reply(void *u, const yc_thread_row *r) {
+    if (r->final_reply) *(int64_t *)u = r->id;
+}
+static int64_t aside_project;
+static int aside_threads;   /* threads loaded of aside_project */
+static void on_thread_aside(void *u, const yc_thread_row *r) { (void)u; if (r->project == aside_project) aside_threads++; }
+static void on_project_none(void *u, const yc_project_row *r) { (void)u; (void)r; }
+static void on_thread(void *u, const yc_thread_row *r) {
+    seen *s = u;
+    if (s->n == 8) return;
+    s->wt[s->n] = r->worktree_id;
+    s->id[s->n] = r->id;
+    s->state[s->n] = r->worktree_state;
+    snprintf(s->want[s->n], sizeof s->want[0], "%s", r->want_config ? r->want_config : "");
+    s->n++;
+}
+
+static int version_of(const char *path) {   /* PRAGMA user_version, read apart from the store */
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    int v = -1;
+    if (sqlite3_open(path, &db) == SQLITE_OK && sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW)
+        v = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return v;
+}
+
+static void raw(const char *path, const char *sql) {
+    sqlite3 *db = NULL;
+    char *err = NULL;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK);
+    if (sqlite3_exec(db, sql, NULL, NULL, &err) != SQLITE_OK) { printf("  sql: %s\n", err ? err : "?"); unit_failures++; }
+    sqlite3_free(err);
+    sqlite3_close(db);
+}
+
+static int fts_n, fts_seq;
+static int64_t fts_thread;
+static void fts_hit(void *u, int64_t thread, int seq, const char *text) { (void)u; (void)text; fts_n++; fts_seq = seq; fts_thread = thread; }
+
+void test_store(void) {
+    char path[1100], dir[1024];
+    if (!unit_tmpdir(dir, sizeof dir, "ycode-unit-store")) { CHECK(false); return; }
+    snprintf(path, sizeof path, "%s/state.db", dir);
+    remove(path);
+    /* a database at schema 10: what 11 and later add taken away, two threads in one worktree, one in another, one in none.
+     * Every later step must be taken away here, or the migration stops at that step and the ones after go untested
+     * (12-05: role, 21, was left in from 12-01 on: the run stopped at 21, said so on stderr, and passed) */
+    CHECK(yc_store_open(path));
+    yc_store_close();
+    const int latest = version_of(path);
+    raw(path, "DROP TRIGGER items_fts_ai; DROP TRIGGER items_fts_ad; DROP TRIGGER items_fts_au; DROP TABLE items_fts; DROP TABLE worktrees; ALTER TABLE threads DROP COLUMN deleted; ALTER TABLE projects DROP COLUMN deleted; ALTER TABLE threads DROP COLUMN worktree_id; ALTER TABLE threads DROP COLUMN refs_ns; ALTER TABLE threads DROP COLUMN agent_next; ALTER TABLE threads DROP COLUMN origin;"
+              "ALTER TABLE threads DROP COLUMN resume_at; ALTER TABLE threads DROP COLUMN limit_until; ALTER TABLE threads DROP COLUMN limit_item;"
+              "DROP TABLE bots; DROP TABLE automations; DROP TABLE bot_runs; DROP TABLE bot_memory_history; DROP TABLE bot_memory_pending;"   /* 18, 19, 24 */
+              "ALTER TABLE threads DROP COLUMN role; ALTER TABLE threads DROP COLUMN driven; ALTER TABLE items DROP COLUMN detail; ALTER TABLE threads DROP COLUMN config_now;"   /* 21, 22, 26, 27 */
+              "ALTER TABLE threads DROP COLUMN turn_open; ALTER TABLE threads DROP COLUMN queue_held; ALTER TABLE threads DROP COLUMN report_quiet;"
+              "ALTER TABLE threads DROP COLUMN driven_turns; ALTER TABLE threads DROP COLUMN cap_wait; ALTER TABLE threads DROP COLUMN spent; ALTER TABLE threads DROP COLUMN taken;"   /* 28, 29, 31 */
+              "ALTER TABLE threads DROP COLUMN seen_turn; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN icon;"   /* 32, 33 */
+              "DROP TABLE translations; DROP TABLE forks; DROP TABLE reply_points;"   /* 34, 35 */
+              "PRAGMA user_version = 10;"
+              "INSERT INTO projects(id, name, path) VALUES(1, 'p', '/p');"
+              "INSERT INTO threads(id, project_id, title, branch, worktree, created) VALUES(1, 1, 'a', 'ycode/thread-1', '/w/one', 1),"
+              " (2, 1, 'b', 'ycode/thread-1', '/w/one', 2), (3, 1, 'c', 'ycode/thread-3', '/w/three', 3), (4, 1, 'd', 'main', NULL, 4);"
+              "UPDATE threads SET want_config = '{\"mode\":\"untrusted\"}' WHERE id = 3;"
+              "INSERT INTO items(thread_id, seq, kind, text) VALUES(4, 1, 1, 'an old message about the worktrees'), (4, 2, 2, '修复登录页面的跳转问题'),"
+              " (4, 3, 4, 'edit');");   /* F3: items of before the search: found once backfilled */
+    CHECK(yc_store_open(path));
+    CHECK(latest > 10 && version_of(path) == latest);   /* every step taken, none stopped at */
+    {   /* a copy from before the migration, at the schema it had */
+        char bk[1200];
+        snprintf(bk, sizeof bk, "%s/backup/state-v10.sqlite", dir);
+        CHECK(version_of(bk) == 10);
+    }
+    /* a path another project's row has (a deleted one waiting for the purge too): not added, 0, never that row's id or another's
+     * (12-05: the last insert's id came back, a bot's home became the person's project, deleting the bot deleted it) */
+    CHECK(yc_store_add_project("again", "/p") == 0);
+    CHECK(yc_store_project_path_taken("/p") && !yc_store_project_path_taken("/nowhere"));
+    seen s = { 0 };
+    yc_store_load(&(yc_store_load_cb){ on_project, on_thread }, &s);
+    CHECK(s.n == 4);
+    /* batch 14 D1 (schemas 32, 33): the projects in their order (their ids' until now), no icon; a thread's turns there
+     * count as seen; a new project goes last; an order written is the order loaded; the last turn seen kept */
+    CHECK(projects_seen.n == 1 && projects_seen.id[0] == 1 && projects_seen.order[0] == 1 && !strcmp(projects_seen.icon[0], "(null)"));
+    {
+        int64_t q = yc_store_add_project("q", "/q"), r2 = yc_store_add_project("r", "/r");
+        CHECK(q > 1 && r2 > q);
+        int64_t order[3] = { r2, 1, q };
+        yc_store_project_order(order, 3);
+        yc_store_project_icon(q, "-");
+        yc_store_thread_seen(4, 7);
+        memset(&projects_seen, 0, sizeof projects_seen);
+        seen_turn_of = -1;
+        yc_store_load(&(yc_store_load_cb){ on_project, on_thread_seen }, NULL);
+        CHECK(projects_seen.n == 3 && projects_seen.id[0] == r2 && projects_seen.id[1] == 1 && projects_seen.id[2] == q);
+        CHECK(projects_seen.order[0] == 1 && projects_seen.order[2] == 3 && !strcmp(projects_seen.icon[2], "-"));
+        CHECK(seen_turn_of == 7);
+        int64_t last = yc_store_add_project("s", "/s");   /* after the highest place */
+        memset(&projects_seen, 0, sizeof projects_seen);
+        yc_store_load(&(yc_store_load_cb){ on_project, on_thread_seen }, NULL);
+        CHECK(projects_seen.n == 4 && projects_seen.id[3] == last && projects_seen.order[3] == 4);
+        yc_store_delete_project(q); yc_store_delete_project(r2); yc_store_delete_project(last);
+    }
+    int64_t one = 0, three = 0;
+    int none = 0, ready = 0;
+    for (int i = 0; i < s.n; i++) {   /* newest first: d, c, b, a */
+        if (!s.wt[i]) none++;
+        if (s.state[i] == YC_WT_READY) ready++;
+    }
+    one = s.wt[3];
+    three = s.wt[1];
+    CHECK(none == 1 && ready == 3);
+    CHECK(one && one == s.wt[2] && three && three != one);   /* one row a folder, shared by its threads */
+    CHECK(!strcmp(s.want[1], "{\"mode\":\"untrusted\"}"));   /* schema 10's column kept */
+    yc_wt_row r;
+    CHECK(yc_store_wt_get(one, &r) && r.path && !strcmp(r.path, "/w/one") && r.managed && r.state == YC_WT_READY && r.project == 1);
+    yc_wt_row_free(&r);
+    /* a new one: being made, then ready with its start; the same path again is the same row */
+    int64_t n = yc_store_wt_add(1, "/w/new", "ycode/t9", YC_WT_PREPARING);
+    CHECK(n > 0 && n != one && n != three);
+    int64_t ids[4];
+    CHECK(yc_store_wt_in_state(YC_WT_PREPARING, ids, 4) == 1 && ids[0] == n);
+    yc_store_wt_set(n, YC_WT_READY, 0, "main", "0123456789012345678901234567890123456789");
+    CHECK(yc_store_wt_get(n, &r) && r.state == YC_WT_READY && r.base_oid && !strcmp(r.base_ref, "main"));
+    yc_wt_row_free(&r);
+    CHECK(yc_store_wt_add(1, "/w/new", "ycode/t9", YC_WT_PREPARING) == n);
+    CHECK(yc_store_wt_in_state(YC_WT_PREPARING, ids, 4) == 1);
+    /* a thread's id is never given again, a deleted last one's included (its worktree's folder is named by it) */
+    int64_t a = yc_store_add_thread(1, "x", "mock");
+    yc_store_delete_thread(a);
+    int64_t b = yc_store_add_thread(1, "y", "mock");
+    CHECK(a > 4 && b == a + 1);
+    {   /* 重载时只有末条正常结束的回复算完成，后续未写完的回复不能沿用上轮结果。 */
+        int64_t completed = 0;
+        yc_store_put_item(&(yc_item_row){ .thread = b, .seq = 1, .kind = IT_TEXT, .status = YC_REPLY_FINAL, .text = "ok" });
+        yc_store_update_counts(b, 1, 1, 1);
+        yc_store_load(&(yc_store_load_cb){ on_project_none, on_final_reply }, &completed);
+        CHECK(completed == b);
+        yc_store_put_item(&(yc_item_row){ .thread = b, .seq = 2, .kind = IT_TEXT, .status = YC_REPLY_PART, .text = "..." });
+        yc_store_update_counts(b, 2, 2, 2);
+        completed = 0;
+        yc_store_load(&(yc_store_load_cb){ on_project_none, on_final_reply }, &completed);
+        CHECK(completed == 0);
+    }
+    {   /* C7: a deleted thread's items go a step at a time; it is not loaded meanwhile, and gone at the end */
+        for (int i = 0; i < 1200; i++) { yc_item_row ir = { b, i + 1, 2, 0, 0, "x", NULL, NULL, NULL, false }; yc_store_put_item(&ir); }
+        yc_store_delete_thread(b);
+        int steps = 0;
+        while (yc_store_purge_step() && steps < 100) steps++;
+        CHECK(steps >= 3 && steps < 100);   /* 1200 items: three steps of 500, then the thread */
+        seen s2 = { 0 };
+        yc_store_load(&(yc_store_load_cb){ on_project, on_thread }, &s2);
+        bool there = false;
+        for (int i = 0; i < s2.n; i++) there |= s2.id[i] == b;
+        CHECK(!there);
+    }
+    {   /* a project's id is never given again either: the last one removed (the purge takes its row) leaves its id behind */
+        int64_t p1 = yc_store_add_project("gone", "/tmp/ycode-unit-gone-project");
+        yc_store_delete_project(p1);
+        int steps = 0;
+        while (yc_store_purge_step() && steps < 100) steps++;
+        int64_t p2 = yc_store_add_project("next", "/tmp/ycode-unit-next-project");
+        CHECK(p1 > 0 && p2 == p1 + 1);
+    }
+    {   /* 12-10: a project removed from the list keeps its threads: not loaded while set aside, nor purged; its folder added
+         * again brings it back with them (loaded alone, too). Deleted (a bot's): its threads with it */
+        int64_t pa = yc_store_add_project("aside", "/tmp/ycode-unit-aside");
+        int64_t ta = yc_store_add_thread(pa, "kept", "mock");
+        yc_store_add_thread(pa, "kept too", "mock");
+        aside_project = pa;
+        yc_store_set_aside_project(pa);
+        while (yc_store_purge_step()) {}
+        aside_threads = 0;
+        yc_store_load(&(yc_store_load_cb){ on_project_none, on_thread_aside }, NULL);
+        CHECK(aside_threads == 0);
+        CHECK(yc_store_take_back_project("/tmp/ycode-unit-nothing") == 0);
+        CHECK(yc_store_take_back_project("/tmp/ycode-unit-aside") == pa);
+        aside_threads = 0;
+        yc_store_load_project(pa, &(yc_store_load_cb){ on_project_none, on_thread_aside }, NULL);
+        CHECK(aside_threads == 2);
+        yc_store_delete_project(pa);
+        while (yc_store_purge_step()) {}
+        aside_threads = 0;
+        yc_store_load(&(yc_store_load_cb){ on_project_none, on_thread_aside }, NULL);
+        CHECK(aside_threads == 0 && ta > 0);
+        CHECK(yc_store_take_back_project("/tmp/ycode-unit-aside") == 0);   /* (purged with its threads) */
+    }
+    /* F3: the search. The old items once backfilled (not before), any script; a new one at once; one written over: its new
+     * words, not its old; a query under 3 characters finds nothing; a tool's text is not searched */
+    fts_n = 0;
+    CHECK(yc_store_search("worktrees", 0, 0, 10, fts_hit, NULL) && fts_n == 0);
+    while (yc_store_fts_backfill()) {}
+    fts_n = 0;
+    CHECK(yc_store_search("worktrees", 0, 0, 10, fts_hit, NULL) && fts_n == 1 && fts_seq == 1 && fts_thread == 4);
+    fts_n = 0;
+    CHECK(yc_store_search("登录页", 4, 0, 10, fts_hit, NULL) && fts_n == 1 && fts_seq == 2);
+    fts_n = 0;
+    CHECK(yc_store_search("edit", 0, 0, 10, fts_hit, NULL) && fts_n == 0);   /* kind 4, a tool's */
+    yc_item_row nr = { 4, 5, 2, 0, 0, "a reply that says platypus", NULL, NULL, NULL, false };
+    yc_store_put_item(&nr);
+    fts_n = 0;
+    CHECK(yc_store_search("platypus", 0, 0, 10, fts_hit, NULL) && fts_n == 1 && fts_seq == 5);
+    nr.text = "now it says wombat";
+    yc_store_put_item(&nr);   /* (INSERT OR REPLACE: its old words out by the delete trigger) */
+    fts_n = 0;
+    CHECK(yc_store_search("platypus", 0, 0, 10, fts_hit, NULL) && fts_n == 0);
+    fts_n = 0;
+    CHECK(yc_store_search("wombat", 0, 0, 10, fts_hit, NULL) && fts_n == 1);
+    fts_n = 0;
+    CHECK(yc_store_search("wo", 0, 0, 10, fts_hit, NULL) && fts_n == 0);
+    CHECK(yc_store_search("say \"quoted\" OR x", 0, 0, 10, fts_hit, NULL));   /* quotes and words of FTS's own: a phrase still */
+    {   /* 工作台先按项目查，再取前几条。短词不受三元索引限制，工具内容仍排除。 */
+        int64_t project = yc_store_add_project("scope", "/tmp/ycode-unit-search-scope");
+        int64_t thread = yc_store_add_thread(project, "search", "mock");
+        yc_item_row other = { thread, 1, 1, 0, 0, "worktrees worktrees worktrees 登录", NULL, NULL, NULL, false };
+        yc_store_put_item(&other);
+        fts_n = 0;
+        CHECK(yc_store_search("worktrees", 0, 1, 1, fts_hit, NULL) && fts_n == 1 && fts_thread == 4);
+        fts_n = 0;
+        CHECK(yc_store_search("登录", 0, project, 10, fts_hit, NULL) && fts_n == 1 && fts_thread == thread);
+        fts_n = 0;
+        CHECK(yc_store_search("WO", 0, 1, 10, fts_hit, NULL) && fts_n == 2 && fts_thread == 4);
+        fts_n = 0;
+        CHECK(yc_store_search("ed", 0, 1, 10, fts_hit, NULL) && fts_n == 0);
+        yc_store_set_aside_project(project);
+        CHECK(yc_store_search("登录", 0, project, 10, fts_hit, NULL) && fts_n == 0);
+    }
+    {   /* worktree step 6: the auto clean's candidates: ready, made by ycode, not kept, idle before the time asked */
+        int64_t idle = yc_store_wt_add(1, "/w/idle", "ycode/idle", YC_WT_READY);
+        int64_t kept = yc_store_wt_add(1, "/w/kept", "ycode/kept", YC_WT_READY);
+        yc_store_wt_set_keep(kept, true);
+        int64_t got[16];
+        int k = yc_store_wt_idle((int64_t)time(NULL) + 10, got, 16);
+        bool has_idle = false, has_kept = false;
+        for (int i = 0; i < k; i++) { has_idle |= got[i] == idle; has_kept |= got[i] == kept; }
+        CHECK(has_idle && !has_kept);
+        CHECK(yc_store_wt_idle(0, got, 16) == 0);   /* none idle since before 1970 */
+        size_t jn = 0;
+        char *json = yc_store_storage_json(&jn);
+        CHECK(json && strstr(json, "/w/idle") && strstr(json, "\"keep\":true"));
+        free(json);
+    }
+    yc_store_close();
+    /* opened again: nothing to migrate, nothing lost */
+    CHECK(yc_store_open(path));
+    CHECK(yc_store_wt_get(three, &r) && !strcmp(r.path, "/w/three"));
+    yc_wt_row_free(&r);
+    yc_store_close();
+    /* a newer build's database: not opened, not written, its schema told */
+    {
+        char sql[64];
+        snprintf(sql, sizeof sql, "PRAGMA user_version = %d;", latest + 1);
+        raw(path, sql);
+        CHECK(!yc_store_open(path) && yc_store_newer() == latest + 1 && version_of(path) == latest + 1);
+        yc_store_close();
+        snprintf(sql, sizeof sql, "PRAGMA user_version = %d;", latest);
+        raw(path, sql);
+        CHECK(yc_store_open(path) && yc_store_newer() == 0);
+        yc_store_close();
+    }
+    remove(path);
+    char side[1200];
+    snprintf(side, sizeof side, "%s-wal", path); remove(side);
+    snprintf(side, sizeof side, "%s-shm", path); remove(side);
+    unit_rmtree(dir);
+}

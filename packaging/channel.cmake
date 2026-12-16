@@ -1,0 +1,18 @@
+# 优化等级不决定产品身份。未指定版本时始终走 DEV。
+set(RCODE_CHANNEL "dev" CACHE STRING "RCode 版本，dev 或 release")
+set_property(CACHE RCODE_CHANNEL PROPERTY STRINGS dev release)
+if(NOT RCODE_CHANNEL STREQUAL "dev" AND NOT RCODE_CHANNEL STREQUAL "release")
+    message(FATAL_ERROR "RCODE_CHANNEL 只接受 dev 和 release")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/channels.conf")
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/channels.conf" product REGEX "^${RCODE_CHANNEL}[|]")
+string(REPLACE "|" ";" product "${product}")
+list(GET product 1 RCODE_APP_NAME)
+list(GET product 2 RCODE_BUNDLE_ID)
+list(GET product 3 RCODE_HOME_NAME)
+if(RCODE_CHANNEL STREQUAL "release")
+    add_compile_definitions(RCODE_RELEASE=1)
+endif()
+add_compile_definitions(RCODE_APP_NAME="${RCODE_APP_NAME}" RCODE_BUNDLE_ID="${RCODE_BUNDLE_ID}" RCODE_HOME_NAME="${RCODE_HOME_NAME}")
+message(STATUS "RCode 构建  ${RCODE_APP_NAME}  ${RCODE_BUNDLE_ID}  ~/${RCODE_HOME_NAME}")
+

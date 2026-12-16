@@ -1,0 +1,581 @@
+/* The window's state kept across runs, each root's own, and the way back.
+ *
+ * The window: the sidebar's width and whether it shows, and the root it is on. A root (a project's
+ * folder or a worktree, research/ycode-界面形态.html 4.4): its tabs, which one is active, its panes and
+ * the sidebar's view. Its threads share them, so selecting another thread on the same folder changes
+ * nothing; the window coming to another root (a thread of another project or worktree selected, the
+ * project menu) keeps the one left and brings back the one come to; a root never visited opens its
+ * newest thread. The terminals are the root's too (termpanel.c).
+ *
+ * The UI writes it all as JSON and the core stores it (CMD_UI_STATE_SAVE) at most once a second
+ * when it changed, and once more on quit; at start the core sends it back (EV_UI_STATE) after the
+ * projects and threads, so the tabs can name them. Tabs of threads that are gone are dropped. The
+ * live root's state sits at the top level; the others' are in "others", each as the JSON text of its
+ * state with its folder's path (root ids are the core's, made again each run). Version 2 files kept
+ * the others by project: each comes back as its project's folder.
+ *
+ * The folds (the thread list's groups, the bots' panel, the Git view's and the branch card's groups) are
+ * the window's too: kept at the top level ("folds").
+ *
+ * Back and forward (⌃- / ⌃⇧- on macOS, Alt+← / Alt+→ elsewhere, the title bar's ‹ ›): the tabs
+ * the window showed, in order, across roots; going back to one in another root brings that root's
+ * state back first. Not kept across runs. */
+#include "ui/ui_internal.h"
+#include "ui/res.h"
+#include <stdlib.h>
+#include <string.h>
+#include <yyjson.h>
+
+#define MAX_KEPT 64      /* roots whose state is kept besides the live one; past it the oldest goes */
+#define FOLDS_MAX 16              /* one view's folds */
+#define NAV_MAX 64       /* places back and forward remembers; past it the oldest goes */
+
+typedef struct { int kind; int64_t thread, root; char *path; } place;   /* a tab shown: a file's by root and path */
+
+static struct {
+    char *saved;          /* the JSON last sent */
+    double sent_at;
+    int64_t root;         /* the root whose state is live in M, 0 before the first frame */
+    struct { char *path; char *json; } kept[MAX_KEPT];   /* the other roots' states, by folder */
+    int nkept;
+    place hist[NAV_MAX];  /* the tabs shown, oldest first; pos the one showing */
+    int nhist, pos;
+    bool going;           /* this frame's tab came from back or forward: not a new place */
+    int64_t noted_page;   /* 上一次记入导航历史的会话 */
+    place seen;           /* the panel's tab last frame, and the root then: a tab another root brought is not a step */
+    int64_t seen_root;
+} S;
+
+/* 各分区的折叠状态。 */
+typedef int (*folds_fn)(bool **out, int cap);
+static const struct { const char *key; folds_fn fn; } FOLD_VIEWS[] = {
+    { "list", ui_thread_list_folds }, { "git", ui_git_folds }, { "branches", ui_branch_folds },
+};
+
+static void write_folds(yyjson_mut_doc *d, yyjson_mut_val *root) {
+    yyjson_mut_val *folds = yyjson_mut_obj(d);
+    for (size_t k = 0; k < sizeof FOLD_VIEWS / sizeof FOLD_VIEWS[0]; k++) {
+        bool *f[FOLDS_MAX];
+        int n = FOLD_VIEWS[k].fn(f, FOLDS_MAX);
+        yyjson_mut_val *a = yyjson_mut_arr(d);
+        for (int i = 0; i < n; i++) yyjson_mut_arr_add_bool(d, a, *f[i]);
+        yyjson_mut_obj_add_val(d, folds, FOLD_VIEWS[k].key, a);
+    }
+    yyjson_mut_obj_add_bool(d, folds, "bots", M.bots_panel_closed);
+    yyjson_mut_obj_add_bool(d, folds, "bench_threads", M.bench_threads_closed);
+    yyjson_mut_obj_add_bool(d, folds, "bench_files", M.bench_files_closed);
+    yyjson_mut_obj_add_bool(d, folds, "bench_outline", M.bench_outline_open);
+    yyjson_mut_obj_add_bool(d, folds, "git_tree", M.git_tree);
+    yyjson_mut_obj_add_val(d, root, "folds", folds);
+}
+
+static void read_folds(yyjson_val *folds) {
+    if (!yyjson_is_obj(folds)) return;
+    for (size_t k = 0; k < sizeof FOLD_VIEWS / sizeof FOLD_VIEWS[0]; k++) {
+        yyjson_val *a = yyjson_obj_get(folds, FOLD_VIEWS[k].key);
+        bool *f[FOLDS_MAX];
+        int n = FOLD_VIEWS[k].fn(f, FOLDS_MAX);
+        for (int i = 0; i < n && yyjson_is_arr(a) && (size_t)i < yyjson_arr_size(a); i++) {
+            yyjson_val *v = yyjson_arr_get(a, (size_t)i);
+            if (yyjson_is_bool(v)) *f[i] = yyjson_get_bool(v);
+        }
+    }
+    yyjson_val *v = yyjson_obj_get(folds, "bots");
+    if (yyjson_is_bool(v)) M.bots_panel_closed = yyjson_get_bool(v);
+    M.bench_threads_closed = yyjson_is_true(yyjson_obj_get(folds, "bench_threads"));
+    M.bench_files_closed = yyjson_is_true(yyjson_obj_get(folds, "bench_files"));
+    M.bench_outline_open = yyjson_is_true(yyjson_obj_get(folds, "bench_outline"));
+    M.git_tree = yyjson_is_true(yyjson_obj_get(folds, "git_tree"));
+}
+
+static int64_t tab_root(const ui_tab *t) {
+    ui_thread *th = model_thread(t->thread);
+    return th ? th->root : t->root;
+}
+
+/* the live state's fields, into obj */
+static void write_state(yyjson_mut_doc *d, yyjson_mut_val *obj) {
+    yyjson_mut_obj_add_int(d, obj, "view", M.sidebar_view);   /* "sidebar_view" until the session view left: 0 it, 1 files ... */
+    yyjson_mut_obj_add_int(d, obj, "active_tab", M.active_tab);
+    yyjson_mut_obj_add_int(d, obj, "selected", M.selected);   /* the thread on it the window had (a file's tab selects none) */
+    yyjson_mut_obj_add_bool(d, obj, "panel", M.panel_open);        /* 按工作目录保存面板开关 */
+    yyjson_mut_obj_add_bool(d, obj, "panel_term", M.panel_term);
+    yyjson_mut_obj_add_bool(d, obj, "panel_term_tab", M.panel_term_tab);
+    yyjson_mut_val *tabs = yyjson_mut_arr(d);
+    for (int i = 0; i < M.ntabs; i++) {
+        yyjson_mut_val *t = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_int(d, t, "kind", M.tabs[i].kind);
+        if (M.tabs[i].kind != TAB_FILE) yyjson_mut_obj_add_int(d, t, "thread", M.tabs[i].thread);   /* a file is the root's (version 4) */
+        if (M.tabs[i].path) yyjson_mut_obj_add_str(d, t, "path", M.tabs[i].path);
+        yyjson_mut_obj_add_bool(d, t, "preview", M.tabs[i].preview);
+        yyjson_mut_obj_add_int(d, t, "pane", M.tabs[i].pane);
+        yyjson_mut_obj_add_bool(d, t, "shown", M.tabs[i].shown);
+        yyjson_mut_arr_append(tabs, t);
+    }
+    yyjson_mut_obj_add_val(d, obj, "tabs", tabs);
+    char panes[256];
+    ui_panes_save(panes, sizeof panes);
+    yyjson_mut_obj_add_strcpy(d, obj, "panes", panes);
+}
+
+static char *live_state_json(void) {
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root = yyjson_mut_obj(d);
+    yyjson_mut_doc_set_root(d, root);
+    write_state(d, root);
+    char *json = yyjson_mut_write(d, 0, NULL);
+    yyjson_mut_doc_free(d);
+    return json;
+}
+
+static char *state_json(void) {
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root = yyjson_mut_obj(d);
+    yyjson_mut_doc_set_root(d, root);
+    yyjson_mut_obj_add_int(d, root, "version", 4);
+    yyjson_mut_obj_add_bool(d, root, "sidebar_shown", M.sidebar_shown);
+    yyjson_mut_obj_add_real(d, root, "sidebar_width", M.sidebar_width);
+    yyjson_mut_val *order = yyjson_mut_arr(d);
+    for (int i = 0; i < BENCH_SECTIONS; i++) yyjson_mut_arr_add_int(d, order, M.bench_order[i]);
+    yyjson_mut_obj_add_val(d, root, "bench_order", order);
+    yyjson_mut_obj_add_real(d, root, "bench_threads_height", M.bench_threads_height);
+    yyjson_mut_obj_add_real(d, root, "bench_outline_height", M.bench_outline_height);
+    yyjson_mut_obj_add_real(d, root, "bench_page_width", M.bench_page_width);
+    ui_project *p = model_root_project(S.root);
+    yyjson_mut_obj_add_int(d, root, "project", p ? p->id : 0);   /* what version 2 read */
+    const char *path = model_root_path(S.root);
+    if (path) yyjson_mut_obj_add_strcpy(d, root, "root_path", path);
+    write_state(d, root);
+    yyjson_mut_val *others = yyjson_mut_arr(d);
+    for (int i = 0; i < S.nkept; i++) {
+        yyjson_mut_val *o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_str(d, o, "path", S.kept[i].path);
+        yyjson_mut_obj_add_str(d, o, "state", S.kept[i].json);
+        yyjson_mut_arr_append(others, o);
+    }
+    yyjson_mut_obj_add_val(d, root, "others", others);
+    yyjson_mut_val *drafts = yyjson_mut_arr(d);   /* the drafts written in, by their project's folder (a restart keeps them) */
+    for (int i = 0; i < M.nprojects; i++) {
+        ui_thread *dr = model_draft_written(M.projects[i].id) ? model_draft(M.projects[i].id, false) : NULL;
+        if (!dr || !M.projects[i].path) continue;
+        yyjson_mut_val *o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_strcpy(d, o, "path", M.projects[i].path);
+        yyjson_mut_obj_add_strcpy(d, o, "text", ui_draft_text(dr));
+        if (dr->agent) yyjson_mut_obj_add_strcpy(d, o, "agent", dr->agent);
+        yyjson_mut_obj_add_bool(d, o, "worktree", dr->draft_worktree);
+        if (dr->draft_worktree) {   /* its start and its carried changes (worktree step 4) */
+            yyjson_mut_obj_add_int(d, o, "wt_base", dr->draft_wt_base);
+            if (dr->draft_wt_ref[0]) yyjson_mut_obj_add_strcpy(d, o, "wt_ref", dr->draft_wt_ref);
+            if (dr->draft_wt_carry) yyjson_mut_obj_add_bool(d, o, "wt_carry", true);
+        }
+        if (dr->draft_wt_at) yyjson_mut_obj_add_strcpy(d, o, "wt_at", dr->draft_wt_at);
+        yyjson_mut_arr_append(drafts, o);
+    }
+    yyjson_mut_obj_add_val(d, root, "drafts", drafts);
+    yyjson_mut_val *where = yyjson_mut_arr(d);   /* each project's last "where it runs" (a new worktree, from what) */
+    for (int i = 0; i < M.nprojects; i++) {
+        const ui_project *pr = &M.projects[i];
+        if (!pr->path || (!pr->where_new && !pr->where_base)) continue;
+        yyjson_mut_val *o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_strcpy(d, o, "path", pr->path);
+        yyjson_mut_obj_add_bool(d, o, "new", pr->where_new);
+        yyjson_mut_obj_add_int(d, o, "base", pr->where_base);
+        if (pr->where_ref[0]) yyjson_mut_obj_add_strcpy(d, o, "ref", pr->where_ref);
+        yyjson_mut_arr_append(where, o);
+    }
+    yyjson_mut_obj_add_val(d, root, "where", where);
+    yyjson_mut_val *last = yyjson_mut_arr(d);   /* 12-11, the workbench: what each project last showed (0 its blank page) */
+    for (int i = 0; i < M.nprojects; i++) {
+        const ui_project *pr = &M.projects[i];
+        if (!pr->path || !pr->last_known) continue;
+        yyjson_mut_val *o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_strcpy(d, o, "path", pr->path);
+        yyjson_mut_obj_add_int(d, o, "thread", pr->last_shown);
+        yyjson_mut_arr_append(last, o);
+    }
+    yyjson_mut_obj_add_val(d, root, "last", last);
+    write_folds(d, root);
+    ui_notes_save(d, root);   /* F8: the diff notes */
+    char *ok = ui_term_approvals();   /* the run configurations agreed to */
+    if (ok && *ok) yyjson_mut_obj_add_strcpy(d, root, "run_approved", ok);
+    free(ok);
+    char *json = yyjson_mut_write(d, 0, NULL);
+    yyjson_mut_doc_free(d);
+    return json;
+}
+
+/* the live tabs go, with nothing activated */
+static void clear_tabs(void) {
+    M.panel_open = M.panel_max = M.panel_front = M.panel_term = M.panel_term_tab = false;
+    for (int i = 0; i < M.ntabs; i++) free(M.tabs[i].path);
+    M.ntabs = 0;
+    M.active_tab = -1;
+    ui_panes_load(NULL);
+}
+
+/* a state's fields into M (the tabs added to the live ones, which should be none): the state of `of`, a
+ * root, whose files its file tabs are (version 3's kept the thread that opened one: not read) */
+static void read_state(yyjson_val *root, int64_t of) {
+    yyjson_val *v;
+    if ((v = yyjson_obj_get(root, "view")) && yyjson_is_int(v)) {
+        int view = (int)yyjson_get_int(v);
+        if (view >= VIEW_FILES && view <= VIEW_GIT) M.sidebar_view = view;
+    } else if ((v = yyjson_obj_get(root, "sidebar_view")) && yyjson_is_int(v)) {   /* before: the session view was 0 */
+        int view = (int)yyjson_get_int(v) - 1;
+        M.sidebar_view = view >= VIEW_FILES && view <= VIEW_GIT ? view : VIEW_FILES;
+    }
+    int active = -1;
+    if ((v = yyjson_obj_get(root, "active_tab")) && yyjson_is_int(v)) active = (int)yyjson_get_int(v);
+    M.panel_open = yyjson_get_bool(yyjson_obj_get(root, "panel"));
+    M.panel_term = yyjson_get_bool(yyjson_obj_get(root, "panel_term"));
+    M.panel_term_tab = M.panel_term || yyjson_get_bool(yyjson_obj_get(root, "panel_term_tab"));
+    yyjson_val *tabs = yyjson_obj_get(root, "tabs");
+    int kept = 0, active_kept = -1;
+    size_t idx, max;
+    yyjson_val *t;
+    yyjson_arr_foreach(tabs, idx, max, t) {
+        int kind = (int)yyjson_get_int(yyjson_obj_get(t, "kind"));
+        int64_t thread = yyjson_get_sint(yyjson_obj_get(t, "thread"));
+        const char *path = yyjson_get_str(yyjson_obj_get(t, "path"));
+        if (kind == TAB_FILE || (kind == TAB_DIFF && thread < 0)) thread = 0;   /* the root's (version 3: a project's browse thread's diff) */
+        ui_thread *th = model_thread(thread);
+        bool ok = kind == TAB_FILE ? path != NULL : kind == TAB_DIFF && (!thread || (th && th->root == of));
+        if (!ok || !of || M.ntabs >= UI_MAX_TABS) continue;   /* the tab strip holds UI_MAX_TABS */
+        int64_t troot = th ? th->root : of;
+        int same = -1;   /* one there already (read twice: the start's early restore and its own): not a second */
+        for (int k = 0; k < M.ntabs && same < 0; k++) {
+            const ui_tab *e = &M.tabs[k];
+            if (e->kind == kind && e->thread == thread && e->root == troot && ((!e->path && !path) || (e->path && path && !strcmp(e->path, path)))) same = k;
+        }
+        if (same >= 0) {
+            if ((int)idx == active) active_kept = same;
+            continue;
+        }
+        M.tabs = realloc(M.tabs, sizeof *M.tabs * (size_t)(M.ntabs + 1));
+        M.tabs[M.ntabs] = (ui_tab){ kind, thread, th ? th->root : of, path ? yc_strdup(path) : NULL, yyjson_get_bool(yyjson_obj_get(t, "preview")) };
+        if (kind == TAB_FILE && ui_file_markdown(path)) M.tabs[M.ntabs].mode = ui_pref(PREF_MD_MODE);   /* (the mode is not kept) */
+        int pane = (int)yyjson_get_int(yyjson_obj_get(t, "pane"));
+        M.tabs[M.ntabs].uid = ui_tab_uid();
+        M.tabs[M.ntabs].pane = pane >= 0 && pane < YC_PANES ? pane : 0;
+        M.tabs[M.ntabs].shown = yyjson_get_bool(yyjson_obj_get(t, "shown"));
+        M.ntabs++;
+        if ((int)idx == active) active_kept = M.ntabs - 1;   /* where it is in M.tabs (tabs may have been there before) */
+        kept++;
+    }
+    ui_panes_load(yyjson_get_str(yyjson_obj_get(root, "panes")));   /* tabs of panes that are not there come to the first */
+    if (kept || active_kept >= 0) ui_tab_activate(active_kept >= 0 ? active_kept : 0);
+    if (!M.ntabs && !M.panel_term) M.panel_open = M.panel_max = false;
+    /* the thread the window had on it, else (a file in front, or none kept) one on a worktree's root: the
+     * window is on this root (a project's own folder may have none selected) */
+    ui_thread *sel = model_thread(yyjson_get_sint(yyjson_obj_get(root, "selected")));
+    ui_thread *now = model_thread(M.selected);
+    if (sel && sel->root == of) M.selected = sel->id;
+    else if (!now || now->root != of) {
+        ui_project *p = model_root_project(of);
+        M.selected = 0;
+        if (!p || p->root != of)
+            for (int i = 0; i < M.nthreads && !M.selected; i++) if (M.threads[i]->root == of) M.selected = M.threads[i]->id;
+    }
+}
+
+static void keep(const char *path, char *json) {
+    if (!path) { free(json); return; }
+    for (int i = 0; i < S.nkept; i++)
+        if (!strcmp(S.kept[i].path, path)) { free(S.kept[i].json); S.kept[i].json = json; return; }
+    if (S.nkept == MAX_KEPT) {
+        free(S.kept[0].path); free(S.kept[0].json);
+        memmove(&S.kept[0], &S.kept[1], sizeof S.kept[0] * (MAX_KEPT - 1));
+        S.nkept--;
+    }
+    S.kept[S.nkept].path = yc_strdup(path);
+    S.kept[S.nkept++].json = json;
+}
+
+static char *take(const char *path) {
+    for (int i = 0; path && i < S.nkept; i++)
+        if (!strcmp(S.kept[i].path, path)) {
+            char *json = S.kept[i].json;
+            free(S.kept[i].path);
+            S.kept[i] = S.kept[--S.nkept];
+            return json;
+        }
+    return NULL;
+}
+
+/* 切换工作目录时恢复标签与面板。主动选择的会话优先于存档中的选择。 */
+static void switch_root(bool open_picked) {
+    int64_t now = model_current_root();
+    if (!S.root) { S.root = now; return; }
+    if (now == S.root || !now) return;
+    int64_t picked = M.selected;
+    ui_project *proj = model_root_project(now);
+    /* 只保留原工作目录的文件和改动。 */
+    for (int i = M.ntabs - 1; i >= 0; i--)
+        if (tab_root(&M.tabs[i]) != S.root) {
+            free(M.tabs[i].path);
+            memmove(&M.tabs[i], &M.tabs[i + 1], sizeof *M.tabs * (size_t)(M.ntabs - i - 1));
+            M.ntabs--;
+            if (M.active_tab >= i) M.active_tab--;
+        }
+    if (M.active_tab < 0 && M.ntabs) M.active_tab = 0;
+    keep(model_root_path(S.root), live_state_json());
+    clear_tabs();
+    if (proj) M.current_project = proj->id;
+    S.root = now;
+    char *json = take(model_root_path(now));
+    yyjson_doc *d = json ? yyjson_read(json, strlen(json), 0) : NULL;
+    if (d) read_state(yyjson_doc_get_root(d), now);
+    yyjson_doc_free(d);
+    free(json);
+    ui_thread *pt = picked > 0 ? model_thread(picked) : NULL;
+    if (open_picked && pt && pt->root == now) ui_select_thread(picked);
+    else {
+        int64_t newest = 0;
+        for (int i = 0; i < M.nthreads && !newest; i++) if (M.threads[i]->root == now) newest = M.threads[i]->id;
+        ui_thread *sel = model_thread(M.selected);
+        if (sel && sel->root == now) return;
+        if (newest) ui_select_thread(newest);
+        else { M.selected = 0; if (proj) M.current_project = proj->id; }
+    }
+}
+
+int64_t ui_session_root(void) { return S.root; }
+
+/* 创建草稿或定位会话前，先切到对应工作目录。 */
+void ui_session_follow(void) { switch_root(false); }
+
+/* 会话只进入前进和后退历史，不占编辑标签。 */
+enum { PLACE_THREAD = 0 };
+
+static void place_free(place *p) { free(p->path); p->path = NULL; }
+
+static bool place_eq(const place *p, int kind, int64_t thread, int64_t root, const char *path) {
+    return p->kind == kind && p->thread == thread && (thread || p->root == root) && (kind != TAB_FILE || (p->path && path && !strcmp(p->path, path)));
+}
+static bool place_is(const place *p, const ui_tab *t) { return place_eq(p, t->kind, t->thread, t->root, t->path); }
+
+static void hist_drop(int i) {
+    place_free(&S.hist[i]);
+    memmove(&S.hist[i], &S.hist[i + 1], sizeof S.hist[0] * (size_t)(S.nhist - i - 1));
+    S.nhist--;
+    if (S.pos >= i && S.pos > 0) S.pos--;
+}
+
+/* the tab in front, once a frame: a new place unless back or forward brought it */
+static void hist_note(void) {
+    ui_tab *t = ui_tab_active();
+    int kind;
+    int64_t thread, root = S.root;
+    const char *path = NULL;
+    bool tab_new = false;
+    if (t) {
+        /* the same root: the tab seen before was this root's too (the window's root can change in the frame its old tab is
+         * still in front, so the root seen then says nothing of the tab) */
+        bool changed = !place_is(&S.seen, t), same = S.seen_root == S.root && S.root == t->root;
+        place_free(&S.seen);
+        S.seen = (place){ t->kind, t->thread, t->root, t->path ? yc_strdup(t->path) : NULL };
+        tab_new = changed && same;
+    } else if (S.seen.root) { place_free(&S.seen); S.seen = (place){0}; }
+    S.seen_root = S.root;
+    if (M.selected > 0 && M.selected != S.noted_page) { kind = PLACE_THREAD; thread = M.selected; }
+    else if (tab_new) { kind = t->kind; thread = t->thread; root = t->root; path = t->path; }
+    else { if (S.going) S.going = false; return; }
+    S.noted_page = M.selected;
+    if (S.going) { S.going = false; return; }
+    if (S.nhist && place_eq(&S.hist[S.pos], kind, thread, root, path)) return;
+    while (S.nhist > S.pos + 1) place_free(&S.hist[--S.nhist]);   /* what was forward is not any more */
+    if (S.nhist == NAV_MAX) hist_drop(0);
+    S.hist[S.nhist] = (place){ kind, thread, root, path ? yc_strdup(path) : NULL };
+    S.pos = S.nhist++;
+}
+
+static bool place_alive(const place *p) {
+    return p->thread > 0 ? model_thread(p->thread) != NULL : model_root_in_use(p->root);
+}
+
+/* shows a place: its root's state first when it is another root's, then its tab (opened again when closed) */
+static void go_to(const place *p) {
+    if (p->thread > 0) M.selected = p->thread;
+    else {   /* a folder's file or diff: a thread on it (the one selected, else its newest), or none on a project's own */
+        ui_thread *sel = model_thread(M.selected);
+        ui_project *pr = model_root_project(p->root);
+        if (!sel || sel->root != p->root) {
+            M.selected = 0;
+            if (pr && pr->root == p->root) M.current_project = pr->id;
+            else for (int i = 0; i < M.nthreads && !M.selected; i++) if (M.threads[i]->root == p->root) M.selected = M.threads[i]->id;
+        }
+    }
+    switch_root(false);
+    int at = -1;
+    for (int i = 0; i < M.ntabs && at < 0; i++) if (place_is(p, &M.tabs[i])) at = i;
+    if (at >= 0) ui_tab_activate(at);
+    else if (p->kind == PLACE_THREAD) ui_select_thread(p->thread);
+    else if (p->kind == TAB_FILE) ui_tab_open_file(p->root, p->path, false);
+    else ui_tab_open_diff(p->thread, p->root);
+    S.going = true;
+}
+
+static bool nav_step(int dir) {
+    for (int i = S.pos + dir; i >= 0 && i < S.nhist; i += dir) {
+        if (!place_alive(&S.hist[i])) { hist_drop(i); if (dir > 0) i--; continue; }   /* its thread or project is gone */
+        S.pos = i;
+        go_to(&S.hist[i]);
+        return true;
+    }
+    return false;
+}
+
+bool ui_nav_back(void) { return nav_step(-1); }
+bool ui_nav_forward(void) { return nav_step(1); }
+bool ui_nav_can_back(void) { return S.pos > 0; }
+bool ui_nav_can_forward(void) { return S.pos + 1 < S.nhist; }
+
+/* ---- saving ---- */
+
+static void send(char *json) {
+    ui_cmd(CMD_UI_STATE_SAVE, 0, 0, json, NULL, 0, 0);
+    free(S.saved);
+    S.saved = json;
+}
+
+/* 12-11, the workbench: what the current project shows now, its last_shown: a thread of its own
+ * list, or its blank page (none selected: the page is its draft). A sub-agent's conversation, a thread another drives, one
+ * of another project still selected while the switch goes on: not noted */
+static void note_shown(void) {
+    ui_project *cur = model_current_project();
+    if (!cur) return;
+    int64_t v = 0;
+    if (M.selected) {
+        const ui_thread *t = model_thread(M.selected);
+        if (!t || t->project != cur->id || t->parent || t->driven) return;
+        v = t->id;
+    }
+    cur->last_shown = v;
+    cur->last_known = true;
+}
+
+void ui_session_frame(cui_ctx *ui) {
+    switch_root(true);
+    note_shown();
+    hist_note();
+    double now = cui_time(ui);
+    if (now - S.sent_at < 1.0) return;
+    char *json = state_json();
+    if (!json) return;
+    if (S.saved && !strcmp(S.saved, json)) { free(json); return; }
+    S.sent_at = now;
+    send(json);
+}
+
+void ui_session_flush(void) {
+    char *json = state_json();
+    if (json && (!S.saved || strcmp(S.saved, json))) send(json);
+    else free(json);
+}
+
+/* 旧存档沿用初始顺序。完整校验后再应用，避免重复分区或漏掉某一块。 */
+static void read_bench_order(yyjson_val *order) {
+    if (yyjson_arr_size(order) != BENCH_SECTIONS) return;
+    int next[BENCH_SECTIONS];
+    bool seen[BENCH_SECTIONS] = {0};
+    for (int i = 0; i < BENCH_SECTIONS; i++) {
+        yyjson_val *item = yyjson_arr_get(order, (size_t)i);
+        if (!yyjson_is_uint(item) || yyjson_get_uint(item) >= BENCH_SECTIONS) return;
+        int section = (int)yyjson_get_uint(item);
+        if (seen[section]) return;
+        seen[section] = true;
+        next[i] = section;
+    }
+    memcpy(M.bench_order, next, sizeof next);
+}
+
+/* Before the window is made (main.c): what the restored window shows first, asked for now, so the core's
+ * answers come while the window is being made (a few hundred ms) and its first frame draws them. The keys
+ * are the ones the views use (they ask again in their first frame): the agent catalog, the folder's git
+ * state (the Git view's dot), the tree's root when the files view shows, the active tab's file or thread. */
+void ui_session_prefetch(void) {
+    ui_res_frame_begin();
+    ui_res_use(ui_rkey(RK_AGENTS, 0), YC_PRIO_BACKGROUND);
+    int64_t b = model_current_root();
+    if (b) {
+        ui_res_use(ui_rkey(RK_GITSTATUS, b), YC_PRIO_BACKGROUND);
+        if (M.sidebar_shown && M.sidebar_view == VIEW_FILES) ui_res_use((yc_rkey){ RK_DIR, b, 0, "" }, YC_PRIO_VISIBLE);
+    }
+    ui_tab *tab = ui_tab_active();
+    if (tab && tab->kind == TAB_FILE && tab->path) model_file(tab->root, tab->path, YC_PRIO_VISIBLE);
+    ui_res_frame_end(0);   /* subscribed now; the first frame's clock starts after */
+}
+
+void ui_session_restore(const char *json) {
+    /* once a run: the core greets every connection with it (yc_greet), a reconnect too (a core restarted, a new
+     * build's), and restoring again put the saved tabs beside the live ones, twice as many each time */
+    static bool restored;
+    if (restored) return;
+    restored = true;
+    yyjson_doc *d = json ? yyjson_read(json, strlen(json), 0) : NULL;
+    yyjson_val *root = d ? yyjson_doc_get_root(d) : NULL;
+    if (!yyjson_is_obj(root)) { yyjson_doc_free(d); return; }
+    yyjson_val *v;
+    if ((v = yyjson_obj_get(root, "sidebar_shown")) && yyjson_is_bool(v)) M.sidebar_shown = yyjson_get_bool(v);
+    if ((v = yyjson_obj_get(root, "sidebar_width")) && yyjson_is_num(v)) M.sidebar_width = (float)yyjson_get_num(v);
+    read_bench_order(yyjson_obj_get(root, "bench_order"));
+    if ((v = yyjson_obj_get(root, "bench_threads_height")) && yyjson_is_num(v)) M.bench_threads_height = (float)yyjson_get_num(v);
+    if ((v = yyjson_obj_get(root, "bench_outline_height")) && yyjson_is_num(v)) M.bench_outline_height = (float)yyjson_get_num(v);
+    if ((v = yyjson_obj_get(root, "bench_page_width")) && yyjson_is_num(v)) M.bench_page_width = (float)yyjson_get_num(v);
+    ui_term_approvals_load(yyjson_get_str(yyjson_obj_get(root, "run_approved")));
+    ui_notes_load(yyjson_obj_get(root, "notes"));   /* F8 */
+    read_folds(yyjson_obj_get(root, "folds"));
+    int64_t project = yyjson_get_sint(yyjson_obj_get(root, "project"));
+    const char *live = yyjson_get_str(yyjson_obj_get(root, "root_path"));
+    if (!live && project > 0 && model_project(project)) live = model_project(project)->path;   /* version 2 */
+    yyjson_val *others = yyjson_obj_get(root, "others"), *o;
+    size_t idx, max;
+    yyjson_arr_foreach(yyjson_obj_get(root, "drafts"), idx, max, o) {   /* the drafts left written in */
+        int64_t r = model_root_by_path(yyjson_get_str(yyjson_obj_get(o, "path")));
+        ui_project *p = model_root_project(r);
+        ui_thread *dr = p && p->root == r ? model_draft(p->id, true) : NULL;
+        const char *text = yyjson_get_str(yyjson_obj_get(o, "text"));
+        if (!dr || !text) continue;
+        yc_snprintf(ui_draft(dr), UI_DRAFT_CAP, "%s", text);
+        yc_replace(&dr->agent, yyjson_get_str(yyjson_obj_get(o, "agent")));
+        dr->draft_worktree = yyjson_get_bool(yyjson_obj_get(o, "worktree"));
+        dr->draft_wt_base = (int)yyjson_get_int(yyjson_obj_get(o, "wt_base"));
+        yc_snprintf(dr->draft_wt_ref, sizeof dr->draft_wt_ref, "%s", yyjson_get_str(yyjson_obj_get(o, "wt_ref")) ? yyjson_get_str(yyjson_obj_get(o, "wt_ref")) : "");
+        dr->draft_wt_carry = yyjson_get_bool(yyjson_obj_get(o, "wt_carry"));
+        yc_replace(&dr->draft_wt_at, yyjson_get_str(yyjson_obj_get(o, "wt_at")));
+    }
+    yyjson_val *where = yyjson_obj_get(root, "where");
+    yyjson_arr_foreach(where, idx, max, o) {
+        const char *path = yyjson_get_str(yyjson_obj_get(o, "path"));
+        for (int i = 0; path && i < M.nprojects; i++) {
+            ui_project *pr = &M.projects[i];
+            if (!pr->path || !yc_path_same(pr->path, path)) continue;
+            pr->where_new = yyjson_get_bool(yyjson_obj_get(o, "new"));
+            pr->where_base = (int)yyjson_get_int(yyjson_obj_get(o, "base"));
+            yc_snprintf(pr->where_ref, sizeof pr->where_ref, "%s", yyjson_get_str(yyjson_obj_get(o, "ref")) ? yyjson_get_str(yyjson_obj_get(o, "ref")) : "");
+        }
+    }
+    yyjson_arr_foreach(yyjson_obj_get(root, "last"), idx, max, o) {   /* 12-11 */
+        const char *path = yyjson_get_str(yyjson_obj_get(o, "path"));
+        yyjson_val *th = yyjson_obj_get(o, "thread");
+        for (int i = 0; path && yyjson_is_int(th) && i < M.nprojects; i++) {
+            ui_project *pr = &M.projects[i];
+            if (!pr->path || !yc_path_same(pr->path, path)) continue;
+            pr->last_shown = yyjson_get_sint(th) > 0 ? yyjson_get_sint(th) : 0;
+            pr->last_known = true;
+        }
+    }
+    yyjson_arr_foreach(others, idx, max, o) {
+        const char *path = yyjson_get_str(yyjson_obj_get(o, "path"));
+        int64_t pid = yyjson_get_sint(yyjson_obj_get(o, "project"));   /* version 2: by project */
+        if (!path && pid > 0 && model_project(pid)) path = model_project(pid)->path;
+        const char *state = yyjson_get_str(yyjson_obj_get(o, "state"));
+        if (path && state && model_root_by_path(path) && !(live && !strcmp(path, live))) keep(path, yc_strdup(state));
+    }
+    int64_t live_root = model_root_by_path(live);
+    ui_project *lp = model_root_project(live_root);
+    if (lp) M.current_project = lp->id;
+    read_state(root, live_root);   /* and the thread it had on it: the window is on that root */
+    S.root = model_current_root();
+    yyjson_doc_free(d);
+}

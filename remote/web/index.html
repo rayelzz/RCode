@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 保持页面高度，键盘弹出时用可见区域的缩小来调整底部留白。 -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#fcfcfc">
+<title>RCode</title>
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/mobile.css">
+<link rel="stylesheet" href="/chat-work.css">
+<link rel="stylesheet" href="/composer-picker.css">
+<link rel="stylesheet" href="/usage.css">
+<link rel="stylesheet" href="/wallpaper.css">
+<script defer src="/app.js"></script>
+<script defer src="/visual.js"></script>
+<script defer src="/chat-visual.js"></script>
+<script defer src="/chat-work.js"></script>
+<script defer src="/chat.js"></script>
+<script defer src="/workspace.js"></script>
+<script defer src="/navigation.js"></script>
+<script defer src="/conversation.js"></script>
+<script defer src="/composer-picker.js"></script>
+<script defer src="/chat-files.js"></script>
+<script defer src="/chat-images.js"></script>
+<script defer src="/markdown.js"></script>
+<script defer src="/wallpaper.js"></script>
+<script defer src="/preferences.js"></script>
+<script defer src="/usage.js"></script>
+<script defer src="/slide-glass.js"></script>
+<script defer src="/gestures.js"></script>
+<script defer src="/slide.js"></script>
+<script defer src="/mobile.js"></script>
+</head>
+<body>
+<div hidden aria-hidden="true"><!--picker-icons--></div>
+<div id="app" data-page="pair">
+  <div id="banner" hidden role="status"><button type="button" disabled></button></div>
+  <main id="main">
+    <aside id="home" class="panel" aria-label="会话列表" hidden>
+      <header class="page-head">
+        <h1>会话</h1>
+        <span id="role" class="sr-only" hidden></span>
+        <button class="glass icon" id="find-threads" aria-label="搜索会话"></button>
+      </header>
+      <div class="find-row" hidden>
+        <label class="search" id="searchBox"><input id="search" type="search" placeholder="搜索会话和消息" autocomplete="off" aria-label="搜索会话和消息"></label>
+        <button class="bare" id="cancel-search">取消</button>
+      </div>
+      <div id="projects" class="chips" aria-label="筛选项目"></div>
+      <select id="filter" aria-label="筛选项目" hidden></select>
+      <div id="list" class="scroll"></div>
+    </aside>
+    <div id="stage" class="panel">
+    <header id="bar">
+      <button id="back" aria-label="返回会话列表" class="glass icon" hidden></button>
+      <img id="logo" src="/icon.svg" alt="RCode" width="29" height="29">
+      <button id="host" class="bare" disabled>
+        <b id="name">RCode</b><span class="context"><span id="subtitle" class="ell"></span></span>
+      </button>
+      <button id="side" class="icon glass" aria-label="侧聊" hidden></button>
+      <button id="chat-changes" class="glass" aria-label="本会话改动" hidden></button>
+      <button id="more" class="icon glass" aria-label="更多操作" hidden></button>
+    </header>
+    <div id="pair" class="panel scroll"></div>
+    <div id="empty-stage" class="panel" hidden><img src="/icon.svg" alt="" width="52"><p>选择会话，或新建一个会话</p></div>
+    <section id="chat" class="panel" hidden>
+      <div id="topic" hidden></div>
+      <div id="find-message" hidden></div>
+      <div id="dialogue" class="panel">
+        <div id="read-status" class="sr-only" aria-live="polite"></div>
+        <div id="messages" class="scroll"></div>
+        <div id="bottom">
+          <button id="latest" class="glass icon" aria-label="回到最新" hidden></button>
+          <div id="ask" class="glass thick scroll" hidden></div>
+          <div id="queue" hidden></div>
+          <div id="commands" class="glass thick" hidden></div>
+          <div id="compose" class="glass" hidden>
+            <div class="composer-options">
+              <button class="bare model-chip" id="new-project" aria-label="选择项目" hidden></button>
+              <button class="bare model-chip" id="model" aria-label="选择模型"></button>
+              <div id="config" class="config-chips"></div>
+            </div>
+            <div id="quoted" hidden></div>
+            <div id="draft-preview" class="body" hidden></div>
+            <div id="attachments" hidden></div>
+            <div class="row actions">
+              <button class="bare icon" id="attach" aria-label="添加附件或命令"></button>
+              <textarea id="draft" rows="1" maxlength="16000" aria-label="消息" placeholder="给 Agent 发消息…"></textarea>
+              <button class="icon stop" id="stop" aria-label="停止当前轮" hidden></button>
+              <button class="bare icon" id="speak" aria-label="语音输入" hidden></button>
+              <button class="icon primary" id="send" aria-label="发送"></button>
+            </div>
+          </div>
+          <div id="composer-meta" class="glass thick" hidden></div>
+        </div>
+      </div>
+    </section>
+    <section id="work" class="panel" hidden>
+      <header class="page-head">
+        <button id="work-back" class="glass icon" aria-label="返回对话" hidden></button>
+        <h1>工作区</h1>
+        <button id="work-project" class="glass host-pill"></button>
+      </header>
+      <nav id="nav" class="segments" aria-label="工作区"></nav>
+      <div id="workspace" class="panel" hidden></div>
+    </section>
+    <section id="usage" class="panel" aria-label="用量" hidden></section>
+    <section id="preferences" class="panel" aria-label="设置" hidden></section>
+    </div>
+  </main>
+  <div id="dock" hidden>
+    <button id="live" class="glass" hidden></button>
+    <nav id="tabs" class="glass" aria-label="主导航">
+      <span class="lens"></span>
+      <div class="slide-options">
+        <button id="sessions" data-route="home">会话</button>
+        <button id="work-tab" data-route="work">工作区</button>
+        <button id="usage-tab" data-route="usage">用量</button>
+        <button id="settings" data-route="preferences">设置</button>
+      </div>
+    </nav>
+    <button id="new" class="icon glass" aria-label="新建会话" hidden></button>
+  </div>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="sheet"></dialog>
+  <dialog id="option-panel"></dialog>
+  <input hidden type="file" multiple id="picker">
+  <input hidden type="file" multiple accept="image/*" id="album">
+  <input hidden type="file" accept="image/*" capture="environment" id="camera">
+</div>
+</body>
+</html>

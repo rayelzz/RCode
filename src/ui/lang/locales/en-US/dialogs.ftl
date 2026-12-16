@@ -1,0 +1,201 @@
+## Dialogs (actions.c)
+
+dialog-add-project = Add a project folder
+dialog-trust-title = Trust this folder?
+dialog-trust-desc = Agents you run here can read and change its files and run commands. They may also start hooks and MCP servers configured inside the folder without asking. Add it only if you trust its contents.
+dialog-trust-ok = Trust and add
+dialog-remove-project-title = Remove project?
+dialog-remove-project-desc = It leaves the list; its threads are kept and come back when the folder is added again. Files in the folder are not touched.
+dialog-trash-title = Move this file to the { $platform ->
+    [windows] Recycle Bin
+   *[other] Trash
+}?
+dialog-trash-desc = It is not in git: the { $platform ->
+    [windows] Recycle Bin
+   *[other] Trash
+} is the only place it will be.
+dialog-discard-title = Discard the changes?
+dialog-discard-desc = The file goes back to its last commit, in the staging area too. This cannot be undone.
+dialog-rename-thread = Rename thread
+dialog-revert-title = Revert to here?
+dialog-revert-desc-turn = The conversation and files return to the start of turn { $n }. That turn and all later messages are removed. The prompt returns to the composer. Choose "Keep the files" to leave your files unchanged.
+dialog-revert-desc-start = The files go back to how they were before the first message, and the agent forgets the conversation after that point. Later messages are removed. The message comes back to the composer, to edit and send again. "Keep the files" leaves the files as they are now.
+dialog-revert-ok = Revert
+dialog-revert-keep = Keep the files
+import-title = Import sessions
+import-desc = Sessions Claude Code and Codex kept on this computer. One imported shows here with its conversation, and your next message goes on with it.
+import-search = Search by title or folder
+import-one = Import
+import-open = Open
+import-none = No sessions found
+import-none-desc = Claude Code keeps them in ~/.claude/projects, Codex in ~/.codex/sessions.
+import-no-match = Nothing matches.
+dialog-quit-all-title = Quit completely?
+dialog-quit-all-desc = { $n ->
+    [one] 1 thread is still working. Quitting completely ends its agent and every terminal.
+   *[other] { $n } threads are still working. Quitting completely ends their agents and every terminal.
+} Closing the window instead lets them go on in the background.
+dialog-quit-all-ok = Quit completely
+dialog-revert-fresh-desc-turn = The conversation and files return to the start of turn { $n }. That turn and all later messages are removed. The prompt returns to the composer. Your next message starts a new session with the earlier conversation but without the agent's internal context. Choose "Keep the files" to leave your files unchanged.
+dialog-revert-fresh-desc-start = The files go back to how they were before the first message and every message is removed. The agent starts a new session with the next message. The message comes back to the composer, to edit and send again. "Keep the files" leaves the files as they are now.
+dialog-stop-title = Stop this thread?
+dialog-stop-desc = Threads its agent started are still working:
+dialog-stop-children = Stop them too
+dialog-stop-ok = Stop
+dialog-revert-since = { $n ->
+    [one] A file in this folder was changed after this thread's last turn (by you or another thread). Putting the files back would undo that too.
+   *[other] { $n } files in this folder were changed after this thread's last turn (by you or another thread). Putting the files back would undo that too.
+}
+dialog-revert-other-runs = Another thread is working in this folder: only the conversation goes back; the files stay as they are.
+dialog-revert-background = { $n ->
+    [one] Going back ends the agent's process: its background task stops with it.
+   *[other] Going back ends the agent's process: its { $n } background tasks stop with it.
+}
+bot-new-title = New bot
+bot-new-desc = Bots have their own workspace, memory and automations. Workspace threads can save memories in MEMORY.md.
+bot-name = Bot name
+bot-name-hint = Daily report
+bot-agent = Agent
+bot-no-agents = No agent is installed.
+bot-soul = Role instructions
+bot-soul-hint = Describe the bot’s responsibilities and response style for the system prompt.
+bot-create = Create
+bot-autos-title = { $name }: automations
+bot-autos-desc = Each scheduled run starts a thread in the bot’s folder. Missed runs retry once within the grace period.
+bot-paused = Pause all automations
+bot-no-autos = No automations yet.
+bot-auto-add = Add an automation
+bot-auto-line = { $schedule } · next { $next }
+bot-off = off
+bot-run-now = Run now
+bot-auto-edit = Edit
+bot-runs = Run history
+bot-run-open = Open
+bot-run-running = Running
+bot-run-done = Done
+bot-run-failed = Failed
+bot-run-missed = Missed
+bot-run-skipped = Skipped
+bot-run-unknown = Outcome unknown
+bot-run-limited = Over the hour's limit
+bot-auto-name = Task name
+bot-auto-name-hint = Morning summary
+bot-auto-prompt = Task instructions
+bot-auto-prompt-hint = Summarize what changed in my projects yesterday.
+bot-auto-when = Schedule
+bot-every-hour = Every hour
+bot-every-day = Every day at
+bot-weekdays = Weekdays at
+bot-every-week = Every week on
+bot-custom = Custom (cron)
+bot-cron-help = Enter minute, hour, day, month and weekday in local time. Use 30 8 * * 1-5 for weekdays at 8:30.
+bot-sun = Sunday
+bot-mon = Monday
+bot-tue = Tuesday
+bot-wed = Wednesday
+bot-thu = Thursday
+bot-fri = Friday
+bot-sat = Saturday
+bot-auto-grace = Catch-up window (hours)
+bot-auto-check = Pre-run check (optional)
+bot-auto-check-hint = Run this shell command in the bot’s folder. A nonzero exit code skips the run.
+bot-auto-save = Save
+dialog-setup-title = Run this project's setup in the new worktree?
+dialog-setup-desc = The project requests this command before starting an agent in each new worktree. Run the command only if you trust it. RCode remembers your choice until the command changes.
+dialog-setup-run = Run it
+dialog-setup-skip = Create without it
+bot-edit-role = Edit bot…
+role-home-memory = Memory…
+role-home-memory-n = Memory… ({ $n } to confirm)
+botmem-title = { $name }: memory
+botmem-desc = Its MEMORY.md as RCode keeps it: lines taken out are put back after each turn; rules, preferences and decisions are yours; what others told it is marked, and the rules they asked for wait for you.
+botmem-pending-n = { $n } waiting for you
+botmem-take = Take
+botmem-drop = Drop
+botmem-facts-n = Lines ({ $n })
+botmem-none = Nothing remembered yet.
+botmem-more = MEMORY.md has more lines than are kept: the ones past 2000 (or 256 KB) are not looked after.
+botmem-history = Changes
+botmem-undo = Undo
+botmem-undone = undone
+botmem-edit = Edit
+botmem-forget = Forget
+botmem-save = Save
+botmem-close = Close
+botmem-by-owner = You
+botmem-by-bot = It, when you asked
+botmem-by-auto = An automation
+botmem-by-agent = Another thread
+botmem-by-undo = Undo
+botmem-by-tidy = Tidying up
+botmem-by-channel = A channel
+botmem-by-cut = A turn cut off
+botmem-kind-rule = Rule
+botmem-kind-prefers = Prefers
+botmem-kind-decided = Decided
+botmem-kind-lesson = Lesson
+botmem-kind-fact = Fact
+botmem-kind-none = Note
+botmem-from = from { $from }
+botmem-tidy-nightly = Tidy it up each night (at 4): repeated and outdated lines out, yours kept
+botmem-tidy-now = Tidy up now
+botmem-tidying = Tidying up…
+role-home-reveal = Show workspace folder
+bot-autos-elsewhere = Close the other bot’s automation dialog first.
+bot-runs-in = Run in
+bot-runs-new = New thread each time
+bot-runs-home = Main thread
+botpage-main = Main conversation
+botpage-side = Side conversation
+botpage-new-topic = New topic
+botpage-back-main = Back to the main conversation
+botpage-paused = Paused
+botpage-next = Next { $time }
+botpage-waiting-n = { $n } waiting for you
+botpage-new-main = New main conversation
+botpage-new-main-title = Start a new main conversation with { $name }?
+botpage-new-main-desc = It keeps who it is and its memory, not this conversation. The old one stays in Chats.
+botpage-no-chats = No conversations yet: write below to start the main one.
+botpage-more-chats = { $n } older not listed
+botpage-no-activity = Nothing yet: its automations' runs, memory changes and the work it sends out show here.
+botpage-act-memory = Memory
+botpage-act-sent = Sent out
+botpage-tab-chats = Chats
+botpage-tab-activity = Activity
+botpage-tab-memory = Memory
+botpage-tab-autos = Automations
+botpage-tab-settings = Settings
+threads-bot-not-started = Not started
+threads-bots-card-title = Your AI teammate
+threads-bots-card-desc = A bot has its own conversations, memory and automations, and can do work for you on a schedule.
+botpage-home-title = Start { $name }?
+botpage-home-desc = It gets a home: its own conversations, a memory it keeps and automations. You can take the home down later; the bot stays.
+botpage-start = Start
+# J51, J50: a bot's home when nobody is there (its automations' runs)
+role-unattended = Unattended runs
+role-auto = Auto-approve requests within limits
+role-auto-title = Enable automatic approval for “{ $name }”?
+role-auto-desc = RCode approves automation requests up to “{ $mode }” for this bot and delegated threads. Keyword filters can miss requests. Lower permissions for stricter limits. Channel-triggered runs are excluded by default.
+role-auto-mode-agent = Agent default
+role-auto-on = Turn on
+role-auto-token-set = Auto mode requires a limit. Adjust the current { $n }K tokens per run below.
+role-still-ask = Keywords requiring approval (one per line)
+role-still-ask-hint = git push
+role-still-ask-note = Keyword matching can miss different wording. Lower the permission limit for stricter control.
+role-resume = Resume unfinished tasks on restart
+role-cap-turns = Turns per run
+role-cap-minutes = Time limit per run (minutes)
+role-cap-tokens = Token limit per run (thousands)
+role-caps-note = Set to 0 to use the collaboration limits. At the limit, wake-ups and delegation stop.
+role-projects = Allowed projects
+role-projects-note = The bot can read threads and delegate tasks in the selected projects. Only trusted projects are eligible. Other bots’ home folders are excluded.
+role-projects-all = All projects
+role-projects-search = Search projects
+role-projects-none = No projects match.
+bot-run-interrupted = Cut off
+# J51: an automation's auto mode
+bot-auto-mode = Auto mode
+bot-auto-mode-bot = Use bot settings
+bot-auto-mode-on = On
+bot-auto-mode-off = Off
+bot-auto-badge = Auto
