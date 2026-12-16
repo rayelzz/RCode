@@ -1,6 +1,6 @@
 # This script deliberately creates fake stable entries in the current user.
 # It is intended for a fresh hosted runner, never a real RCode profile.
-param([Parameter(Mandatory)][string]$BuildDir)
+param([Parameter(Mandatory)][string]$BuildDir, [switch]$InstallerOnly)
 $ErrorActionPreference = "Stop"
 if ($env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
     throw "Use this smoke test only on a fresh GitHub-hosted Windows runner."
@@ -16,10 +16,13 @@ foreach ($p in @($install,$stableInstall,$profileDir,$stableProfile,"$arp\rcode"
     if (Test-Path -LiteralPath $p) { throw "Runner not clean: $p" }
 }
 $f = @(Get-ChildItem "$BuildDir/rcode-dev-*-windows-x64-setup.exe" -File)
-$z = @(Get-ChildItem "$BuildDir/rcode-dev-*-windows-x64.zip" -File)
-if ($f.Count -ne 1 -or $z.Count -ne 1) { throw "Need exactly one setup and ZIP" }
+if ($f.Count -ne 1) { throw "Need exactly one DEV setup" }
 $setup = $f[0].FullName
-$zip = $z[0].FullName
+if (-not $InstallerOnly) {
+    $z = @(Get-ChildItem "$BuildDir/rcode-dev-*-windows-x64.zip" -File)
+    if ($z.Count -ne 1) { throw "Need exactly one DEV ZIP" }
+    $zip = $z[0].FullName
+}
 
 function Check([bool]$ok, [string]$why) {
     if (-not $ok) { throw $why }
@@ -69,17 +72,19 @@ try {
     Check (Test-Path -LiteralPath "$install\rcode-dev.exe") "Missing DEV executable"
     Check ((Get-ItemPropertyValue "$arp\rcode-dev" DisplayName) -eq "RCode DEV") "Wrong DEV install registration"
 
-    $env:RCODE_DATA_DIR = $stableProfile
-    Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 2) "DEV accepted stable profile"
-    $fakeAlias = Join-Path $work "data alias"
-    New-Item -ItemType Junction -Path $fakeAlias -Target $stableProfile | Out-Null
-    $env:RCODE_DATA_DIR = $fakeAlias
-    Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 2) "DEV accepted redirected profile"
-    $env:RCODE_DATA_DIR = Join-Path $work "工作区 data"
-    Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 0) "DEV rejected an isolated folder"
-    Remove-Item Env:\RCODE_DATA_DIR
-    Expand-Archive -LiteralPath $zip -DestinationPath "$work\ZIP"
-    Check ((Execute "$work\ZIP\rcode-dev.exe" "--windows-check-channel") -eq 0) "Unpacked DEV cannot start"
+    if (-not $InstallerOnly) {
+        $env:RCODE_DATA_DIR = $stableProfile
+        Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 2) "DEV accepted stable profile"
+        $fakeAlias = Join-Path $work "data alias"
+        New-Item -ItemType Junction -Path $fakeAlias -Target $stableProfile | Out-Null
+        $env:RCODE_DATA_DIR = $fakeAlias
+        Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 2) "DEV accepted redirected profile"
+        $env:RCODE_DATA_DIR = Join-Path $work "工作区 data"
+        Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 0) "DEV rejected an isolated folder"
+        Remove-Item Env:\RCODE_DATA_DIR
+        Expand-Archive -LiteralPath $zip -DestinationPath "$work\ZIP"
+        Check ((Execute "$work\ZIP\rcode-dev.exe" "--windows-check-channel") -eq 0) "Unpacked DEV cannot start"
+    }
 
     New-Item -ItemType Directory -Path $profileDir | Out-Null
     Set-Content -LiteralPath "$profileDir\sentinel.txt" -Value "DEV data remains across upgrade and uninstall"
@@ -101,7 +106,11 @@ try {
     Check ((Get-ItemPropertyValue $run rcode-tray) -eq "stable run entry") "Stable autostart changed"
     $stable.Refresh()
     Check (-not $stable.HasExited) "Stable process was stopped"
-    Write-Output "DEV x64 Windows runner package smoke passed; not a native Win11 GUI result."
+    if ($InstallerOnly) {
+        Write-Output "DEV NSIS path/installer smoke passed with a fixture application; Windows Server runner, not a native Win11 GUI test."
+    } else {
+        Write-Output "DEV x64 Windows runner package smoke passed; not a native Win11 GUI result."
+    }
 } finally {
     $stable.Refresh()
     if (-not $stable.HasExited) { Stop-Process -Id $stable.Id }

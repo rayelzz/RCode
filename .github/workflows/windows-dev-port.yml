@@ -10,9 +10,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  msvc:
+  installer-paths:
     if: github.ref_name == 'windows-dev-port'
     runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Check out only the tested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run the real DEV NSIS script with a fixture application
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and
+              -not (Test-Path "$env:ProgramFiles\NSIS\makensis.exe") -and
+              -not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $fixture = Join-Path $env:RUNNER_TEMP "rcode dev nsis fixture"
+          tests/windows/make-installer-fixture.ps1 -BuildDir $fixture
+          tests/windows/test-dev-package.ps1 -BuildDir $fixture -InstallerOnly
+  msvc:
+    if: github.ref_name == 'windows-dev-port'
+    runs-on: windows-2022
     timeout-minutes: 25
     env:
       RCODE_CHANNEL: dev
@@ -35,7 +56,7 @@ jobs:
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           if (-not (Test-Path -LiteralPath $vswhere)) { throw "Visual Studio Installer not found" }
-          $version = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion |
+          $version = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion |
             Select-Object -First 1
           if ($LASTEXITCODE -ne 0 -or -not $version) { throw "Visual Studio x64 C toolchain not found" }
           $generator = switch -Regex ($version) {
