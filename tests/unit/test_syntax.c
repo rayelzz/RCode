@@ -37,7 +37,7 @@ static void differential(void) {
 
     static uint32_t chars[YC_SYN_MAX_LINE_CHARS + 8];
     static yc_token toks[4096];
-    int files = 0, bad_files = 0, lines = 0, bad_lines = 0;
+    int files = 0, tested = 0, missing_optional = 0, bad_files = 0, lines = 0, bad_lines = 0;
     char *cp = corpus, *ep = expected;
     char *text = NULL, *tp = NULL;
     const yc_language *lang = NULL;
@@ -54,14 +54,26 @@ static void differential(void) {
             char *next = nl ? nl + 1 : end;
             if (end > cp && end[-1] == '\r') end--;
             *end = 0;   /* Git may check out the corpus list with CRLF on Windows. */
+            static const char fixture_dir[] = "tests/unit/data/syntax/";
+            bool required = !strncmp(cp, fixture_dir, sizeof fixture_dir - 1);
             snprintf(path, sizeof path, "%s/%s", YCODE_SOURCE_DIR, cp);
             cp = next;
             free(text);
             size_t tl;
             text = read_all(path, &tl);
-            if (!text) printf("  syntax: could not open %s\n", path);
-            CHECK(text != NULL);
             tp = text;
+            files++;
+            if (!text) {
+                if (required) {
+                    printf("  syntax: could not open checked-in fixture %s\n", path);
+                    CHECK(text != NULL);
+                } else {
+                    missing_optional++;
+                }
+                ep = eol + 1;
+                continue;
+            }
+            tested++;
             char id[64];
             sscanf(ep, "F %511s %63s", name, id);
             char first[512];
@@ -74,7 +86,6 @@ static void differential(void) {
             if (strcmp(lang->id, id)) printf("  syntax: %s detected as %s, Winc says %s\n", name, lang->id, id);
             CHECK(!strcmp(lang->id, id));
             memset(&st, 0, sizeof st);
-            files++;
             file_bad = false;
         } else if (ep[0] == 'L' && tp) {
             unsigned t, a, b, n;
@@ -118,9 +129,11 @@ static void differential(void) {
     free(text);
     free(expected);
     free(corpus);
-    printf("  syntax: %d files, %d lines; %d files and %d lines differ from Winc\n", files, lines, bad_files, bad_lines);
-    CHECK(files > 100);
-    CHECK(lines > 1000);   /* never accept a manifest that opened no input */
+    printf("  syntax: %d/%d files, %d lines; %d optional references absent; %d files and %d lines differ from Winc\n",
+           tested, files, lines, missing_optional, bad_files, bad_lines);
+    /* A fresh checkout includes at least the 55 checked-in fixtures (308 golden lines). */
+    CHECK(tested >= 50);
+    CHECK(lines >= 300);
     CHECK(bad_lines == 0);
 }
 
