@@ -82,7 +82,7 @@ if (-not $makensis) {
 }
 if (-not $makensis) { throw "makensis.exe not found: install NSIS 3.08+ (winget install NSIS.NSIS)" }
 $Setup = Join-Path $B "$Base-setup.exe"
-$nsis = @("/V2", "/DIDENTITY=$Identity", "/DVERSION=$Version", "/DNUMVERSION=$NumVersion", "/DFILES=$FilesNsh", "/DUNFILES=$UnfilesNsh", "/DOUT=$Setup")
+$nsis = @("/V2", "/INPUTCHARSET", "UTF8", "/DIDENTITY=$Identity", "/DVERSION=$Version", "/DNUMVERSION=$NumVersion", "/DFILES=$FilesNsh", "/DUNFILES=$UnfilesNsh", "/DOUT=$Setup")
 if ($Sign) { $nsis += "/DSIGN=$Sign" }
 $nsis += (Join-Path $Root $(if ($Channel -eq "dev") { "packaging\windows\rcode-dev.nsi" } else { "packaging\windows\ycode.nsi" }))
 Run $makensis $nsis

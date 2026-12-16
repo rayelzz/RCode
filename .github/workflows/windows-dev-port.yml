@@ -32,7 +32,19 @@ jobs:
           }
       - name: Build and package Windows DEV
         shell: pwsh
-        run: tools/package-windows.ps1 -Generator "Visual Studio 17 2022" -BuildTests
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path -LiteralPath $vswhere)) { throw "Visual Studio Installer not found" }
+          $version = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion |
+            Select-Object -First 1
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw "Visual Studio x64 C toolchain not found" }
+          $generator = switch -Regex ($version) {
+            '^18\.' { "Visual Studio 18 2026"; break }
+            '^17\.' { "Visual Studio 17 2022"; break }
+            default { throw "Unsupported Visual Studio version: $version" }
+          }
+          Write-Host "Visual Studio $version, generator $generator"
+          tools/package-windows.ps1 -Generator $generator -BuildTests
       - name: Run Windows x64 unit tests
         shell: pwsh
         run: |
