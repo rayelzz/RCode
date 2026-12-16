@@ -50,18 +50,24 @@ static void differential(void) {
         *eol = 0;
         if (ep[0] == 'F') {
             char *nl = strchr(cp, '\n');
-            if (nl) *nl = 0;
+            char *end = nl ? nl : cp + strlen(cp);
+            char *next = nl ? nl + 1 : end;
+            if (end > cp && end[-1] == '\r') end--;
+            *end = 0;   /* Git may check out the corpus list with CRLF on Windows. */
             snprintf(path, sizeof path, "%s/%s", YCODE_SOURCE_DIR, cp);
-            cp = nl ? nl + 1 : cp + strlen(cp);
+            cp = next;
             free(text);
             size_t tl;
             text = read_all(path, &tl);
+            if (!text) printf("  syntax: could not open %s\n", path);
+            CHECK(text != NULL);
             tp = text;
             char id[64];
             sscanf(ep, "F %511s %63s", name, id);
             char first[512];
             size_t fl = 0;
             while (text && text[fl] && text[fl] != '\n' && fl + 1 < sizeof first) { first[fl] = text[fl]; fl++; }
+            if (fl && first[fl - 1] == '\r') fl--;
             first[fl] = 0;
             const char *base = strrchr(path, '/');
             lang = yc_syn_detect_first_line(base ? base + 1 : path, first);
@@ -114,6 +120,7 @@ static void differential(void) {
     free(corpus);
     printf("  syntax: %d files, %d lines; %d files and %d lines differ from Winc\n", files, lines, bad_files, bad_lines);
     CHECK(files > 100);
+    CHECK(lines > 1000);   /* never accept a manifest that opened no input */
     CHECK(bad_lines == 0);
 }
 

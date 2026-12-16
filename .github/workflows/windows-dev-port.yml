@@ -80,14 +80,14 @@ jobs:
           }
           Get-Command -Name cl.exe, link.exe, ninja.exe -ErrorAction Stop | Select-Object Name, Source
           tools/package-windows.ps1 -Generator Ninja -BuildTests
+      - name: Check installation, rejection and preservation in an ephemeral user
+        shell: pwsh
+        run: tests/windows/test-dev-package.ps1 -BuildDir build-dev/windows-x64-msvc
       - name: Run Windows x64 unit tests
         shell: pwsh
         run: |
           build-dev/windows-x64-msvc/ycode_unit.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Check installation, rejection and preservation in an ephemeral user
-        shell: pwsh
-        run: tests/windows/test-dev-package.ps1 -BuildDir build-dev/windows-x64-msvc
       - name: Create checksums
         shell: pwsh
         run: |
