@@ -84,11 +84,15 @@ Read-only access is the default. It lets you view threads, files, and diffs. Cho
 
 ## Mobile gallery
 
-These three grids show the same session on an isolated host. The projects, conversations, accounts, and usage figures are simulated. The mobile interface is shown in Chinese. Click a grid for its **3888 × 7686** lossless original.
+These four grids show the same demo scenarios on an isolated host. The projects, conversations, accounts, and usage figures are simulated. The mobile interface is shown in Chinese. Click a grid for its **3888 × 7686** lossless original.
 
-| Aurora wallpaper | Black · No wallpaper | Midnight · No wallpaper |
-| :---: | :---: | :---: |
-| [![Mobile workspace with the Aurora wallpaper](assets/screenshots/mobile-aurora.webp)](assets/screenshots/mobile-aurora.webp) | [![Mobile workspace on a black background](assets/screenshots/mobile-black.webp)](assets/screenshots/mobile-black.webp) | [![Mobile workspace in the dark blue Midnight theme](assets/screenshots/mobile-midnight.webp)](assets/screenshots/mobile-midnight.webp) |
+| Light · No wallpaper | Black · No wallpaper |
+| :---: | :---: |
+| [![Mobile workspace in light mode without wallpaper](assets/screenshots/mobile-light.webp)](assets/screenshots/mobile-light.webp) | [![Mobile workspace on a black background](assets/screenshots/mobile-black.webp)](assets/screenshots/mobile-black.webp) |
+
+| Aurora wallpaper | Midnight · No wallpaper |
+| :---: | :---: |
+| [![Mobile workspace with the Aurora wallpaper](assets/screenshots/mobile-aurora.webp)](assets/screenshots/mobile-aurora.webp) | [![Mobile workspace in the dark blue Midnight theme](assets/screenshots/mobile-midnight.webp)](assets/screenshots/mobile-midnight.webp) |
 
 Read each row from left to right. The first shows the thread list, an interactive star chart, and an approval request. The second shows Markdown, a Git diff, and the terminal. The third shows the model picker, usage, and appearance settings.
 

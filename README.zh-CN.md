@@ -84,11 +84,15 @@ RCode 是一款原生桌面编程工作台。你可以在同一个窗口里和 C
 
 ## 手机端预览
 
-下面三套九宫格来自同一组演示会话。手机浏览器连接隔离的工作主机，项目、对话、账号和用量均为模拟数据。点击图片可查看 **3888 × 7686** 无损原图。
+以下四套九宫格展示了同一组演示场景。手机浏览器连接隔离的工作主机，项目、对话、账号和用量均为模拟数据。点击图片可查看 **3888 × 7686** 无损原图。
 
-| 流光壁纸 | 纯黑 · 无壁纸 | 星夜 · 无壁纸 |
-| :---: | :---: | :---: |
-| [![流光壁纸下的手机工作台](assets/screenshots/mobile-aurora.webp)](assets/screenshots/mobile-aurora.webp) | [![纯黑背景的手机工作台](assets/screenshots/mobile-black.webp)](assets/screenshots/mobile-black.webp) | [![星夜深蓝主题的手机工作台](assets/screenshots/mobile-midnight.webp)](assets/screenshots/mobile-midnight.webp) |
+| 浅色 · 无壁纸 | 纯黑 · 无壁纸 |
+| :---: | :---: |
+| [![浅色背景的手机工作台](assets/screenshots/mobile-light.webp)](assets/screenshots/mobile-light.webp) | [![纯黑背景的手机工作台](assets/screenshots/mobile-black.webp)](assets/screenshots/mobile-black.webp) |
+
+| 流光壁纸 | 星夜 · 无壁纸 |
+| :---: | :---: |
+| [![流光壁纸下的手机工作台](assets/screenshots/mobile-aurora.webp)](assets/screenshots/mobile-aurora.webp) | [![星夜深蓝主题的手机工作台](assets/screenshots/mobile-midnight.webp)](assets/screenshots/mobile-midnight.webp) |
 
 从左到右，第一行是会话列表、交互星图和操作审批，第二行是 Markdown 预览、Git 差异和终端，第三行是模型选择、用量统计和外观设置。
 
