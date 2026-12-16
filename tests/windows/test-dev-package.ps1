@@ -27,8 +27,21 @@ if (-not $InstallerOnly) {
 function Check([bool]$ok, [string]$why) {
     if (-not $ok) { throw $why }
 }
-function Execute([string]$file, [string]$args) {
-    return (Start-Process -PassThru -Wait -FilePath $file -ArgumentList $args).ExitCode
+function Execute([string]$file, [string]$arguments) {
+    $name = Split-Path -Leaf $file
+    Write-Host "Run $name $arguments"
+    if ($name -eq "uninstall.exe") {
+        # Let normal NSIS uninstaller staging and its child complete together.
+        $process = Start-Process -PassThru -Wait -FilePath $file -ArgumentList $arguments
+    } else {
+        $process = Start-Process -PassThru -FilePath $file -ArgumentList $arguments
+        if (-not $process.WaitForExit(30000)) {
+            $process.Kill()
+            throw "$name did not return within 30 seconds: $arguments"
+        }
+    }
+    Write-Host "Exit $($process.ExitCode)"
+    return $process.ExitCode
 }
 
 $work = Join-Path $env:RUNNER_TEMP ("RCode-DEV fixture " + [guid]::NewGuid())

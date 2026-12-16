@@ -20,6 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the real DEV NSIS script with a fixture application
+        timeout-minutes: 4
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and
@@ -55,21 +56,34 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (-not (Test-Path -LiteralPath $vswhere)) { throw "Visual Studio Installer not found" }
-          $version = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion |
-            Select-Object -First 1
-          if ($LASTEXITCODE -ne 0 -or -not $version) { throw "Visual Studio x64 C toolchain not found" }
-          $generator = switch -Regex ($version) {
-            '^18\.' { "Visual Studio 18 2026"; break }
-            '^17\.' { "Visual Studio 17 2022"; break }
-            default { throw "Unsupported Visual Studio version: $version" }
+          $vsRoot = if (Test-Path -LiteralPath $vswhere) {
+            & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+              Select-Object -First 1
           }
-          Write-Host "Visual Studio $version, generator $generator"
-          tools/package-windows.ps1 -Generator $generator -BuildTests
+          if (-not $vsRoot) {
+            $vsRoot = @(
+              "$env:ProgramFiles\Microsoft Visual Studio\2022\Enterprise",
+              "$env:ProgramFiles\Microsoft Visual Studio\18\Enterprise"
+            ) | Where-Object { Test-Path -LiteralPath "$_\Common7\Tools\VsDevCmd.bat" } | Select-Object -First 1
+          }
+          if (-not $vsRoot) { throw "The hosted image has no discoverable Visual Studio x64 developer command" }
+          $dev = Join-Path $vsRoot "Common7\Tools\VsDevCmd.bat"
+          $envCmd = Join-Path $env:RUNNER_TEMP "rcode-vs-env.cmd"
+          @('@echo off', ('call "' + $dev + '" -arch=x64 -host_arch=x64 -no_logo'), 'if errorlevel 1 exit /b 1', 'set') |
+            Set-Content -LiteralPath $envCmd -Encoding ascii
+          $devVars = & cmd.exe /d /c $envCmd
+          if ($LASTEXITCODE -ne 0) { throw "Visual Studio x64 developer environment failed ($LASTEXITCODE)" }
+          foreach ($var in $devVars) {
+            if ($var -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+            }
+          }
+          Get-Command -Name cl.exe, link.exe, ninja.exe -ErrorAction Stop | Select-Object Name, Source
+          tools/package-windows.ps1 -Generator Ninja -BuildTests
       - name: Run Windows x64 unit tests
         shell: pwsh
         run: |
-          build-dev/windows-x64-msvc/Release/ycode_unit.exe
+          build-dev/windows-x64-msvc/ycode_unit.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check installation, rejection and preservation in an ephemeral user
         shell: pwsh
