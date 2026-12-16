@@ -2,10 +2,8 @@ package main
 
 import (
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode"
 )
 
@@ -21,7 +19,7 @@ func invalidAttachment(a messageAttachment) bool {
 
 // 仅允许用户明确附加的文件。应用内部只有粘贴和上传目录能作为附件来源。
 func (g *gateway) attachmentAllowed(path string) bool {
-	if !isolated(path) || filepath.Clean(path) != path {
+	if !isolated(path) || filepath.ToSlash(filepath.Clean(path)) != filepath.ToSlash(path) {
 		return false
 	}
 	resolved, err := filepath.EvalSymlinks(path)
@@ -29,9 +27,10 @@ func (g *gateway) attachmentAllowed(path string) bool {
 		return false
 	}
 	if rel, err := filepath.Rel(g.dir, resolved); err == nil && filepath.IsLocal(rel) {
-		return strings.HasPrefix(rel, "attachments/") || strings.HasPrefix(rel, "attach/") || strings.HasPrefix(rel, "remote/files/")
+		relative := filepath.ToSlash(rel)
+		return strings.HasPrefix(relative, "attachments/") || strings.HasPrefix(relative, "attach/") || strings.HasPrefix(relative, "remote/files/")
 	}
-	return allowedPath(strings.TrimPrefix(resolved, "/"))
+	return allowedPath(strings.TrimPrefix(filepath.ToSlash(resolved[len(filepath.VolumeName(resolved)):]), "/"))
 }
 
 // 只用主机从原消息查出的附件路径。读取后再次核对，防止期间撤权或回退会话。
@@ -55,7 +54,7 @@ func (g *gateway) messageFile(w http.ResponseWriter, r *http.Request, c *core, o
 		reject(w, 403, "无法访问这条消息的附件")
 		return
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openAttachment(path)
 	if err != nil {
 		reject(w, 404, "附件不可用")
 		return

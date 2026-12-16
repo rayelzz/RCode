@@ -9,9 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -168,15 +166,9 @@ func manage(dir, mode string, noOpen bool) error {
 	s := server(m)
 	s.WriteTimeout = 180 * time.Second
 	if !noOpen {
-		opener := "xdg-open"
-		if runtime.GOOS == "darwin" {
-			opener = "/usr/bin/open"
-		}
-		c := exec.Command(opener, link)
-		if e = c.Start(); e != nil {
+		if e = openBrowser(link); e != nil {
 			return e
 		}
-		c.Process.Release()
 	} else {
 		fmt.Println(link)
 	}

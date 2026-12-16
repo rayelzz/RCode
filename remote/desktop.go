@@ -55,7 +55,7 @@ func contact(dir, env, op, path string) (windowState, error) {
 	if !validID(env) {
 		return state, errIdentity
 	}
-	conn, e := net.DialTimeout("unix", controller(windowDir(dir, env)), time.Second)
+	conn, e := dialLocal(controller(windowDir(dir, env)), time.Second)
 	if e != nil {
 		return state, e
 	}
@@ -69,25 +69,6 @@ func contact(dir, env, op, path string) (windowState, error) {
 		e = errors.New(state.Error)
 	}
 	return state, e
-}
-
-func localListen(name string) (net.Listener, error) {
-	if e := os.MkdirAll(filepath.Dir(name), 0700); e != nil {
-		return nil, e
-	}
-	if st, e := os.Lstat(name); e == nil {
-		if st.Mode()&os.ModeSocket == 0 {
-			return nil, errors.New("本地端点被占用")
-		}
-		if err := os.Remove(name); err != nil {
-			return nil, err
-		}
-	}
-	l, e := net.Listen("unix", name)
-	if e == nil {
-		e = os.Chmod(name, 0600)
-	}
-	return l, e
 }
 
 func (w *window) manage(l net.Listener) {
@@ -582,20 +563,6 @@ func recent(dir string) error {
 	}
 	return saveJSON(private(dir, "recent.json"), list[:min(8, len(list))])
 }
-func desktopExe() (string, error) {
-	relative := filepath.Join(product.name+".app", "Contents", "MacOS", product.name)
-	for _, exe := range []string{os.Getenv("RCODE_DESKTOP_EXE"), sibling("../" + relative), filepath.Join("/Applications", relative)} {
-		if !filepath.IsAbs(exe) || !strings.HasSuffix(exe, "/"+relative) {
-			continue
-		}
-		actual, err := filepath.EvalSymlinks(exe)
-		if err == nil && strings.HasSuffix(actual, "/"+relative) {
-			return actual, nil
-		}
-	}
-	return "", errors.New("未找到配套的 " + product.name + " 应用")
-}
-
 func launchWindow(dir, id, project string) error {
 	r, e := loadRoute(dir, id)
 	if e != nil {

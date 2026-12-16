@@ -27,7 +27,11 @@ for arch in arm64 amd64; do
         ./rcode-host --version'
 done
 version=$(tools/version.sh)
-(cd remote && go run ./release -channel "$channel" -version "$version" -build "$out" -out "$dest")
+if [[ "$channel" == dev && -n "${RCODE_WINDOWS_TRUST_OUT:-}" ]]; then
+    (cd remote && go run ./release -channel "$channel" -version "$version" -build "$out" -out "$dest" -windows-client-dir "$RCODE_WINDOWS_TRUST_OUT")
+else
+    (cd remote && go run ./release -channel "$channel" -version "$version" -build "$out" -out "$dest")
+fi
 codesign --verify --strict "$dest/rcode-host"
 codesign --verify --strict "$dest/rcode-remote"
 cp remote/README.md "$dest/使用说明.md"

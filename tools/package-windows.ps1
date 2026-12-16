@@ -24,7 +24,7 @@ function Run([string]$exe, [string[]]$argv) {
 }
 
 # ---- build ----
-$cfg = @("-S", $Root, "-B", $B, "-DRCODE_CHANNEL=$Channel")
+$cfg = @("-S", $Root, "-B", $B, "-DRCODE_CHANNEL=$Channel", "-DRCODE_FETCH_WEBVIEW2=ON", "-DRCODE_BUILD_WINDOWS_REMOTE=ON")
 if ($Generator) { $cfg += @("-G", $Generator) }
 if (-not $Generator -or $Generator -like "Visual Studio*") { $cfg += @("-A", "x64") } else { $cfg += "-DCMAKE_BUILD_TYPE=Release" }
 Run "cmake" $cfg

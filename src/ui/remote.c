@@ -21,6 +21,17 @@ static char *local_dir(void) {
 void ui_remote_open(const char *mode) {
     char *data = local_dir(), *app = yc_self_exe(), *path = NULL;
     const char *helper = NULL;
+#ifdef _WIN32
+    if (app) {
+        yc_path_fwd(app);
+        char *slash = strrchr(app,'/');
+        if (slash) {
+            *slash=0;
+            path=yc_printf("%s/rcode-remote.exe",app);
+            helper=path;
+        }
+    }
+#else
     if (app) {
         char *p = strstr(app, "/" RCODE_APP_NAME ".app/Contents/MacOS/");
         if (p) {
@@ -29,12 +40,15 @@ void ui_remote_open(const char *mode) {
             helper = path;
         }
     }
+#endif
     bool ok = helper && yc_spawn_detached(helper,mode,data,NULL,NULL);
+#ifndef _WIN32
     if (!ok) {
         char *bin = yc_printf("%s/remote/bin/rcode-remote",data);
         ok = yc_spawn_detached(bin,mode,data,NULL,NULL);
         free(bin);
     }
+#endif
     if (!ok) { yc_replace(&M.toast_text,TR(remote_missing)); M.toast_tone = 2; }
     free(app);
     free(path);

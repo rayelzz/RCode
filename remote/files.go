@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -55,7 +54,7 @@ func allowedPath(rel string) bool {
 	if rel == "." {
 		return true
 	}
-	if len(rel) > 4096 || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || strings.ContainsAny(rel, "\r\n\\\x00") {
+	if len(rel) > 4096 || !filepath.IsLocal(rel) || filepath.ToSlash(filepath.Clean(rel)) != rel || strings.ContainsAny(rel, "\r\n\\\x00") {
 		return false
 	}
 	for _, part := range strings.Split(rel, "/") {
@@ -77,6 +76,16 @@ func (g *gateway) pathOf(s msg, root int64, fileID string) (string, bool) {
 	rel := string(b[32:])
 	return rel, allowedPath(rel) && hmac.Equal([]byte(fileID), []byte(g.fileID(s, root, rel)))
 }
+func projectRootAllowed(base, data string) bool {
+	if !filepath.IsAbs(base) || base == filepath.Dir(base) || sameHostPath(base, home()) {
+		return false
+	}
+	if rel, err := filepath.Rel(data, base); err == nil && filepath.IsLocal(rel) {
+		return false
+	}
+	return !sameHostPath(base, data)
+}
+
 func authorizedRoot(c *core, root int64, thread ...int64) (msg, bool) {
 	var target uint64
 	if len(thread) > 0 {
@@ -121,7 +130,7 @@ func (g *gateway) workspace(w http.ResponseWriter, r *http.Request, c *core, op 
 		return
 	}
 	base, err := filepath.EvalSymlinks(grant.S2)
-	if err != nil || base == "/" || base == home() || base == g.dir || strings.HasPrefix(base, g.dir+"/remote/") {
+	if err != nil || !projectRootAllowed(base, g.dir) {
 		reject(w, 403, "请选择独立的项目目录")
 		return
 	}
@@ -143,7 +152,7 @@ func (g *gateway) workspace(w http.ResponseWriter, r *http.Request, c *core, op 
 	var result object
 	switch parts[2] {
 	case "files":
-		f, e := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		f, e := root.OpenFile(rel, readFlags, 0)
 		if e != nil {
 			reject(w, 404, "文件不可用")
 			return
@@ -168,7 +177,7 @@ func (g *gateway) workspace(w http.ResponseWriter, r *http.Request, c *core, op 
 			})
 			entries := []object{}
 			for _, entry := range children[:min(len(children), 3000)] {
-				child := filepath.Join(rel, entry.Name())
+				child := filepath.ToSlash(filepath.Join(rel, entry.Name()))
 				if !allowedPath(child) || !entry.IsDir() && !entry.Type().IsRegular() {
 					continue
 				}
@@ -331,7 +340,7 @@ func diff(ctx context.Context, dir string, root *os.Root, rel string, ignoreWhit
 	if e != nil && len(b.Bytes()) != 0 {
 		return "", e
 	}
-	f, e := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, e := root.OpenFile(rel, readFlags, 0)
 	if e != nil {
 		return "", e
 	}

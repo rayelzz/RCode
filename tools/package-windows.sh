@@ -50,7 +50,7 @@ JOBS=$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null ||
 # ---- build ----
 cmake -S "$ROOT" -B "$B" \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/packaging/windows/mingw-x64.cmake" \
-    -DCMAKE_BUILD_TYPE=Release -DRCODE_CHANNEL="$CHANNEL" >/dev/null
+    -DCMAKE_BUILD_TYPE=Release -DRCODE_CHANNEL="$CHANNEL" -DRCODE_FETCH_WEBVIEW2=ON -DRCODE_BUILD_WINDOWS_REMOTE=ON >/dev/null
 cmake --build "$B" -j"$JOBS" --target ycode
 IDENTITY="$B/rcode-windows-identity.nsh"
 STEM=$(sed -n 's/^!define PRODUCT_STEM "\([^"]*\)".*/\1/p' "$IDENTITY")

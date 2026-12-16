@@ -376,7 +376,7 @@ func server(handler http.Handler) *http.Server {
 
 func gatewayControl(dir string) string { return strings.TrimSuffix(endpoint(dir), ".sock") + ".web" }
 func gatewayCommand(dir, op string) (string, error) {
-	c, e := net.DialTimeout("unix", gatewayControl(dir), time.Second)
+	c, e := dialLocal(gatewayControl(dir), time.Second)
 	if e != nil {
 		return "", e
 	}

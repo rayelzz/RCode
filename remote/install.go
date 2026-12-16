@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 )
 
 type artifact struct {
@@ -103,20 +102,6 @@ tar -xzf "$tmp/package.tgz" -C "$tmp/bin" || bad
 	return e
 }
 
-func lock(path string) (*os.File, error) {
-	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-		return nil, e
-	}
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0600)
-	if e != nil {
-		return nil, e
-	}
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-		f.Close()
-		return nil, e
-	}
-	return f, nil
-}
 func point(dir, name, target string) error {
 	temp := filepath.Join(dir, ".link-"+random(8))
 	if e := os.Symlink(target, temp); e != nil {

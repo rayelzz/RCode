@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -26,6 +25,13 @@ func run(args []string) error {
 	dir := dataDir()
 	if err := checkChannel(dir); err != nil {
 		return err
+	}
+	gate, err := workbenchLease()
+	if err != nil {
+		return err
+	}
+	if gate != nil {
+		defer gate.Close()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -116,7 +122,7 @@ func run(args []string) error {
 	}
 }
 func main() {
-	syscall.Umask(0077)
+	secureProcess()
 	if e := run(os.Args[1:]); e != nil && e != io.EOF {
 		if errors.Is(e, incompatible) {
 			fmt.Fprintln(os.Stderr, "RCODE_INCOMPATIBLE")

@@ -337,6 +337,13 @@ static void on_connection(uv_stream_t *srv, int status) {
     if (uv_accept(srv, (uv_stream_t *)&c->pipe) != 0) { uv_close((uv_handle_t *)&c->pipe, on_closed); return; }
     c->next = conns;
     conns = c;
+#ifdef _WIN32
+    uv_os_fd_t pipe;
+    if (uv_fileno((uv_handle_t *)&c->pipe,&pipe)!=0 || !yc_pipe_client_is_user(pipe)) {
+        close_conn(c);
+        return;
+    }
+#endif
     uv_read_start((uv_stream_t *)&c->pipe, on_alloc, on_read);
 }
 

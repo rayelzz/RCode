@@ -199,3 +199,4 @@ id_ed25519*
 !/.github/workflows/windows-dev-port.yml
 !/docs/
 !/docs/windows-dev-port.md
+!/tests/windows/test-workbench.ps1
