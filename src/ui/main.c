@@ -131,7 +131,13 @@ static bool another_window(const char *arg) {
 }
 
 int main(int argc, char **argv) {
+#if defined(_WIN32) && !defined(RCODE_RELEASE)
+    if (argc == 2 && !strcmp(argv[1],"--windows-forget-dev-profile")) return yc_windows_forget_profile();
+#endif
     if (!yc_channel_init()) return 2;
+#ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1],"--windows-check-channel")) return 0;
+#endif
 #if defined(__APPLE__) || defined(__linux__)
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--html-preview"))
         return yc_html_preview(atoi(argv[2]), argv[3], argc == 5 ? argv[4] : NULL);

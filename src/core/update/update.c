@@ -293,6 +293,12 @@ static void check_after(void *u, bool ran) {
 }
 
 static void check_start(bool asked) {
+#if defined(_WIN32) && !defined(RCODE_RELEASE)
+    /* The first Windows DEV uses manual upgrades only; no configuration from
+     * another channel or legacy self-test may turn the updater on. */
+    if (asked) { U.state = UPD_FAILED; set_error(YC_T("core-rcode-update-off"), NULL); invalidate(); }
+    return;
+#endif
 #ifdef RCODE_RELEASE
     const char *url = getenv("RCODE_UPDATE_URL"), *pub = getenv("RCODE_UPDATE_PUBKEY");
 #else

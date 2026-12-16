@@ -190,3 +190,12 @@ id_ed25519*
 !/assets/screenshots/mobile-light.webp
 !/assets/screenshots/mobile-black.webp
 !/assets/screenshots/mobile-midnight.webp
+
+# Windows DEV port tooling, not locally built or installed files.
+!/packaging/windows/identity.nsh.in
+!/tests/windows/test-dev-package.ps1
+!/.github/
+!/.github/workflows/
+!/.github/workflows/windows-dev-port.yml
+!/docs/
+!/docs/windows-dev-port.md

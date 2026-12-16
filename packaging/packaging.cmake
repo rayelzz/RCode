@@ -8,7 +8,9 @@
 # their own (headers, static libraries, CMake files) that must not end up in a package.
 
 # 保留内部 ycode 构建目标。发行包用独立可执行文件名，允许与原应用并存。
-if(NOT APPLE)
+if(WIN32)
+    set_target_properties(ycode PROPERTIES OUTPUT_NAME "${RCODE_WIN_STEM}")
+elseif(NOT APPLE)
     set_target_properties(ycode PROPERTIES OUTPUT_NAME_RELEASE rcode)
 endif()
 
@@ -24,6 +26,7 @@ else()
 endif()
 
 if(WIN32)
+    configure_file(packaging/windows/identity.nsh.in rcode-windows-identity.nsh @ONLY)
     # one folder: rcode.exe, the C runtime next to it (app-local, no VC++ redistributable to install), the license files
     install(TARGETS ycode RUNTIME DESTINATION . COMPONENT ycode)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
