@@ -1,0 +1,60 @@
+name: Windows DEV port (x64)
+on:
+  push:
+    branches: [windows-dev-port]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-dev-port-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msvc:
+    if: github.ref_name == 'windows-dev-port'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      RCODE_CHANNEL: dev
+    steps:
+      - name: Check out only the tested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and
+              -not (Test-Path "$env:ProgramFiles\NSIS\makensis.exe") -and
+              -not (Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Build and package Windows DEV
+        shell: pwsh
+        run: tools/package-windows.ps1 -Generator "Visual Studio 17 2022" -BuildTests
+      - name: Run Windows x64 unit tests
+        shell: pwsh
+        run: |
+          build-dev/windows-x64-msvc/Release/ycode_unit.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check installation, rejection and preservation in an ephemeral user
+        shell: pwsh
+        run: tests/windows/test-dev-package.ps1 -BuildDir build-dev/windows-x64-msvc
+      - name: Create checksums
+        shell: pwsh
+        run: |
+          $out = "build-dev/windows-x64-msvc"
+          $files = Get-ChildItem "$out/rcode-dev-*-windows-x64*" -File
+          if ($files.Count -ne 2) { throw "Expected the DEV installer and ZIP" }
+          $files | ForEach-Object { "{0} *{1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name } |
+            Set-Content -Encoding ascii "$out/SHA256SUMS"
+      - name: Keep CI binaries and checksums (not a release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RCode-DEV-Windows-x64-CI
+          path: |
+            build-dev/windows-x64-msvc/rcode-dev-*-windows-x64-setup.exe
+            build-dev/windows-x64-msvc/rcode-dev-*-windows-x64.zip
+            build-dev/windows-x64-msvc/SHA256SUMS
+          if-no-files-found: error
