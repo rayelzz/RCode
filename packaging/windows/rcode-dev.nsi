@@ -37,8 +37,19 @@ VIAddVersionKey "LegalCopyright" "See NOTICE.txt"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString WrongPath ${LANG_ENGLISH} "RCode DEV will not modify an existing, redirected, or unrecognized installation folder."
-LangString WrongPath ${LANG_SIMPCHINESE} "RCode DEV 不会修改未知、重定向或不匹配的安装目录。"
+Var PathReason
+LangString WrongPath ${LANG_ENGLISH} "RCode DEV did not modify the installation folder: $PathReason"
+LangString WrongPath ${LANG_SIMPCHINESE} "RCode DEV 未修改安装目录：$PathReason"
+LangString PathFixed ${LANG_ENGLISH} "the destination is not the fixed per-user DEV folder (P1)"
+LangString PathFixed ${LANG_SIMPCHINESE} "目标不是当前用户的固定 DEV 目录（P1）"
+LangString PathUnsupported ${LANG_ENGLISH} "the drive path is unsupported (P2)"
+LangString PathUnsupported ${LANG_SIMPCHINESE} "不支持此驱动器路径（P2）"
+LangString PathRedirect ${LANG_ENGLISH} "a file or folder is redirected (P3)"
+LangString PathRedirect ${LANG_SIMPCHINESE} "文件或目录存在重定向（P3）"
+LangString PathUnreadable ${LANG_ENGLISH} "a component is inaccessible or is not a folder (P4)"
+LangString PathUnreadable ${LANG_SIMPCHINESE} "路径无法访问，或其中一项不是目录（P4）"
+LangString PathUnowned ${LANG_ENGLISH} "the existing folder does not have a matching DEV installation marker (P5)"
+LangString PathUnowned ${LANG_SIMPCHINESE} "已有目录没有匹配的 DEV 安装标记（P5）"
 LangString InUse ${LANG_ENGLISH} "Quit all RCode DEV windows, the tray and any unpacked DEV copy, then try again. No app was stopped."
 LangString InUse ${LANG_SIMPCHINESE} "请完全退出 RCode DEV、托盘和正在运行的免安装 DEV，再试一次。安装器不会关闭程序。"
 LangString StageFailed ${LANG_ENGLISH} "The new files could not be installed. The previous folder was left in place or retained beside it."
@@ -57,34 +68,63 @@ Var Saved
 Var KeepShortcut
 Var EraseData
 
-; Validate existing ancestors before operating on the fixed install name. NSIS
-; shell variables (not a configurable directory or an env override) supply it.
-!macro CHECK_ANCESTORS PATH FAILURE
+; Compare only the fixed per-user path supplied by NSIS shell variables. Walk
+; the exact same absolute drive path up to its root; a bare C: is drive-relative.
+; Read the Win32 error in the same System call, before the plug-in can change it.
+; An absent component is safe on first install; a junction, another Win32
+; error, or a non-directory ancestor is still a hard stop.
+!macro CHECK_ANCESTORS PATH LEAF_CAN_BE_FILE FAILURE
   StrCpy $0 "${PATH}"
-  ${DoWhile} $0 != ""
-    System::Call 'kernel32::GetFileAttributesW(w r0)i.r1'
-    ${If} $1 != -1
-      IntOp $2 $1 & 0x400
-      ${If} $2 != 0
+  StrCpy $3 "$0" 3
+  StrCpy $2 "$3" 2 1
+  ${If} $2 != ":\"
+    StrCpy $PathReason "$(PathUnsupported)"
+    Goto ${FAILURE}
+  ${EndIf}
+  StrCpy $4 "${LEAF_CAN_BE_FILE}"
+  ${Do}
+    System::Call 'kernel32::GetFileAttributesW(w r0)i.r1 ?e'
+    Pop $2
+    ${If} $1 == -1
+      ${If} $0 == $3
+        StrCpy $PathReason "$(PathUnreadable)"
+        Goto ${FAILURE}
+      ${EndIf}
+      ${If} $2 != 2
+      ${AndIf} $2 != 3
+        StrCpy $PathReason "$(PathUnreadable)"
         Goto ${FAILURE}
       ${EndIf}
     ${Else}
-      System::Call 'kernel32::GetLastError()i.r2'
-      ${If} $2 != 2
-      ${AndIf} $2 != 3
+      IntOp $2 $1 & 0x400
+      ${If} $2 != 0
+        StrCpy $PathReason "$(PathRedirect)"
+        Goto ${FAILURE}
+      ${EndIf}
+      IntOp $2 $1 & 0x10
+      ${If} $2 == 0
+      ${AndIf} $4 == 0
+        StrCpy $PathReason "$(PathUnreadable)"
         Goto ${FAILURE}
       ${EndIf}
     ${EndIf}
-    ${GetParent} "$0" $1
-    ${If} $0 == $1
+    ${If} $0 == $3
       ${ExitDo}
     ${EndIf}
-    StrCpy $0 "$1"
+    StrCpy $4 "0"
+    ${GetParent} "$0" $1
+    StrLen $2 "$1"
+    ${If} $2 < 3
+      StrCpy $0 "$3"
+    ${Else}
+      StrCpy $0 "$1"
+    ${EndIf}
   ${Loop}
 !macroend
 
 !macro CHECK_MARKER PATH FAILURE
-  !insertmacro CHECK_ANCESTORS "${PATH}\.rcode-product" ${FAILURE}
+  !insertmacro CHECK_ANCESTORS "${PATH}\.rcode-product" 1 ${FAILURE}
+  StrCpy $PathReason "$(PathUnowned)"
   ClearErrors
   FileOpen $0 "${PATH}\.rcode-product" r
   IfErrors ${FAILURE}
@@ -98,7 +138,7 @@ Var EraseData
 ; exclusive lock until installer/uninstaller completion. Never taskkill.
 !macro TAKE_LEASE P
 Function ${P}TakeLease
-  !insertmacro CHECK_ANCESTORS "$LOCALAPPDATA\${PRODUCT_STEM}.maintenance.lock" busy
+  !insertmacro CHECK_ANCESTORS "$LOCALAPPDATA\${PRODUCT_STEM}.maintenance.lock" 1 busy
   System::Call 'kernel32::CreateFileW(w "$LOCALAPPDATA\${PRODUCT_STEM}.maintenance.lock", i 0xc0000000, i 3, p 0, i 4, i 0x200080, p 0) p.r0'
   StrCpy $Lease $0
   ${If} $Lease == -1
@@ -126,9 +166,10 @@ FunctionEnd
 Function .onInit
   SetShellVarContext current
   ${If} $INSTDIR != "$LOCALAPPDATA\Programs\${PRODUCT_FOLDER}"
+    StrCpy $PathReason "$(PathFixed)"
     Goto wrong
   ${EndIf}
-  !insertmacro CHECK_ANCESTORS "$INSTDIR" wrong
+  !insertmacro CHECK_ANCESTORS "$INSTDIR" 0 wrong
   Call TakeLease
   System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR")i.r0'
   ${If} $0 != -1
@@ -148,8 +189,10 @@ Section "${PRODUCT_NAME}" SecApp
   StrCpy $KeepShortcut "0"
   IfFileExists "$DESKTOP\${PRODUCT_NAME}.lnk" 0 +2
     StrCpy $KeepShortcut "1"
+  !insertmacro CHECK_ANCESTORS "$Target" 0 failed
   ClearErrors
   CreateDirectory "$LOCALAPPDATA\Programs"
+  IfErrors failed
   GetTempFileName $Stage "$LOCALAPPDATA\Programs"
   IfErrors failed
   Delete "$Stage"
@@ -217,6 +260,7 @@ FunctionEnd
 Function un.onInit
   SetShellVarContext current
   ${If} $INSTDIR != "$LOCALAPPDATA\Programs\${PRODUCT_FOLDER}"
+    StrCpy $PathReason "$(PathFixed)"
     Goto wrong
   ${EndIf}
   !insertmacro CHECK_MARKER "$INSTDIR" wrong

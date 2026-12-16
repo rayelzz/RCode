@@ -39,7 +39,33 @@ Copy-Item "$env:SystemRoot\System32\ping.exe" $stableImage
 $stable = Start-Process -PassThru -FilePath $stableImage -ArgumentList "-t 127.0.0.1" -WindowStyle Hidden
 try {
     Check ((Execute $setup "/S /D=$stableInstall") -eq 6) "Installer accepted a stable install location"
-    Check ((Execute $setup "/S") -eq 0) "Clean install failed"
+    # A valid fresh install must not require the DEV directory or a marker.
+    # A deliberately unowned path must be rejected, never cleaned or changed.
+    New-Item -ItemType Directory -Path $install | Out-Null
+    Set-Content -LiteralPath "$install\sentinel.txt" -Value "unowned files remain"
+    Check ((Execute $setup "/S") -eq 6) "Installer accepted an unowned directory"
+    Check ((Get-Content -LiteralPath "$install\sentinel.txt") -eq "unowned files remain") "Unowned files changed"
+    Check (-not (Test-Path -LiteralPath "$install\rcode-dev.exe")) "Installer wrote files into the unowned directory"
+    Remove-Item -LiteralPath "$install\sentinel.txt"
+    Remove-Item -LiteralPath $install
+
+    Set-Content -LiteralPath $install -Value "ordinary file remains"
+    Check ((Execute $setup "/S") -eq 6) "Installer accepted an ordinary file as its directory"
+    Check ((Get-Content -LiteralPath $install) -eq "ordinary file remains") "Ordinary file changed"
+    Remove-Item -LiteralPath $install
+
+    New-Item -ItemType Junction -Path $install -Target $stableInstall | Out-Null
+    try {
+        Check ((Execute $setup "/S") -eq 6) "Installer accepted a redirected target"
+        Check ((Get-Content -LiteralPath "$stableInstall\sentinel.txt") -eq "stable files remain") "Junction target changed"
+        Check (-not (Test-Path -LiteralPath "$stableInstall\rcode-dev.exe")) "Installer followed the install junction"
+    } finally {
+        # Delete the junction only, not the directory it points to.
+        [System.IO.Directory]::Delete($install)
+    }
+
+    Check (-not (Test-Path -LiteralPath $install)) "Fixture did not return to a clean install path"
+    Check ((Execute $setup "/S") -eq 0) "Clean install rejected an absent target"
     Check (Test-Path -LiteralPath "$install\rcode-dev.exe") "Missing DEV executable"
     Check ((Get-ItemPropertyValue "$arp\rcode-dev" DisplayName) -eq "RCode DEV") "Wrong DEV install registration"
 
