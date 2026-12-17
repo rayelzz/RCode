@@ -33,7 +33,24 @@ type hostInfo struct {
 }
 
 func (h hostInfo) compatible() bool {
-	return h.Channel == channel && h.Version == version && h.Revision == revision
+	if h.Channel != channel || h.Version != version {
+		return false
+	}
+	// A Windows client without a deployment bundle can connect to an
+	// existing host of the same product/version. Host identity and the wire
+	// version are still checked when opening a session; deployment remains
+	// locked to a pinned, signed archive set.
+	if runtime.GOOS == "windows" && channel == "dev" && revision == "" && publicKey == "" {
+		if h.Revision == "" {
+			return version == "dev"
+		}
+		if len(h.Revision) != 16 {
+			return false
+		}
+		_, e := hex.DecodeString(h.Revision)
+		return e == nil
+	}
+	return h.Revision == revision
 }
 
 func inspect(dir string, start bool) (hostInfo, error) {

@@ -1,0 +1,11 @@
+; Generated from the CMake product identity also compiled into the executable.
+!define PRODUCT_CHANNEL "@RCODE_CHANNEL@"
+!define PRODUCT_NAME "@RCODE_APP_NAME@"
+!define PRODUCT_ID "@RCODE_BUNDLE_ID@"
+!define PRODUCT_EXE "@RCODE_WIN_STEM@.exe"
+!define PRODUCT_STEM "@RCODE_WIN_STEM@"
+!define PRODUCT_FOLDER "@RCODE_WIN_FOLDER@"
+!define PRODUCT_RUN "@RCODE_WIN_RUN@"
+!define PRODUCT_PROFILE "@RCODE_HOME_NAME@"
+!define PRODUCT_VERSION "@YCODE_VERSION_FULL@"
+!define PRODUCT_NUMVERSION "@PROJECT_VERSION@"

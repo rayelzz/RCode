@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,33 +78,12 @@ func (r Route) command(ctx context.Context, server string, interactive bool) (*e
 	if server != "" {
 		a = append(a, server)
 	}
-	c := exec.CommandContext(ctx, "/usr/bin/ssh", a...)
-	if interactive && runtime.GOOS == "darwin" && os.Getenv("SSH_ASKPASS") == "" {
-		c.Env = append(os.Environ(), "SSH_ASKPASS="+executable(), "SSH_ASKPASS_REQUIRE=force", "RCODE_SSH_ASK=1", "DISPLAY=rcode")
+	c, err := sshCommand(ctx, a, interactive)
+	if err != nil {
+		return nil, err
 	}
 	c.WaitDelay = 3 * time.Second
 	return c, nil
-}
-
-func askPass(prompt string) error {
-	script := `on run argv
-        set q to item 1 of argv
-        if q contains "yes/no" or (count of argv) > 1 then
-            display dialog q buttons {"取消", "信任这台主机"} default button 1 cancel button 1 with title "RCode · SSH"
-            return "yes"
-        end if
-        set v to display dialog q default answer "" with hidden answer buttons {"取消", "连接"} default button 2 cancel button 1 with title "RCode · SSH"
-        return text returned of v
-    end run`
-	args := []string{"-e", script, "--", prompt}
-	if os.Getenv("SSH_ASKPASS_PROMPT") == "confirm" {
-		args = append(args, "confirm")
-	}
-	data, e := exec.Command("/usr/bin/osascript", args...).Output()
-	if e == nil {
-		_, e = os.Stdout.Write(data)
-	}
-	return e
 }
 
 func (r Route) run(ctx context.Context, cmd string, in io.Reader, interactive bool) ([]byte, error) {

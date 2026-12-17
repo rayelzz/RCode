@@ -131,8 +131,14 @@ static bool another_window(const char *arg) {
 }
 
 int main(int argc, char **argv) {
+#if defined(_WIN32) && !defined(RCODE_RELEASE)
+    if (argc == 2 && !strcmp(argv[1],"--windows-forget-dev-profile")) return yc_windows_forget_profile();
+#endif
     if (!yc_channel_init()) return 2;
-#if defined(__APPLE__) || defined(__linux__)
+#ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1],"--windows-check-channel")) return 0;
+#endif
+#if defined(__APPLE__) || defined(__linux__) || defined(RCODE_WEBVIEW2)
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--html-preview"))
         return yc_html_preview(atoi(argv[2]), argv[3], argc == 5 ? argv[4] : NULL);
 #endif
@@ -229,7 +235,7 @@ int main(int argc, char **argv) {
     double t_fonts = yc_now();
     term_install(cui_app_ui(app));
     yc_wake_init(cui_app_native_window(app));
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
     yc_html_view_start(cui_app_native_window(app));
 #endif
     double t_ready = yc_now();
@@ -295,7 +301,7 @@ int main(int argc, char **argv) {
         if (first && timing) fprintf(stderr, "bench: start-frame %.0f ms\nbench: start %.0f ms\n", (yc_now() - frame_t0) * 1000, (yc_now() - started) * 1000);
         first = false;
     }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
     yc_html_view_stop();
 #endif
     for (yc_msg *m = pending, *n; m; m = n) { n = m->next; yc_msg_free(m); }   /* left over at quit */

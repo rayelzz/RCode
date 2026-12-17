@@ -592,11 +592,15 @@ static int pipe_alloc_accept(uv_loop_t* loop, uv_pipe_t* handle,
 
   assert(req->pipeHandle == INVALID_HANDLE_VALUE);
 
+  /* RCode's private desktop endpoint must never accept a connection via a
+   * remote Windows named-pipe transport. Other libuv users are unchanged. */
+  DWORD local_only = wcsncmp(handle->name, L"\\\\.\\pipe\\rcode-", 15) == 0 ?
+                     PIPE_REJECT_REMOTE_CLIENTS : 0;
   req->pipeHandle =
       CreateNamedPipeW(handle->name,
                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | WRITE_DAC |
                          (firstInstance ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
-                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | local_only,
                        PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, NULL);
 
   if (req->pipeHandle == INVALID_HANDLE_VALUE) {

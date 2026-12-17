@@ -101,7 +101,7 @@ dmg: ## 生成 RCode DEV 桌面磁盘映像
 linux: ## Linux .deb, .rpm, .tar.gz in build-linux-x64 (in Docker when not on Linux; ARCH=arm64 for ARM)
 	tools/package-linux.sh $(if $(ARCH),--arch $(ARCH))
 
-windows: ## Windows NSIS installer and .zip in build-release-win (MinGW-w64 + makensis, or MSVC on Windows)
+windows: ## Windows DEV NSIS installer and ZIP in build-dev/windows-x64-* (MinGW-w64 + makensis, or MSVC on Windows)
 	tools/package-windows.sh
 
 win: windows ## Alias for windows

@@ -7,7 +7,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
 /* 仅此处读取 CUI 已计算的裁剪栈及浮层矩形，不复制布局算法。 */
 #include "cui_internal.h"
 #endif
@@ -30,7 +30,7 @@ static int measured(yyjson_val *pairs,int width) {
 }
 
 float ui_html_estimate(const ui_item *it,float width) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
     int h=it->input ? yc_html_view_height(it->input) : 0;
     if (h>0) return (float)h;
 #endif
@@ -44,7 +44,7 @@ float ui_html_estimate(const ui_item *it,float width) {
     return fminf(2000,fmaxf(80,(float)px));
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
 static yc_page_box holes[64];
 static int nholes;
 void ui_html_exclude_circle(cui_rect r) {
@@ -121,7 +121,13 @@ void ui_html_frame(cui_ctx *ui) { (void)ui; }
 #endif
 
 void ui_html_reply(cui_ctx *ui,const ui_thread *t,const ui_item *it) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
+#ifdef RCODE_WEBVIEW2
+    if (!yc_html_view_enabled(it->input)) {
+        kit_text(ui,it->text.p,.tone=KIT_TONE_MUTED,.fill=true);
+        return;
+    }
+#endif
     if (!it->input || !it->detail) return;
     yc_rkey key={RK_HTML,t->id,it->seq,it->input};
     const ui_res *r=ui_res_use(key,YC_PRIO_VISIBLE);

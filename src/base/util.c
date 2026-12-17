@@ -368,8 +368,18 @@ const char *yc_home_dir(void) {
 char *yc_data_dir(void) {
     const char *over = getenv("RCODE_DATA_DIR");   /* tests and the self test use their own directory */
     if (over && *over) return yc_path_fwd_dup(over);
+#ifdef _WIN32
+    /* Git Bash can export HOME elsewhere; the installer, the Go helper and
+     * Explorer all use the actual Windows profile for product-owned data. */
+    char profile[32768];
+    size_t n = sizeof profile;
+    if (uv_os_homedir(profile, &n) != 0) return yc_strdup("");
+    yc_path_fwd(profile);
+    return yc_printf("%s/" RCODE_HOME_NAME, profile);
+#else
     const char *home = yc_home_dir();
     return yc_printf("%s/" RCODE_HOME_NAME, home ? home : ".");
+#endif
 }
 
 double yc_now(void) {

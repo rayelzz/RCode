@@ -4,12 +4,15 @@
 #include "os/autostart.h"
 #include "os/win32.h"
 #include "base/util.h"
+#include "base/channel.h"
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-#define RUN_NAME L"rcode-tray"
+#define WIDE_I(s) L##s
+#define WIDE(s) WIDE_I(s)
+#define RUN_NAME WIDE(RCODE_WIN_RUN)
 
 bool yc_autostart_get(char **exe) {
     if (exe) *exe = NULL;

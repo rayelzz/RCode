@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds RCode for Windows (Release, x64) and packages it:
-#   build-release-win/rcode-<version>-windows-x64-setup.exe   the installer (NSIS: packaging/windows/ycode.nsi)
-#   build-release-win/rcode-<version>-windows-x64.zip         the same files, to unpack anywhere
+#   build-dev/windows-x64-mingw/rcode-dev-<version>-windows-x64-setup.exe   the installer (NSIS: packaging/windows/ycode.nsi)
+#   build-dev/windows-x64-mingw/rcode-dev-<version>-windows-x64.zip         the same files, to unpack anywhere
 #
 # On Windows (Git Bash / MSYS2) it delegates to tools/package-windows.ps1 (Visual Studio + NSIS) unless --mingw is given.
 # On macOS / Linux it cross-compiles with MinGW-w64 (packaging/windows/mingw-x64.cmake) and builds the installer with
@@ -42,15 +42,20 @@ VERSION=$("$ROOT/tools/version.sh")   # 0.3.0, or 0.3.0-beta.1 for a preview
 NUMVERSION=$("$ROOT/tools/version.sh" --number)
 [ -n "$VERSION" ] || { echo "could not read VERSION from CMakeLists.txt" >&2; exit 1; }
 
-B="$ROOT/build-release-win"
-BASE="rcode-$VERSION-windows-x64"
+CHANNEL=${RCODE_CHANNEL:-dev}
+case "$CHANNEL" in dev|release) ;; *) echo "RCODE_CHANNEL must be dev or release" >&2; exit 2 ;; esac
+B="$ROOT/build-$CHANNEL/windows-x64-mingw"
 JOBS=$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)
 
 # ---- build ----
 cmake -S "$ROOT" -B "$B" \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/packaging/windows/mingw-x64.cmake" \
-    -DCMAKE_BUILD_TYPE=Release >/dev/null
+    -DCMAKE_BUILD_TYPE=Release -DRCODE_CHANNEL="$CHANNEL" -DRCODE_FETCH_WEBVIEW2=ON -DRCODE_BUILD_WINDOWS_REMOTE=ON >/dev/null
 cmake --build "$B" -j"$JOBS" --target ycode
+IDENTITY="$B/rcode-windows-identity.nsh"
+STEM=$(sed -n 's/^!define PRODUCT_STEM "\([^"]*\)".*/\1/p' "$IDENTITY")
+case "$STEM:$CHANNEL" in rcode-dev:dev|rcode:release) ;; *) echo "unexpected staged identity" >&2; exit 2 ;; esac
+BASE="$STEM-$VERSION-windows-x64"
 
 # ---- stage: exactly what the package holds (the ycode component of packaging/packaging.cmake) ----
 STAGE="$B/stage"
@@ -59,9 +64,9 @@ cmake --install "$B" --component ycode --prefix "$STAGE" --strip >/dev/null
 
 # Verify the executable only imports standard Windows system / UCRT DLLs (no stray MinGW runtime DLLs)
 if command -v x86_64-w64-mingw32-objdump >/dev/null 2>&1; then
-    BAD_DLLS=$(x86_64-w64-mingw32-objdump -p "$STAGE/rcode.exe" | awk '/DLL Name:/ { print $3 }' | grep -iE '^(libgcc|libwinpthread|libstdc\+\+)' || true)
+    BAD_DLLS=$(x86_64-w64-mingw32-objdump -p "$STAGE/$STEM.exe" | awk '/DLL Name:/ { print $3 }' | grep -iE '^(libgcc|libwinpthread|libstdc\+\+)' || true)
     if [ -n "$BAD_DLLS" ]; then
-        echo "unexpected runtime DLL dependency in rcode.exe: $BAD_DLLS" >&2
+        echo "unexpected runtime DLL dependency in $STEM.exe: $BAD_DLLS" >&2
         exit 1
     fi
 fi
@@ -104,13 +109,16 @@ done
 # ---- the installer ----
 SETUP="$B/$BASE-setup.exe"
 rm -f "$SETUP"
+NSI="$ROOT/packaging/windows/ycode.nsi"
+[ "$CHANNEL" != dev ] || NSI="$ROOT/packaging/windows/rcode-dev.nsi"
 makensis -V2 -INPUTCHARSET UTF8 \
+    "-DIDENTITY=$IDENTITY" \
     "-DVERSION=$VERSION" \
     "-DNUMVERSION=$NUMVERSION" \
     "-DFILES=$FILES_NSH" \
     "-DUNFILES=$UNFILES_NSH" \
     "-DOUT=$SETUP" \
-    "$ROOT/packaging/windows/ycode.nsi"
+    "$NSI"
 
 # ---- the zip ----
 ZIP="$B/$BASE.zip"

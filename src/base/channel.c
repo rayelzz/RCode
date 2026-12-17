@@ -62,6 +62,27 @@ bool yc_channel_init(void) {
         fprintf(stderr, RCODE_APP_NAME " 无法使用指定的数据目录，请核对版本及目录权限。\n");
         return false;
     }
+#else
+    char *dir = yc_data_dir();
+    bool ok = *dir && yc_windows_channel_path(dir) &&
+              yc_windows_channel_path(getenv("RCODE_LOCAL_DATA")) &&
+              yc_windows_channel_path(getenv("YCODE_WORKTREES_DIR"));
+    const char *const paths[] = {
+        "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "visuals", "run",
+        "run/core.lock", "run/core.pid", "run/core.token", "remote", "remote.key",
+        "remote.sqlite", "remote.sqlite-wal", "remote.sqlite-shm", "toolbox",
+        "update", "usage.db", "usage.db-wal", "usage.db-shm", "core.log", "tmp"
+    };
+    for (size_t i = 0; ok && i < sizeof paths / sizeof *paths; i++) {
+        char *path = yc_printf("%s/%s",dir,paths[i]);
+        ok = yc_windows_channel_path(path);
+        free(path);
+    }
+    free(dir);
+    if (!ok || !yc_windows_product_running()) {
+        fputs(RCODE_APP_NAME " cannot open this data folder or is being installed.\n", stderr);
+        return false;
+    }
 #endif
     return true;
 }

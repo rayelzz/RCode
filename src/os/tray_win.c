@@ -9,6 +9,9 @@
 #include "os/tray.h"
 #include "os/win32.h"
 #include "base/util.h"
+#include "base/channel.h"
+#define WIDE_I(s) L##s
+#define WIDE(s) WIDE_I(s)
 #include <stdlib.h>
 #include <string.h>
 
@@ -162,10 +165,10 @@ bool yc_tray_init(const unsigned char *rgba, int w, int h, bool template_image, 
     wc.cbSize = sizeof wc;
     wc.lpfnWndProc = proc;
     wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"rcode-tray";
+    wc.lpszClassName = WIDE(RCODE_WIN_RUN);
     if (!RegisterClassExW(&wc)) return false;
     /* a hidden top-level window (a message-only one gets no TaskbarCreated: that is broadcast to top-level windows) */
-    win = CreateWindowExW(WS_EX_TOOLWINDOW, L"rcode-tray", L"RCode", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+    win = CreateWindowExW(WS_EX_TOOLWINDOW, WIDE(RCODE_WIN_RUN), WIDE(RCODE_APP_NAME), WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
     if (!win) return false;
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     icon = icon_for(YC_TRAY_PLAIN);

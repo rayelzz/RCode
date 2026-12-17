@@ -6,6 +6,7 @@
  * there are at most YC_SETTINGS_KEYS keys (more are refused with a log line): the client knows what
  * the keys mean and checks the values it reads. The core reads only its own keys
  * (yc_setting_bool and friends) and never the client's. */
+#include "base/channel.h"
 #include "core/core_internal.h"
 #include "core/store.h"
 #include <stdio.h>
@@ -113,7 +114,11 @@ static void apply_core_settings(void) {
     if (!yc_setting_str("worktree.location", loc, sizeof loc)) { yc_worktrees_dir_set(NULL); return; }
     const char *home = yc_home_dir();
     char *full = loc[0] == '~' && home ? yc_printf("%s%s", home, loc + 1) : yc_strdup(loc);
-    yc_worktrees_dir_set(yc_path_absolute(full) ? full : NULL);   /* (a relative one: the default) */
+    bool valid = yc_path_absolute(full);
+#ifdef _WIN32
+    valid = valid && yc_windows_channel_path(full);
+#endif
+    yc_worktrees_dir_set(valid ? full : NULL);   /* invalid paths use the default */
     free(full);
 }
 

@@ -168,7 +168,7 @@ static char *published(const char *ref) {
 }
 
 static char *measure(page_job *j) {
-#if !defined(__APPLE__) && !defined(__linux__)
+#if !defined(__APPLE__) && !defined(__linux__) && !defined(RCODE_WEBVIEW2)
     if (!j->publish) j->error="当前主机没有可用的预览引擎";
     return NULL;
 #else

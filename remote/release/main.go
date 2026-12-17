@@ -31,6 +31,7 @@ func main() {
 	channel := flag.String("channel", "dev", "工作台版本")
 	targets := flag.String("platforms", "darwin-arm64,linux-amd64,linux-arm64", "平台")
 	version := flag.String("version", "", "工作台版本号")
+	windowsClient := flag.String("windows-client-dir", "", "可选：输出匹配的 Windows DEV 部署信任资料")
 	flag.Parse()
 	if *channel != "dev" && *channel != "release" || *version == "" || filepath.Base(filepath.Clean(*root)) != "build-"+*channel {
 		log.Fatal("请通过 tools/package-macos.sh 构建匹配的工作台和主机包")
@@ -40,6 +41,9 @@ func main() {
 		if fields := strings.Split(line, "|"); len(fields) == 4 && fields[0] == *channel {
 			bundle = fields[2]
 		}
+	}
+	if *windowsClient != "" && *channel != "dev" {
+		log.Fatal("Windows 适配仅输出 DEV 资料")
 	}
 	if bundle == "" {
 		log.Fatal("缺少工作台标识")
@@ -101,7 +105,7 @@ func main() {
 	host := read(filepath.Join(*root, "host", "rcode-host"))
 	must(os.WriteFile(filepath.Join(*out, "rcode-host"), host, 0755))
 	var notices []byte
-	for _, file := range []string{"../THIRD-PARTY-LICENSES.txt", "licenses/Go.txt", "licenses/Gorilla-WebSocket.txt", "licenses/go-qrcode.txt", "web/vendor/xterm-LICENSE", "web/vendor/addon-fit-LICENSE"} {
+	for _, file := range []string{"../THIRD-PARTY-LICENSES.txt", "licenses/Go.txt", "licenses/Gorilla-WebSocket.txt", "licenses/go-qrcode.txt", "licenses/Go-Winio.txt", "licenses/Go-x-sys.txt", "web/vendor/xterm-LICENSE", "web/vendor/addon-fit-LICENSE"} {
 		notices = append(notices, []byte("\n\n"+filepath.Base(file)+"\n\n")...)
 		notices = append(notices, read(file)...)
 	}
@@ -151,5 +155,16 @@ func main() {
 	manifest, e := json.MarshalIndent(map[string]any{"version": *version, "channel": *channel, "revision": revision, "files": files}, "", "  ")
 	must(e)
 	must(os.WriteFile(filepath.Join(*out, "manifest.json"), manifest, 0644))
-	must(os.WriteFile(filepath.Join(*out, "manifest.sig"), ed25519.Sign(secret, manifest), 0644))
+	sig := ed25519.Sign(secret, manifest)
+	must(os.WriteFile(filepath.Join(*out, "manifest.sig"), sig, 0644))
+	if *windowsClient != "" {
+		must(os.MkdirAll(*windowsClient, 0755))
+		must(os.WriteFile(filepath.Join(*windowsClient, "public-key.txt"), []byte(pk), 0644))
+		must(os.WriteFile(filepath.Join(*windowsClient, "manifest.json"), manifest, 0644))
+		must(os.WriteFile(filepath.Join(*windowsClient, "manifest.sig"), sig, 0644))
+		for _, target := range targetsList {
+			name := target + ".tar.gz"
+			must(os.WriteFile(filepath.Join(*windowsClient, name), read(filepath.Join(*out, name)), 0644))
+		}
+	}
 }

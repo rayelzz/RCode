@@ -95,6 +95,30 @@ char *yc_core_endpoint(const char *data_dir) {
     return yc_printf("\\\\.\\pipe\\rcode-%016llx", (unsigned long long)h);
 }
 
+static TOKEN_USER *token_user(HANDLE process) {
+    HANDLE token;
+    if (!OpenProcessToken(process,TOKEN_QUERY,&token)) return NULL;
+    DWORD n=0;
+    GetTokenInformation(token,TokenUser,NULL,0,&n);
+    TOKEN_USER *user=n ? malloc(n) : NULL;
+    if (user && !GetTokenInformation(token,TokenUser,user,n,&n)) {free(user);user=NULL;}
+    CloseHandle(token);
+    return user;
+}
+
+bool yc_pipe_client_is_user(void *pipe) {
+    ULONG pid;
+    /* The RCode named-pipe listener rejects network clients in libuv before
+     * we check the local process and the per-profile protocol token. */
+    if (!GetNamedPipeClientProcessId((HANDLE)pipe,&pid)) return false;
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,(DWORD)pid);
+    if (!process) return false;
+    TOKEN_USER *client=token_user(process),*own=token_user(GetCurrentProcess());
+    bool same=client && own && EqualSid(client->User.Sid,own->User.Sid);
+    free(client);free(own);CloseHandle(process);
+    return same;
+}
+
 bool yc_lock_take(const char *path) {
     wchar_t *w = yc_wide(path);
     HANDLE f = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);

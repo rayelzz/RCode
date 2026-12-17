@@ -13,12 +13,10 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -184,18 +182,6 @@ func executable() string {
 	return e
 }
 func sibling(name string) string { return filepath.Join(filepath.Dir(executable()), name) }
-func endpoint(dir string) string {
-	p := dir + "/run/core.sock"
-	if len(p) < 100 {
-		return p
-	}
-	// 与 src/os/daemon_posix.c 的长路径分支相同。
-	h := uint64(1469598103934665603)
-	for _, v := range []byte(dir) {
-		h = (h ^ uint64(v)) * 1099511628211
-	}
-	return fmt.Sprintf("/tmp/%s-%d/%016x.sock", product.bundle, os.Getuid(), h)
-}
 func writePrivate(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -234,15 +220,6 @@ func loadJSON(path string, v any) error {
 }
 func private(dir string, parts ...string) string {
 	return filepath.Join(append([]string{dir, "remote"}, parts...)...)
-}
-func startDetached(dir string, path string, args ...string) error {
-	c := exec.Command(path, args...)
-	c.Env = append(os.Environ(), "RCODE_DATA_DIR="+dir)
-	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := c.Start(); err != nil {
-		return err
-	}
-	return c.Process.Release()
 }
 
 type core struct {
@@ -286,7 +263,7 @@ func connect(dir, who, token, env, origin string) (*core, error) {
 		}
 		token = strings.TrimSpace(string(b))
 	}
-	conn, err := net.DialTimeout("unix", endpoint(dir), 3*time.Second)
+	conn, err := dialLocal(endpoint(dir), 3*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +295,7 @@ func admin(dir string, start bool) (*core, error) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	if err = startDetached(dir, sibling("rcode-host"), "serve"); err != nil {
+	if err = startHost(dir); err != nil {
 		return nil, err
 	}
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {

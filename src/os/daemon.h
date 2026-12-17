@@ -32,4 +32,9 @@ bool yc_pid_kill(int64_t pid);    /* ended at once (SIGKILL, TerminateProcess): 
 bool yc_pid_runs_self(int64_t pid);   /* that process runs this one's executable (a pid read from a file may be another's since) */
 int64_t yc_self_pid(void);
 
+#ifdef _WIN32
+/* The core accepts authenticated local traffic only from the account that
+ * owns this process, independently of the random per-profile token. */
+bool yc_pipe_client_is_user(void *pipe);
+#endif
 #endif

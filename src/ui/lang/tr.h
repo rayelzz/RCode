@@ -38,9 +38,13 @@ const char *yc_tr_core(const char *s, char *out, size_t cap);
 const char *yc_tr_core_rot(const char *s);                    /* the same in a rotating buffer */
 
 #define TR(id) yc_tr(TR_##id)
-#define TR__N(...) ((int)(sizeof((yc_targ[]){ __VA_ARGS__ }) / sizeof(yc_targ)))
-#define TRF(out, cap, id, ...) yc_tr_fmt((out), (cap), TR_##id, TR__N(__VA_ARGS__), (const yc_targ[]){ __VA_ARGS__ })
-#define TRS(id, ...) yc_tr_rot(TR_##id, TR__N(__VA_ARGS__), (const yc_targ[]){ __VA_ARGS__ })
+/* Prefix a dummy to keep the compound literal nonempty even with zero caller
+ * arguments. Empty C arrays trip MSVC's code generator. The formatter never
+ * sees the dummy, and sizeof does not evaluate the caller's expressions. */
+#define TR__ARGS(...) ((const yc_targ[]){ { NULL, NULL, 0 }, __VA_ARGS__ })
+#define TR__N(...) ((int)(sizeof TR__ARGS(__VA_ARGS__) / sizeof(yc_targ)) - 1)
+#define TRF(out, cap, id, ...) yc_tr_fmt((out), (cap), TR_##id, TR__N(__VA_ARGS__), TR__ARGS(__VA_ARGS__) + 1)
+#define TRS(id, ...) yc_tr_rot(TR_##id, TR__N(__VA_ARGS__), TR__ARGS(__VA_ARGS__) + 1)
 
 /* the language in use; set it from the setting (ui/settings.c). "auto" or NULL: the system's */
 void yc_tr_set_locale(int locale);
