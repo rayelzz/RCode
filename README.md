@@ -8,6 +8,8 @@ On a Mac, you can capture an error from another app and put the text straight in
 
 [Quick start](#open-your-first-project) · [Mobile gallery](#mobile-gallery) · [Architecture](#architecture) · [Build](#build-from-source-on-macos)
 
+[Code signing policy](#code-signing-policy) · [Privacy policy](PRIVACY.md)
+
 [![RCode Workbench with threads and files on the left, the Big Dipper in the main thread, and Cassiopeia in a side chat](assets/screenshots/side-chat.en.png)](assets/screenshots/side-chat.en.png)
 
 *In the Luna demo project, the Big Dipper stays in the main thread while a side chat tries a new palette on Cassiopeia. Click a desktop screenshot for the 3440 × 1440 original.*
@@ -154,6 +156,19 @@ make dev
 Packaging and installing the full suite also require Go 1.25 or later and Docker with support for both `linux/amd64` and `linux/arm64` containers. Quit the running DEV app and its background services before updating the installation.
 
 DEV stores its data in `~/.rcode-dev/`. The release build uses `~/.rcode/`. The two builds keep separate threads, preferences, and device pairings. If you open the same project directory in both, they edit the same files.
+
+## Code signing policy
+
+RCode is applying to the [SignPath Foundation](https://signpath.org/) for Windows code signing. **The 0.1.0 Windows installer and executables are unsigned**, both DEV and stable. The signatures on the update manifests verify update information. They do not identify a Windows publisher.
+
+RCode builds on the [YCode](https://github.com/yaibest/ycode) workspace. The application covers the RCode Windows executables and installer built from this repository by [GitHub Actions](.github/workflows/desktop-release.yml). Third-party binaries such as Microsoft's WebView2 loader are excluded from the signing request.
+
+- **Maintainer, committer and reviewer** — [@rayelzz](https://github.com/rayelzz) maintains the source and build scripts and reviews external contributions.
+- **Signing approver** — [@rayelzz](https://github.com/rayelzz) will manually approve each signing request after checking the source revision, build and intended release files.
+
+If approved, releases signed through the program will carry the credit “Free code signing provided by SignPath.io, certificate by SignPath Foundation”.
+
+See the [privacy policy](PRIVACY.md) for local storage, automatic connections and third-party services.
 
 ## Acknowledgments
 

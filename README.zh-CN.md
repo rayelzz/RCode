@@ -8,6 +8,8 @@ RCode 是一款原生桌面编程工作台。你可以在同一个窗口里和 C
 
 [快速开始](#第一次打开项目) · [手机端预览](#手机端预览) · [技术架构](#技术架构) · [源码构建](#在-mac-上从源码构建)
 
+[代码签名政策（Code signing policy）](README.md#code-signing-policy) · [隐私说明](PRIVACY.md#隐私说明)
+
 [![RCode 工作台左侧是会话和文件，中间是北斗七星，右侧是侧聊里的仙后座](assets/screenshots/side-chat.zh.png)](assets/screenshots/side-chat.zh.png)
 
 *在 Luna 演示项目里，主会话保留北斗七星，侧聊用仙后座试配色。点击桌面截图查看 3440 × 1440 原图。*
@@ -154,6 +156,14 @@ make dev
 完整打包和安装还需要 Go 1.25 或更高版本，以及能运行 `linux/amd64` 和 `linux/arm64` 容器的 Docker。更新安装前，先退出正在运行的 DEV 应用和后台服务。
 
 DEV 使用 `~/.rcode-dev/`，正式版使用 `~/.rcode/`。两版分别保存会话、偏好和设备配对。用两版打开同一个项目目录时，编辑的是同一份文件。
+
+## 代码签名政策
+
+RCode 正在向 [SignPath Foundation](https://signpath.org/) 申请 Windows 代码签名。**0.1.0 正式版和 DEV 版的 Windows 安装包及可执行文件均未签名**。更新清单的签名用于校验更新信息，不能作为 Windows 发布者身份证明。
+
+申请范围为本仓库通过 [GitHub Actions](.github/workflows/desktop-release.yml) 从源码构建的 RCode Windows 程序和安装器，不包含微软 WebView2 加载器等第三方二进制文件。[@rayelzz](https://github.com/rayelzz) 负责维护、提交和审核。若获批，每次签名请求都由该维护者核对提交、构建和待发布文件后手动批准。
+
+详见 [Code signing policy](README.md#code-signing-policy) 和[隐私说明](PRIVACY.md#隐私说明)。
 
 ## 致谢
 
