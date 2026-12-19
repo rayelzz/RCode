@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ycode VERSION 0.4.0 LANGUAGES C)
+project(ycode VERSION 0.1.0 LANGUAGES C)
 option(RCODE_HOST_ONLY "只构建无界面的 RCode 远程主机" OFF)
 include(packaging/channel.cmake)
 # a preview's suffix ("beta.1": 0.3.0-beta.1), "" for a release; tools/version.sh reads both

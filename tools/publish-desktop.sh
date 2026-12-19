@@ -39,7 +39,12 @@ assets+=(SHA256SUMS)
 paths=()
 for item in "${assets[@]}"; do paths+=("dist/$item"); done
 if ! gh release view "$tag" >/dev/null 2>&1; then
-    gh release create "$tag" --target "$GITHUB_SHA" --title "RCode $tag" --generate-notes "${opts[@]}" "${paths[@]}"
+    notes=(--generate-notes)
+    if [[ -f "changelog/$VERSION.zh.md" && -f "changelog/$VERSION.en.md" ]]; then
+        { cat "changelog/$VERSION.zh.md"; printf '\n'; cat "changelog/$VERSION.en.md"; } > dist/notes.md
+        notes=(--notes-file dist/notes.md)
+    fi
+    gh release create "$tag" --target "$GITHUB_SHA" --title "RCode $tag" "${notes[@]}" "${opts[@]}" "${paths[@]}"
 fi
 # 已发布但未成功写入清单时，可以重试。绝不覆盖已发布的同名文件。
 test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"

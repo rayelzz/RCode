@@ -201,5 +201,8 @@ id_ed25519*
 !/docs/
 !/docs/windows-dev-port.md
 !/docs/desktop-updates.md
+!/changelog/
+!/changelog/0.1.0.zh.md
+!/changelog/0.1.0.en.md
 !/tests/windows/test-workbench.ps1
 !/tests/windows/test-webview.ps1

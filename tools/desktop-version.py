@@ -33,8 +33,9 @@ def main():
         path.write_text(re.sub(r'(?m)^set\(YCODE_PRERELEASE ".*"\)$', 'set(YCODE_PRERELEASE "")', text), encoding='utf-8', newline='\n')
         return
     last = version(json.loads(args.from_feed.read_text(encoding='utf-8'))['version'])
-    floor = max(baseline, last)
-    chosen = args.version or f'{floor[0]}.{floor[1]}.{floor[2]+1}'
+    # 空清单表示该渠道尚未发布，首发沿用源码版本。
+    next_version = baseline if baseline > last else (last[0], last[1], last[2] + 1)
+    chosen = args.version or '.'.join(map(str, next_version))
     if version(chosen) <= last or version(chosen) < baseline:
         raise SystemExit('版本需要高于本渠道已发布版本，且不能低于源码基线')
     print(chosen)
