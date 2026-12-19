@@ -216,7 +216,11 @@ void ui_update_about(cui_ctx *ui) {
         }
         kit_text(ui, line, .small = true);
         if (u && u->error[0] && !is(u, "checking")) kit_text(ui, u->error, .small = true, .tone = KIT_TONE_MUTED);
-        if (u && is(u, "available") && u->how[0]) kit_text(ui, managed_text(u), .small = true, .tone = KIT_TONE_MUTED);
+        if (u && is(u, "available") && u->how[0]) {
+            kit_text(ui, managed_text(u), .small = true, .tone = KIT_TONE_MUTED);
+            if (u->page[0] && kit_link(ui,"update-download-page",TR(update_download_page)))
+                ui_open_link(ui,0,NULL,0,true,u->page);
+        }
         if (label && kit_button(ui, "update-action", label, action == YC_UPDATE_CHECK ? KIT_BUTTON_NEUTRAL : KIT_BUTTON_PRIMARY, true)) {
             if (action == YC_UPDATE_APPLY) restart();
             else send(action);

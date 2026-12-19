@@ -137,6 +137,9 @@ char *yc_res_update_now(yc_rkey key, size_t *n, char **err) {
         yyjson_mut_obj_add_int(d, o, "size", U.m.file.size);
         yyjson_mut_obj_add_bool(d, o, "critical", U.m.critical);
         if (U.m.file.url[0] && !strcmp(U.m.file.kind, "notify")) yyjson_mut_obj_add_strcpy(d, o, "page", U.m.file.url);
+#ifdef _WIN32
+        else if (!yc_windows_installed() && U.m.notes_en[0]) yyjson_mut_obj_add_strcpy(d,o,"page",U.m.notes_en);
+#endif
     }
     yyjson_mut_doc_set_root(d, o);
     char *json = yyjson_mut_write(d, 0, n);
@@ -280,6 +283,10 @@ static void check_after(void *u, bool ran) {
 
 static void check_start(bool asked) {
     const char *url=RCODE_FEED_URL, *pub=RCODE_FEED_KEY;
+#ifdef RCODE_HOST_ONLY
+    /* 无界面主机由配套组件管理。 */
+    return;
+#endif
     if (getenv("YCODE_SELFTEST")) {
         if (!getenv("YCODE_SELFTEST_UPDATE")) return;
 #ifndef RCODE_RELEASE
@@ -289,9 +296,6 @@ static void check_start(bool asked) {
         return;
 #endif
     }
-#ifdef _WIN32
-    if (!yc_windows_installed()) url=NULL;
-#endif
     if (!url || strncmp(url,"https://",8) || !pub || !*pub) {
         if (asked) { U.state = UPD_FAILED; set_error(YC_T("core-rcode-update-off"), NULL); invalidate(); }
         return;

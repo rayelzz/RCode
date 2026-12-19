@@ -7,15 +7,18 @@ case "$RCODE_CHANNEL" in
     *) exit 2 ;;
 esac
 case "$MODE:$RCODE_CHANNEL" in verify:dev|dev:dev|release:release) ;; *) exit 2 ;; esac
-[[ "$GITHUB_REPOSITORY" == rayelzz/RCode && "$GITHUB_REF" == refs/heads/main ]]
-[[ "$(python3 tools/desktop-version.py --version "$VERSION" --from-feed "feed/$feed.json")" == "$VERSION" ]]
+if [[ "$GITHUB_REPOSITORY" != rayelzz/RCode || "$GITHUB_REF" != refs/heads/main ]]; then exit 2; fi
+resolved=$(python3 tools/desktop-version.py --version "$VERSION" --from-feed "feed/$feed.json")
+test "$resolved" = "$VERSION"
 public=$(awk -v key="$key" '$2 == key {gsub(/"/,"",$3); print $3}' src/core/update/source.h)
 test -n "$public"
 manifest="$feed.json"
 minisign -Vq -P "$public" -m "feed/$manifest"
 base="$stem-$VERSION"
 assets=("$base-macos-arm64.zip" "$base-windows-x64-setup.exe" "$base-windows-x64.zip" "$base-linux-x64.tar.gz" "$base-linux-arm64.tar.gz")
-for item in "${assets[@]}"; do [[ -f "dist/$item" && -s "dist/$item" && ! -L "dist/$item" ]]; done
+for item in "${assets[@]}"; do
+    if [[ ! -f "dist/$item" || ! -s "dist/$item" || -L "dist/$item" ]]; then echo "缺包或文件异常 $item" >&2; exit 1; fi
+done
 python3 tools/update-manifest.py --version "$VERSION" --channel "$RCODE_CHANNEL" --dist dist
 umask 077
 priv=$(mktemp)
@@ -39,7 +42,7 @@ if ! gh release view "$tag" >/dev/null 2>&1; then
     gh release create "$tag" --target "$GITHUB_SHA" --title "RCode $tag" --generate-notes "${opts[@]}" "${paths[@]}"
 fi
 # 已发布但未成功写入清单时，可以重试。绝不覆盖已发布的同名文件。
-[[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
 gh release view "$tag" --json isDraft,isPrerelease | jq -e --arg channel "$RCODE_CHANNEL" \
     '(.isDraft == false) and (.isPrerelease == ($channel == "dev"))'
 mkdir -p downloaded
