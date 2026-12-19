@@ -35,5 +35,5 @@ if (-not $makensis) {
         Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }
 if (-not $makensis) { throw "makensis.exe not found" }
-& $makensis /V2 /INPUTCHARSET UTF8 "/DIDENTITY=$Identity" "/DFILES=$Files" "/DUNFILES=$Unfiles" "/DOUT=$Setup" (Join-Path $Root "packaging\windows\rcode-dev.nsi")
+& $makensis /V2 /INPUTCHARSET UTF8 "/DIDENTITY=$Identity" "/DFILES=$Files" "/DUNFILES=$Unfiles" "/DOUT=$Setup" (Join-Path $Root "packaging\windows\rcode.nsi")
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Setup)) { throw "DEV NSIS fixture build failed" }

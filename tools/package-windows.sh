@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds RCode for Windows (Release, x64) and packages it:
-#   build-dev/windows-x64-mingw/rcode-dev-<version>-windows-x64-setup.exe   the installer (NSIS: packaging/windows/ycode.nsi)
+#   build-dev/windows-x64-mingw/rcode-dev-<version>-windows-x64-setup.exe   the installer (NSIS: packaging/windows/rcode.nsi)
 #   build-dev/windows-x64-mingw/rcode-dev-<version>-windows-x64.zip         the same files, to unpack anywhere
 #
 # On Windows (Git Bash / MSYS2) it delegates to tools/package-windows.ps1 (Visual Studio + NSIS) unless --mingw is given.
@@ -109,8 +109,7 @@ done
 # ---- the installer ----
 SETUP="$B/$BASE-setup.exe"
 rm -f "$SETUP"
-NSI="$ROOT/packaging/windows/ycode.nsi"
-[ "$CHANNEL" != dev ] || NSI="$ROOT/packaging/windows/rcode-dev.nsi"
+NSI="$ROOT/packaging/windows/rcode.nsi"
 makensis -V2 -INPUTCHARSET UTF8 \
     "-DIDENTITY=$IDENTITY" \
     "-DVERSION=$VERSION" \

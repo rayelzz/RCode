@@ -1,5 +1,5 @@
 # Builds RCode for Windows (Release, x64) and packages it:
-#   build-dev\windows-x64-msvc\rcode-dev-<version>-windows-x64-setup.exe   the installer (NSIS: packaging\windows\ycode.nsi)
+#   build-dev\windows-x64-msvc\rcode-dev-<version>-windows-x64-setup.exe   the installer (NSIS: packaging\windows\rcode.nsi)
 #   build-dev\windows-x64-msvc\rcode-dev-<version>-windows-x64.zip         the same files, to unpack anywhere
 # Needs Visual Studio 2017+ (C toolchain), CMake 3.16+ and NSIS 3.08+ (makensis on PATH, or its default folder;
 # winget install NSIS.NSIS). Run from any folder:  powershell -ExecutionPolicy Bypass -File tools\package-windows.ps1
@@ -84,7 +84,7 @@ if (-not $makensis) { throw "makensis.exe not found: install NSIS 3.08+ (winget 
 $Setup = Join-Path $B "$Base-setup.exe"
 $nsis = @("/V2", "/INPUTCHARSET", "UTF8", "/DIDENTITY=$Identity", "/DVERSION=$Version", "/DNUMVERSION=$NumVersion", "/DFILES=$FilesNsh", "/DUNFILES=$UnfilesNsh", "/DOUT=$Setup")
 if ($Sign) { $nsis += "/DSIGN=$Sign" }
-$nsis += (Join-Path $Root $(if ($Channel -eq "dev") { "packaging\windows\rcode-dev.nsi" } else { "packaging\windows\ycode.nsi" }))
+$nsis += (Join-Path $Root "packaging\windows\rcode.nsi")
 Run $makensis $nsis
 if ($Sign) { Run "cmd.exe" @("/c", "$Sign `"$Setup`"") }
 

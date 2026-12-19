@@ -1,1 +1,1 @@
-!include "${__FILEDIR__}/rcode.nsi"
+!include "rcode.nsi"
