@@ -38,7 +38,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext "s
     -keyout "$W/cert.key" -out "$W/cert.pem" >/dev/null 2>&1
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 cat > "$W/srv/stable.json" <<EOF
-{"schema":1,"version":"9.9.9","channel":"stable","date":"2026-12-10","notes":{"en":"https://code.yai.best/changelog/","zh":"https://code.yai.best/zh/changelog/"},
+{"schema":1,"version":"9.9.9","channel":"preview","date":"2026-12-10","notes":{"en":"https://code.yai.best/changelog/","zh":"https://code.yai.best/zh/changelog/"},
  "summary":{"en":"A test update.","zh":"一次测试更新。"},"rollout":100,
  "files":{"macos-arm64":{"kind":"app-zip","url":"https://127.0.0.1:$PORT/new.zip","size":$SIZE,"sha256":"$SHA"}}}
 EOF

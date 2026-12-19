@@ -436,7 +436,8 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
         char st[16], ver[72];
         ui_update_test_state(st, sizeof st, ver, sizeof ver);
         if (!at) at = yc_now();
-        if (phase == 0 && !strcmp(st, "available") && ui_update_test_dialog()) { phase = 1; at = yc_now(); }
+        if (phase == 0 && !strcmp(st, "ready") && ui_update_test_dialog()) { phase = 3; at = yc_now(); }
+        else if (phase == 0 && !strcmp(st, "available") && ui_update_test_dialog()) { phase = 1; at = yc_now(); }
         else if (phase == 1 && yc_now() - at > 1.0) {
             shot("update-available");
             fprintf(stderr, "selftest: update available=%s\n", ver);

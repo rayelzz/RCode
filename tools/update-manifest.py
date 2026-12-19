@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a release's update manifest (docs/releasing.md; read by core/update/update.c, checked by core/update/manifest.c):
-dist/update.json for the packages in dist/, then .github/workflows/release.yml signs it (minisign) and puts both on the
-release. Its schema (1):
-
-  {schema, version, channel (stable | preview: a version with a "-"), date, notes {en, zh} (the changelog's pages),
-   summary {en, zh} (the changelog's first paragraph), critical, rollout (0-100), min_from,
-   files {<platform>: {kind (app-zip | nsis | notify), url, size, sha256}}}
-
-    tools/update-manifest.py --version 0.3.0 --dist dist --repo owner/rcode [--site https://example.org]
-                             [--rollout 100] [--critical] [--min-from 0.2.0]
-"""
+"""同一渠道的所有桌面包就绪后，生成一份待签名清单。"""
 import argparse, datetime, hashlib, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +36,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--version', required=True)
     ap.add_argument('--dist', required=True)
+    ap.add_argument('--channel', required=True, choices=['dev', 'release'])
     ap.add_argument('--repo', default=os.environ.get('GITHUB_REPOSITORY'))
     ap.add_argument('--site', default=os.environ.get('RCODE_SITE'))
     ap.add_argument('--rollout', type=int, default=100)
@@ -54,27 +45,30 @@ def main():
     a = ap.parse_args()
     if not a.repo: ap.error('请指定目标发布仓库 --repo')
     v = a.version
-    if not re.fullmatch(r'\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?', v):
-        sys.exit('update-manifest: not a version: %s' % v)
-    base = 'https://github.com/%s/releases/download/v%s/' % (a.repo, v)
-    page = a.site.rstrip('/') + '/download/' if a.site else 'https://github.com/%s/releases/tag/v%s' % (a.repo, v)
-    files = {}
-    found = {
-        'macos-arm64': ('app-zip', 'rcode-%s-macos-arm64.zip' % v),
-        'windows-x64': ('nsis', 'rcode-%s-windows-x64-setup.exe' % v),
+    if not re.fullmatch(r'(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}', v):
+        sys.exit('版本号必须为三段数字')
+    dev = a.channel == 'dev'
+    tag = ('dev-v' if dev else 'v') + v
+    base = f'https://github.com/{a.repo}/releases/download/{tag}/'
+    page = f'https://github.com/{a.repo}/releases/tag/{tag}'
+    stem = ('rcode-dev-' if dev else 'rcode-') + v
+    required = {
+        'macos-arm64': ('app-zip', stem + '-macos-arm64.zip'),
+        'windows-x64-dev' if dev else 'windows-x64': ('nsis', stem + '-windows-x64-setup.exe'),
+        'linux-x64': ('notify', stem + '-linux-x64.tar.gz'),
+        'linux-arm64': ('notify', stem + '-linux-arm64.tar.gz'),
     }
-    for platform, (kind, name) in found.items():
+    files = {}
+    for platform, (kind, name) in required.items():
         path = os.path.join(a.dist, name)
-        if not os.path.exists(path):
-            sys.exit('update-manifest: %s is missing' % path)
+        if not os.path.isfile(path) or not 0 < os.path.getsize(path) <= 512 << 20:
+            sys.exit('缺包或大小无效 ' + name)
         files[platform] = {'kind': kind, 'url': base + name, 'size': os.path.getsize(path), 'sha256': sha256(path)}
-    for platform in ('linux-x64', 'linux-arm64'):   # the system's packages: told only
-        files[platform] = {'kind': 'notify', 'url': page}
     anchor = '#v' + v
     m = {
         'schema': 1,
         'version': v,
-        'channel': 'preview' if '-' in v else 'stable',
+        'channel': 'preview' if dev else 'stable',
         'date': datetime.date.today().isoformat(),
         'notes': {'en': a.site.rstrip('/') + '/changelog/' + anchor if a.site else page, 'zh': a.site.rstrip('/') + '/zh/changelog/' + anchor if a.site else page},
         'summary': {'en': summary(v, 'en'), 'zh': summary(v, 'zh')},
@@ -84,7 +78,7 @@ def main():
     }
     if a.min_from:
         m['min_from'] = a.min_from
-    out = os.path.join(a.dist, 'update.json')
+    out = os.path.join(a.dist, 'dev.json' if dev else 'stable.json')
     with open(out, 'w', encoding='utf-8') as f:
         json.dump(m, f, ensure_ascii=False, separators=(',', ':'))
     print(out)

@@ -1,0 +1,156 @@
+name: RCode 桌面统一发布
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "verify 仅演练，dev 发布测试版，release 发布正式版"
+        type: choice
+        options: [verify, dev, release]
+        required: true
+        default: verify
+      version:
+        description: "可选版本号，留空自动递增补丁号"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+concurrency:
+  group: rcode-desktop-publish
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.repository == 'rayelzz/RCode'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      channel: ${{ steps.resolve.outputs.channel }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: updates
+          path: feed
+          persist-credentials: false
+      - id: resolve
+        env:
+          REQUEST: ${{ inputs.version }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -eu
+          case "$MODE" in
+            verify|dev) channel=dev; feed=dev ;;
+            release) channel=release; feed=stable ;;
+            *) exit 2 ;;
+          esac
+          version=$(python3 tools/desktop-version.py --version "$REQUEST" --from-feed "feed/$feed.json")
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "RCode $channel $version ($MODE)" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: macos-arm64, runner: macos-26}
+          - {platform: windows-x64, runner: windows-2022}
+          - {platform: linux-x64, runner: ubuntu-24.04}
+          - {platform: linux-arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    env:
+      RCODE_CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      YCODE_UPDATE: "off"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: 统一应用版本
+        shell: bash
+        run: |
+          python3 tools/desktop-version.py --prepare --version "$VERSION"
+          test "$(bash tools/version.sh)" = "$VERSION"
+          mkdir dist
+      - name: 构建 macOS 桌面更新包
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          bash tools/package-macos.sh "--$RCODE_CHANNEL" --update-zip
+          cp "build-$RCODE_CHANNEL/"*-"$VERSION-macos-arm64.zip" dist/
+      - name: 构建 Windows 安装包和便携包
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and !(Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          tools/package-windows.ps1 -Generator "Visual Studio 17 2022"
+          $out="build-$env:RCODE_CHANNEL/windows-x64-msvc"
+          if ($env:RCODE_CHANNEL -eq 'dev') { tests/windows/test-dev-package.ps1 -BuildDir $out }
+          Copy-Item "$out/*-$env:VERSION-windows-x64*" dist/
+      - name: 构建 Linux 独立压缩包
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y libx11-dev
+          build="build-$RCODE_CHANNEL"
+          cmake -S . -B "$build" -DRCODE_CHANNEL="$RCODE_CHANNEL" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$build" --target ycode -j 4
+          stem=rcode
+          if [[ "$RCODE_CHANNEL" == dev ]]; then stem=rcode-dev; fi
+          mkdir "$stem"
+          install -m 755 "$build/rcode" "$stem/$stem"
+          cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "$stem/"
+          tar czf "dist/$stem-$VERSION-$PLATFORM.tar.gz" "$stem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+  sign:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: rcode-${{ needs.plan.outputs.channel }}
+    permissions:
+      contents: write
+      actions: read
+    env:
+      RCODE_CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: updates
+          path: feed
+          persist-credentials: ${{ inputs.mode != 'verify' }}
+      - name: 汇总本次构建的各平台产物
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+          mkdir dist
+          for platform in macos-arm64 windows-x64 linux-x64 linux-arm64; do
+            gh run download "$GITHUB_RUN_ID" -n "desktop-$platform" -D dist
+          done
+      - name: 校验、签名及按所选模式发布
+        env:
+          UPDATE_MINISIGN_KEY: ${{ secrets.UPDATE_MINISIGN_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/publish-desktop.sh

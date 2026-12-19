@@ -86,6 +86,7 @@ try {
     Check ((Get-ItemPropertyValue "$arp\rcode-dev" DisplayName) -eq "RCode DEV") "Wrong DEV install registration"
 
     if (-not $InstallerOnly) {
+        Check ((Execute "$install\rcode-dev.exe" "--windows-check-updater") -eq 0) "DEV 安装目录未被识别"
         $env:RCODE_DATA_DIR = $stableProfile
         Check ((Execute "$install\rcode-dev.exe" "--windows-check-channel") -eq 2) "DEV accepted stable profile"
         $fakeAlias = Join-Path $work "data alias"
@@ -97,6 +98,9 @@ try {
         Remove-Item Env:\RCODE_DATA_DIR
         Expand-Archive -LiteralPath $zip -DestinationPath "$work\ZIP"
         Check ((Execute "$work\ZIP\rcode-dev.exe" "--windows-check-channel") -eq 0) "Unpacked DEV cannot start"
+        Check ((Execute "$work\ZIP\rcode-dev.exe" "--windows-check-updater") -eq 2) "便携版不能接受自动安装"
+        Copy-Item "$install\.rcode-product" "$work\ZIP\.rcode-product"
+        Check ((Execute "$work\ZIP\rcode-dev.exe" "--windows-check-updater") -eq 2) "复制安装标记不能使便携版变为安装版"
     }
 
     New-Item -ItemType Directory -Path $profileDir | Out-Null
@@ -109,6 +113,30 @@ try {
         $lock.Dispose()
     }
     Check ((Execute $setup "/S") -eq 0) "Manual upgrade failed"
+    # 父进程持有同一把锁时，请求更新的安装器应等待它自行退出。
+    $leasePath=Join-Path $env:LOCALAPPDATA 'rcode-dev.maintenance.lock'
+    $signal=Join-Path $work 'waiting'
+    $script=Join-Path $work 'parent.ps1'
+    @'
+param($mutex,$signal)
+$lock=[IO.File]::Open($mutex,'OpenOrCreate','ReadWrite','ReadWrite')
+$lock.Lock(0,1)
+[IO.File]::WriteAllText($signal,'ok')
+Start-Sleep -Seconds 3
+$lock.Dispose()
+'@ | Set-Content $script -Encoding utf8
+    $parent=Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -File ""$script"" ""$leasePath"" ""$signal""" -PassThru
+    try {
+        $until=[DateTime]::UtcNow.AddSeconds(10)
+        while (!(Test-Path $signal) -and !$parent.HasExited -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+        Check (Test-Path $signal) "模拟后台未能持有维护锁"
+        $env:RCODE_DEV_UPDATE_PARENT=[string]$parent.Id
+        $env:RCODE_DEV_REOPEN='0'
+        Check ((Execute $setup '/S') -eq 0) "安装器未能等待后台退出"
+    } finally {
+        Remove-Item -Path @('Env:\RCODE_DEV_UPDATE_PARENT','Env:\RCODE_DEV_REOPEN') -ErrorAction SilentlyContinue
+        $parent.WaitForExit(5000) | Out-Null
+    }
     Check (Test-Path -LiteralPath "$profileDir\sentinel.txt") "Upgrade lost DEV data"
     Check ((Execute "$install\uninstall.exe" "/S") -eq 0) "Silent uninstall failed"
     Check (-not (Test-Path -LiteralPath "$arp\rcode-dev")) "DEV registration remains"

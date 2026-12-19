@@ -2656,7 +2656,7 @@ static void core_main(void *arg) {
     for (yc_thread *t = CORE.threads; t; t = t->next) if (!t->parent) yc_prune_children(t->id);
     yc_attach_sweep();
     yc_provider_sweep();
-    yc_update_start();   /* the in-app update: its first check a minute from now */
+    yc_update_start();   /* 启动 10 秒后首次检查更新 */
     yc_meta_start();   /* models.dev's table from the cache (and a fetch when there is none or it is a week old) */
     yc_usage_start();  /* batch 13: the usage statistics' index, a first look a little later */
     yc_quota_start();  /* batch 13: the quotas' last answers, a timer for the ones shown */

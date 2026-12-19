@@ -45,6 +45,7 @@ verify_app "$APP"
 ARCH=$(lipo -archs "$APP/Contents/MacOS/$NAME" | tr ' ' '-')
 BASE="$NAME"
 if [[ "$CHANNEL" == release ]]; then BASE="rcode-$("$ROOT/tools/version.sh")-macos-$ARCH"; fi
+if [[ "$CHANNEL" == dev && $KIT == 0 && $ZIP == 1 ]]; then BASE="rcode-dev-$("$ROOT/tools/version.sh")-macos-$ARCH"; fi
 # 按签名后的实际文件字节数检查，模型和缓存不进入安装包。
 check_size() {
     if [ "$ARCH" = arm64 ]; then

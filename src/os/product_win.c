@@ -5,6 +5,7 @@
 #include "os/win32.h"
 #include <shlobj.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 #define WIDE_I(s) L##s
@@ -73,6 +74,28 @@ done:
     free(final);
     free(full);
     free(input);
+    return ok;
+}
+
+/* 仅当前用户安装的同渠道程序能原地更新，便携包和复制出来的目录不参与。 */
+bool yc_windows_installed(void) {
+    wchar_t root[MAX_PATH+1], exe[MAX_PATH+100], expected[MAX_PATH+100], marker[MAX_PATH+100];
+    DWORD got=GetModuleFileNameW(NULL,exe,ARRAYSIZE(exe));
+    if (!got || got>=ARRAYSIZE(exe) ||
+        FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,root)) ||
+        swprintf(expected,ARRAYSIZE(expected),L"%ls\\Programs\\%ls\\%ls.exe",root,WIDE(RCODE_WIN_FOLDER),WIDE(RCODE_WIN_STEM))<0 ||
+        swprintf(marker,ARRAYSIZE(marker),L"%ls\\Programs\\%ls\\.rcode-product",root,WIDE(RCODE_WIN_FOLDER))<0 ||
+        CompareStringOrdinal(exe,-1,expected,-1,TRUE)!=CSTR_EQUAL) return false;
+    char *name=yc_utf8(exe), *tag=yc_utf8(marker);
+    bool ok=name && tag && yc_windows_channel_path(name) && yc_windows_channel_path(tag);
+    free(name); free(tag);
+    if (!ok) return false;
+    HANDLE h=CreateFileW(marker,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if (h==INVALID_HANDLE_VALUE) return false;
+    char id[sizeof RCODE_BUNDLE_ID];
+    DWORD count=0;
+    ok=ReadFile(h,id,sizeof id,&count,NULL) && count==sizeof id-1 && !memcmp(id,RCODE_BUNDLE_ID,count);
+    CloseHandle(h);
     return ok;
 }
 

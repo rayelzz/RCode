@@ -1,18 +1,15 @@
-/* In-app updates (research/ycode-发布与更新设计.html 5, docs/releasing.md): the core asks for the channel's signed
- * manifest a minute after it starts and once a day after (settings "update.check", "update.channel"), downloads the
- * package when the person says so (or on its own with "update.autoDownload", off by default, within the manifest's
- * rollout), checks its size and SHA-256, and puts it in place when the core ends:
- *   macOS    the app zipped: unpacked beside, `ycode --apply-update` (a copy of this executable, os/selfupdate.h) swaps
- *            the app once the core is gone and opens it again when asked to
- *   Windows  the installer, run silently (/S); it closes ycode, replaces it, and starts it again when asked to
- *   other    told only: Linux packages, Homebrew, Scoop and a build that is not a packaged app are updated their own way
- * What the person sees is RK_UPDATE (JSON, below); they act with CMD_UPDATE. Nothing is sent but the GETs, with a
- * User-Agent of the version and platform. Everything here is on the loop; the network and the files on the NET lane. */
+/* 启动 10 秒后检查，之后每 6 小时一次。按渠道验签并选择本机安装包。
+ * 仅在后台退出时安装。用户主动选择立即更新才重新启动。 */
+#include "core/update/source.h"
 #include "core/core_internal.h"
 #include "core/sched.h"
 #include "core/update/manifest.h"
 #include "core/res.h"
 #include "os/proc.h"
+#include "base/channel.h"
+#ifdef _WIN32
+#include "os/win32.h"
+#endif
 #include "base/sha256.h"
 #include "os/daemon.h"
 #include "os/selfupdate.h"
@@ -26,9 +23,8 @@
 #define YCODE_VERSION_TEXT "0.0.0-dev"
 #endif
 
-/* 新产品只信任明确配置的发布地址和对应签名公钥。 */
-#define UPD_FIRST_MS (60 * 1000)               /* the first check, after the start's own work */
-#define UPD_EVERY_MS (24 * 3600 * 1000)        /* then once a day */
+#define UPD_FIRST_MS (10 * 1000)
+#define UPD_EVERY_MS (6 * 3600 * 1000)
 #define UPD_RETRY_MS (3600 * 1000)             /* after a check that got no answer */
 #define UPD_CHECK_SECONDS 40                   /* the check's job: its two GETs (curl's --max-time 15 each, two places) */
 #define UPD_GET_SECONDS 15
@@ -38,6 +34,8 @@
 #define UPD_PLATFORM "macos-arm64"
 #elif defined(__APPLE__)
 #define UPD_PLATFORM "macos-x64"
+#elif defined(_WIN32) && !defined(RCODE_RELEASE)
+#define UPD_PLATFORM "windows-x64-dev"
 #elif defined(_WIN32)
 #define UPD_PLATFORM "windows-x64"
 #elif defined(__aarch64__)
@@ -81,40 +79,16 @@ static void set_error(const char *id, const char *detail) {
 
 /* ---- how this copy is updated ---- */
 
-static const char *channel(void) {
-    char c[16];
-    bool preview_build = strchr(YCODE_VERSION_TEXT, '-') != NULL;   /* a preview keeps getting previews unless told otherwise */
-    if (yc_setting_str("update.channel", c, sizeof c)) return !strcmp(c, "preview") ? "preview" : "stable";
-    return preview_build ? "preview" : "stable";
-}
-
-#ifdef _WIN32
-static const char *yc_strcasestr(const char *h, const char *n) {   /* (Windows' paths: any case) */
-    size_t nl = strlen(n);
-    for (; *h; h++) {
-        size_t i = 0;
-        while (i < nl && h[i] && (h[i] | 32) == (n[i] | 32)) i++;
-        if (i == nl) return h;
-    }
-    return NULL;
-}
-#endif
-
 /* "": this copy replaces itself; else the way it is updated instead, shown to the person: a command or a word */
 static const char *managed_by(char *exe) {
-    if (getenv("YCODE_UPDATE_SELF")) return "";   /* (tests: any build updates itself) */
-    if (!exe) return "unknown";
-#if defined(__APPLE__)
-    if (strstr(exe, "/Caskroom/")) return "brew upgrade --cask ycode";
-    if (!strstr(exe, ".app/Contents/MacOS/")) return "source";   /* a build, not the packaged app */
-    return "";
-#elif defined(_WIN32)
-    for (char *p = exe; *p; p++) if (*p == '\\') *p = '/';
-    if (yc_strcasestr(exe, "/scoop/apps/")) return "scoop update ycode";
-    if (!yc_strcasestr(exe, "/Programs/ycode/")) return "zip";   /* unpacked from the zip, or a build: no installer to run */
+#if defined(_WIN32)
+    return exe && yc_windows_installed() ? "" : "zip";
+#elif defined(__APPLE__)
+    if (!exe || !strstr(exe, ".app/Contents/MacOS/") || strstr(exe,"/Caskroom/")) return "source";
     return "";
 #else
-    return "package";   /* deb, rpm, tar.gz: the system's package manager, or a new download */
+    (void)exe;
+    return "package";
 #endif
 }
 
@@ -145,7 +119,7 @@ char *yc_res_update_now(yc_rkey key, size_t *n, char **err) {
     yyjson_mut_val *o = yyjson_mut_obj(d);
     yyjson_mut_obj_add_str(d, o, "state", STATE_NAMES[U.state]);
     yyjson_mut_obj_add_str(d, o, "current", YCODE_VERSION_TEXT);
-    yyjson_mut_obj_add_strcpy(d, o, "channel", channel());
+    yyjson_mut_obj_add_strcpy(d, o, "channel", RCODE_FEED_CHANNEL);
     yyjson_mut_obj_add_strcpy(d, o, "how", how());
     yyjson_mut_obj_add_int(d, o, "checked_at", U.checked_at);
     if (U.error_id) yyjson_mut_obj_add_strcpy(d, o, "error_id", U.error_id);
@@ -179,7 +153,7 @@ void yc_update_stats(unsigned long *checks, unsigned long *downloads, unsigned l
 /* ---- the check ---- */
 
 typedef struct {
-    char *url, *ua, *pubkey, *chan;
+    char *url, *ua, *pubkey;
     char *json, *sig;            /* what came, as read */
     size_t njson, nsig;
     yc_upd_manifest m;
@@ -193,7 +167,7 @@ static char *get(const char *url, const char *ua, size_t max, size_t *n, char **
     char t[16];
     yc_snprintf(t, sizeof t, "%d", UPD_GET_SECONDS);
     const char *ca = getenv("YCODE_UPDATE_CACERT");   /* (tests: a local server's own certificate; the signature still decides) */
-    char *argv[] = { CURL, "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", t, "-A", (char *)ua, (char *)url,
+    char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", t, "-A", (char *)ua, (char *)url,
                      ca && *ca ? "--cacert" : NULL, (char *)ca, NULL };
     char *out = NULL;
     size_t len = 0;
@@ -241,8 +215,20 @@ static void check_work(void *u) {
             j->why_id = YC_T("core-update-bad-manifest");
             continue;
         }
-        /* a preview's manifest only on the preview channel; a stable one on either */
-        if (!strcmp(j->m.channel, "preview") && strcmp(j->chan, "preview")) { j->why = yc_strdup("a preview's manifest on the stable channel"); j->why_id = YC_T("core-update-bad-manifest"); continue; }
+        /* 仅初始化清单可为空。任何可安装版本都必须带当前系统的包。 */
+        bool empty=!strcmp(j->m.version,"0.0.0") && !j->m.has_file;
+#ifdef _WIN32
+        const char *kind="nsis";
+#elif defined(__APPLE__)
+        const char *kind="app-zip";
+#else
+        const char *kind="notify";
+#endif
+        if (strcmp(j->m.channel,RCODE_FEED_CHANNEL) ||
+            (!empty && (!j->m.has_file || strcmp(j->m.file.kind,kind)))) {
+            j->why_id=YC_T("core-update-bad-manifest");
+            continue;
+        }
         j->ok = true;
         j->newer = yc_version_cmp_text(j->m.version, YCODE_VERSION_TEXT) > 0;
     }
@@ -277,7 +263,7 @@ static void check_after(void *u, bool ran) {
                 U.state = UPD_AVAILABLE;
                 const char *h = how();
                 bool self = !*h && U.m.has_file && strcmp(U.m.file.kind, "notify");
-                if (self && yc_setting_bool("update.autoDownload", false) && in_rollout(U.m.rollout)) download_start(true);
+                if (self && yc_setting_bool("update.autoDownload", true) && in_rollout(U.m.rollout)) download_start(true);
             } else if (U.state < UPD_AVAILABLE) U.state = UPD_LATEST;
         }
     } else {
@@ -287,31 +273,30 @@ static void check_after(void *u, bool ran) {
         if (!asked && U.started) uv_timer_start(&U.timer, on_timer, UPD_RETRY_MS, 0);
     }
     if (U.state == UPD_CHECKING) U.state = UPD_IDLE;
-    free(j->url); free(j->ua); free(j->pubkey); free(j->chan); free(j->json); free(j->sig); free(j->why);
+    free(j->url); free(j->ua); free(j->pubkey); free(j->json); free(j->sig); free(j->why);
     free(j);
     invalidate();
 }
 
 static void check_start(bool asked) {
-#if defined(_WIN32) && !defined(RCODE_RELEASE)
-    /* The first Windows DEV uses manual upgrades only; no configuration from
-     * another channel or legacy self-test may turn the updater on. */
-    if (asked) { U.state = UPD_FAILED; set_error(YC_T("core-rcode-update-off"), NULL); invalidate(); }
-    return;
-#endif
-#ifdef RCODE_RELEASE
-    const char *url = getenv("RCODE_UPDATE_URL"), *pub = getenv("RCODE_UPDATE_PUBKEY");
-#else
-    const char *url = getenv("RCODE_DEV_UPDATE_URL"), *pub = getenv("RCODE_DEV_UPDATE_PUBKEY");
-#endif
+    const char *url=RCODE_FEED_URL, *pub=RCODE_FEED_KEY;
     if (getenv("YCODE_SELFTEST")) {
-        if (!url) url = getenv("YCODE_UPDATE_URL");
-        if (!pub) pub = getenv("YCODE_UPDATE_PUBKEY");
+        if (!getenv("YCODE_SELFTEST_UPDATE")) return;
+#ifndef RCODE_RELEASE
+        url=getenv("RCODE_DEV_UPDATE_URL");
+        pub=getenv("RCODE_DEV_UPDATE_PUBKEY");
+#else
+        return;
+#endif
     }
-    if (!url || !*url || !pub || !*pub) {
+#ifdef _WIN32
+    if (!yc_windows_installed()) url=NULL;
+#endif
+    if (!url || strncmp(url,"https://",8) || !pub || !*pub) {
         if (asked) { U.state = UPD_FAILED; set_error(YC_T("core-rcode-update-off"), NULL); invalidate(); }
         return;
     }
+    if (U.state==UPD_READY) return;
     if (U.checking || U.downloading) { if (asked) U.asked = true; return; }
     if (!asked && !yc_setting_bool("update.check", true)) return;
     if (getenv("YCODE_UPDATE") && !strcmp(getenv("YCODE_UPDATE"), "off")) return;   /* switched off by whoever runs it */
@@ -320,7 +305,6 @@ static void check_start(bool asked) {
     j->ua = user_agent();
     j->url = yc_strdup(url);
     j->pubkey = yc_strdup(pub);
-    j->chan = yc_strdup(channel());
     U.checking = true;
     U.asked = asked;
     if (U.state < UPD_AVAILABLE || U.state == UPD_FAILED) U.state = UPD_CHECKING;
@@ -339,7 +323,13 @@ typedef struct {
 } dl_job;
 
 static bool file_sha256(const char *path, int64_t want_size, const char *want_hex) {
+#ifdef _WIN32
+    wchar_t *wide=yc_wide(path);
+    FILE *f=wide?_wfopen(wide,L"rb"):NULL;
+    free(wide);
+#else
     FILE *f = fopen(path, "rb");
+#endif
     if (!f) return false;
     yc_sha256 s;
     yc_sha256_init(&s);
@@ -362,14 +352,23 @@ static bool file_sha256(const char *path, int64_t want_size, const char *want_he
 static void dl_work(void *u) {
     dl_job *j = u;
     char *vdir = yc_printf("%s/%s", j->dir, j->version);
+#ifndef _WIN32
     yc_selfupdate_rmtree(j->dir);   /* one download kept: an older one's files go */
+#else
+    if (!yc_windows_channel_path(vdir)) { j->why_id=YC_T("core-update-disk"); free(vdir); return; }
+#endif
     if (!yc_mkdirs(vdir)) { j->why = yc_printf("%s: cannot be made", vdir); j->why_id = YC_T("core-update-disk"); free(vdir); return; }
     bool zip = !strcmp(j->kind, "app-zip");
     char *final = yc_printf("%s/%s", vdir, zip ? "ycode.zip" : "ycode-setup.exe"), *part = yc_printf("%s.part", final);
+#ifdef _WIN32
+    if (!yc_windows_channel_path(final) || !yc_windows_channel_path(part)) {
+        j->why_id=YC_T("core-update-disk"); free(part); free(final); free(vdir); return;
+    }
+#endif
     char t[16],limit[32];
     yc_snprintf(limit,sizeof limit,"%lld",(long long)YC_UPD_FILE_MAX);
     yc_snprintf(t, sizeof t, "%d", UPD_DOWNLOAD_SECONDS - 60);
-    char *argv[] = { CURL, "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--max-time", t,
+    char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--max-time", t,
                      "--max-filesize", limit, "-A", j->ua, "-o", part, j->url,
                      getenv("YCODE_UPDATE_CACERT") && *getenv("YCODE_UPDATE_CACERT") ? "--cacert" : NULL, getenv("YCODE_UPDATE_CACERT"), NULL };
     int rc = yc_run(NULL, argv, NULL, NULL, 0);
@@ -467,6 +466,13 @@ void yc_update_cmd(int op) {
  * longer the one that downloaded it (someone installed another meanwhile) */
 void yc_update_at_exit(void) {
     if (U.state != UPD_READY || !U.package || getenv("YCODE_UPDATE_NO_APPLY")) return;
+#ifdef _WIN32
+    if (!yc_windows_installed() || !yc_windows_channel_path(U.package) ||
+        !file_sha256(U.package,U.m.file.size,U.m.file.sha256)) {
+        fputs("RCode 无法确认安装目录或更新包，已保留现有版本。\n",stderr);
+        return;
+    }
+#endif
     char *now = yc_build_id_now();
     bool replaced = now && strcmp(now, yc_build_id());
     free(now);

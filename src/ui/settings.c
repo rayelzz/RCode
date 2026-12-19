@@ -34,7 +34,6 @@ static const char *const followups[] = { "queue", "steer" };
 static const char *const visual_widths[] = { "chat", "wide", "full" };
 static const char *const densities[] = { "all", "failed", "none" };
 static const char *const wt_starts[] = { "head", "remote" };
-static const char *const channels[] = { "stable", "preview" };
 static const char *const md_modes[] = { "source", "split", "preview" };   /* (FILE_MODE_*'s order) */
 static const char *const zooms[UI_ZOOMS] = { "80", "90", "100", "110", "120", "130", "140", "150" };   /* percent */
 
@@ -101,8 +100,8 @@ static ui_pref_def defs[PREF_COUNT] = {   /* 启动时根据测试环境和版�
     [PREF_RUNNING_GLOW] = { "chat.runningGlow", PREF_SWITCH, 1, 0, 1, NULL },
     [PREF_MD_MODE] = { "files.markdownOpens", PREF_CHOICE, 0, 0, 2, md_modes },
     [PREF_UPDATE_CHECK] = { "update.check", PREF_SWITCH, 1, 0, 1, NULL },          /* the core reads them (update/update.c) */
-    [PREF_UPDATE_AUTO] = { "update.autoDownload", PREF_SWITCH, 0, 0, 1, NULL },
-    [PREF_UPDATE_CHANNEL] = { "update.channel", PREF_CHOICE, 0, 0, 1, channels },   /* a preview build's default: preview (init) */
+    [PREF_UPDATE_AUTO] = { "update.autoDownload", PREF_SWITCH, 1, 0, 1, NULL },
+
     [PREF_TRANSLATE_SEND] = { "translation.send", PREF_SWITCH, 0, 0, 1, NULL },     /* the core reads it (agent/sendtr.c) */
     [PREF_UI_ZOOM] = { "ui.zoom", PREF_CHOICE, 2, 0, UI_ZOOMS - 1, zooms },
     [PREF_BOTS] = { "bots.enabled", PREF_SWITCH, 0, 0, 1, NULL },   /* the core reads it too (core/bot/bot.c yc_bots_on) */
@@ -130,9 +129,6 @@ static void init(void) {
         defs[PREF_TERM_PLACE].dflt = 0;   /* 终端面板验收场景 */
         defs[PREF_BOTS].dflt = 1;         /* and the bots' scenes for bots on (as the core's default there) */
     }
-#ifdef YCODE_VERSION_TEXT
-    if (strchr(YCODE_VERSION_TEXT, '-')) defs[PREF_UPDATE_CHANNEL].dflt = 1;   /* a preview keeps getting previews (as the core does) */
-#endif
     for (int i = 0; i < PREF_COUNT; i++) { S.value[i] = defs[i].dflt; S.applied[i] = -1; }
 }
 

@@ -197,6 +197,8 @@ id_ed25519*
 !/.github/
 !/.github/workflows/
 !/.github/workflows/windows-dev-port.yml
+!/.github/workflows/desktop-release.yml
 !/docs/
 !/docs/windows-dev-port.md
+!/docs/desktop-updates.md
 !/tests/windows/test-workbench.ps1

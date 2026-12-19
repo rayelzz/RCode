@@ -16,12 +16,28 @@ char *yc_selfupdate_unpack(const char *zip, const char *dir, char **why) {
     return NULL;
 }
 
+#ifdef RCODE_RELEASE
+#define UPDATE_PARENT L"RCODE_UPDATE_PARENT"
+#define UPDATE_REOPEN L"RCODE_REOPEN"
+#else
+#define UPDATE_PARENT L"RCODE_DEV_UPDATE_PARENT"
+#define UPDATE_REOPEN L"RCODE_DEV_REOPEN"
+#endif
+
 bool yc_selfupdate_launch(const char *data_dir, const char *package, bool relaunch, char **why) {
-    /* /S: silent. It finds ycode running (this core's last moments, the windows going) and closes it, runs the old
-     * uninstaller, puts the new files in, and starts RCode again when YCODE_UPDATE_RELAUNCH=1 (packaging/windows/ycode.nsi) */
-    SetEnvironmentVariableW(L"YCODE_UPDATE_RELAUNCH", relaunch ? L"1" : NULL);
+    /* 安装器等当前核心退出，再尝试独占维护锁。 */
+    wchar_t pid[24];
+    swprintf(pid,ARRAYSIZE(pid),L"%lu",(unsigned long)GetCurrentProcessId());
+    if (!SetEnvironmentVariableW(UPDATE_PARENT,pid) ||
+        !SetEnvironmentVariableW(UPDATE_REOPEN,relaunch?L"1":L"0")) {
+        SetEnvironmentVariableW(UPDATE_PARENT,NULL);
+        *why=yc_strdup("无法将当前进程交给安装器");
+        return false;
+    }
     char *log = yc_printf("%s/update/apply.log", data_dir);
     bool ok = yc_spawn_detached(package, "/S", data_dir, log, why);
+    SetEnvironmentVariableW(UPDATE_PARENT,NULL);
+    SetEnvironmentVariableW(UPDATE_REOPEN,NULL);
     free(log);
     return ok;
 }

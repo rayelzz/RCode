@@ -137,6 +137,7 @@ int main(int argc, char **argv) {
     if (!yc_channel_init()) return 2;
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1],"--windows-check-channel")) return 0;
+    if (argc == 2 && !strcmp(argv[1],"--windows-check-updater")) return yc_windows_installed()?0:2;
 #endif
 #if defined(__APPLE__) || defined(__linux__) || defined(RCODE_WEBVIEW2)
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--html-preview"))

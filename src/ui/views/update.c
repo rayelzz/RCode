@@ -71,6 +71,13 @@ static bool is(const upd *u, const char *state) { return u && !strcmp(u->state, 
 static void send(int op) { ui_cmd(CMD_UPDATE, 0, 0, NULL, NULL, op, 0); }
 
 static void restart(void) {
+    for (int i=0;i<M.nthreads;i++) {
+        if (ui_thread_busy(M.threads[i]) || M.threads[i]->ask_seq) {
+            yc_replace(&M.toast_text, TR(update_busy));
+            M.toast_tone=0;
+            return;
+        }
+    }
     send(YC_UPDATE_APPLY);   /* the core puts it in place as it ends, then starts RCode again */
     ui_quit_all();           /* (asks first when agents are working) */
 }
@@ -172,6 +179,12 @@ bool ui_update_test_dialog(void) { return U.open || U.ready_open; }
 
 void ui_update_about(cui_ctx *ui) {
     const upd *u = current(YC_PRIO_VISIBLE);
+    kit_text(ui,TR(settings_update_channel),.small=true,.tone=KIT_TONE_MUTED);
+#ifdef RCODE_RELEASE
+    kit_text(ui,TR(settings_update_stable));
+#else
+    kit_text(ui,"DEV");
+#endif
     kit_section(ui, NULL) {
         kit_setting_begin_ex(ui, "update-state", "", &(kit_setting_opts){ 0 });
         char line[400] = "";

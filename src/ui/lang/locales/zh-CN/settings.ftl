@@ -667,11 +667,11 @@ settings-tr-lang-ui = 跟随界面（{ $name }）
 ## 更新（core/update/update.c、views/update.c）
 settings-group-updates = 更新
 settings-update-check = 自动检查更新
-settings-update-check-desc = 每天检查一次更新，只发送版本号和操作系统信息。
+settings-update-check-desc = 启动 10 秒后检查，之后每 6 小时检查一次。
 settings-update-auto = 自动下载更新
 settings-update-auto-desc = 关闭后，下载前会先询问。更新在退出或重启 RCode 时安装。
 settings-update-channel = 更新渠道
-settings-update-channel-desc = 预览版可提前体验新功能，稳定性可能较低。
+update-busy = 等任务结束或审批完成后再重启更新。
 settings-update-stable = 正式版
 settings-update-preview = 预览版
 update-check-now = 检查更新

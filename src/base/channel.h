@@ -24,6 +24,7 @@ bool yc_channel_init(void);
  * product's profile. Empty is permitted for a missing optional override. */
 bool yc_windows_channel_path(const char *path);
 bool yc_windows_product_running(void);
+bool yc_windows_installed(void);
 int yc_windows_forget_profile(void);
 #endif
 #endif

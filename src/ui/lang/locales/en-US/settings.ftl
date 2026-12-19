@@ -675,11 +675,11 @@ settings-tr-lang-ui = The interface's ({ $name })
 ## Updates (core/update/update.c, views/update.c)
 settings-group-updates = Updates
 settings-update-check = Check for updates automatically
-settings-update-check-desc = Check daily for updates. Only the app version and operating system are sent.
+settings-update-check-desc = Check 10 seconds after startup and every 6 hours thereafter.
 settings-update-auto = Download updates automatically
 settings-update-auto-desc = Turn off to confirm downloads. Updates install when you quit or restart RCode.
 settings-update-channel = Update channel
-settings-update-channel-desc = Preview builds offer new features sooner and may be less stable.
+update-busy = Wait for tasks and approvals to finish before restarting.
 settings-update-stable = Stable
 settings-update-preview = Preview
 update-check-now = Check for updates

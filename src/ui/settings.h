@@ -60,9 +60,8 @@ enum {
     PREF_DOCK_POSITION,     /* dock.workbench: side, bottom, composer, top */
     PREF_RUNNING_GLOW,      /* chat.runningGlow: a light in the spectrum's colors running round the composer while its agent works; on */
     PREF_DOCK_TILES,        /* dock.tiles: solid, plain, gradient, glass */
-    PREF_UPDATE_CHECK,      /* update.check: a check for a new version once a day (the core reads it; core/update/update.c); on */
-    PREF_UPDATE_AUTO,       /* update.autoDownload: a new version downloaded without asking first; off */
-    PREF_UPDATE_CHANNEL,    /* update.channel: stable, preview (a preview build: preview by default) */
+    PREF_UPDATE_CHECK,      /* 启动后及每六小时检查一次 */
+    PREF_UPDATE_AUTO,       /* 后台自动下载，用户可关闭 */
     PREF_MD_MODE,           /* files.markdownOpens: source, split, preview (FILE_MODE_*): how a Markdown file's tab starts */
     PREF_TRANSLATE_SEND,    /* translation.send: the person's messages translated before they are sent (the core reads it; translation-send.md); off */
     PREF_UI_ZOOM,           /* ui.zoom: the whole interface's size, 80..150 percent in tens (UI_ZOOMS; cui_app_set_zoom) */
