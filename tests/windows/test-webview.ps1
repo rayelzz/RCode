@@ -6,6 +6,9 @@ if ([IO.Path]::GetFileName($exePath) -ne 'rcode-dev.exe') { throw 'Only RCode DE
 $work=Join-Path ([IO.Path]::GetTempPath()) ("RCode Web 测试 " + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
+    # 直接启动预览进程时，按 html_source.c 的顺序注入实际的量高和就绪脚本。
+    $bootstrap=Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../src/core/mcp/visual-frame.html') -Raw -Encoding utf8
+    $page='<!doctype html>' + $bootstrap + '<body style="margin:0"><button onclick="document.body.style.height=''314px''">测试</button><script>document.querySelector("button").click()</script></body>'
     foreach ($theme in 'light','dark') {
         $info=[Diagnostics.ProcessStartInfo]::new($exePath,"--html-preview 480 $theme")
         $info.UseShellExecute=$false
@@ -15,7 +18,7 @@ try {
         $info.EnvironmentVariables['YCODE_UPDATE']='off'
         $p=[Diagnostics.Process]::Start($info)
         $reader=$p.StandardOutput.ReadToEndAsync()
-        $p.StandardInput.Write('<!doctype html><body style="margin:0"><button onclick="document.body.style.height=''314px''">测试</button><script>document.querySelector("button").click()</script></body>')
+        $p.StandardInput.Write($page)
         $p.StandardInput.Close()
         if (!$p.WaitForExit(35000)) { $p.Kill(); throw "Timed out in $theme" }
         if ($p.ExitCode) { throw "Windows preview failed with code $($p.ExitCode) in $theme. Check WebView2 Runtime." }
