@@ -120,21 +120,29 @@ static void c_copy_reference(cui_ctx *ui) { (void)ui; ui_editor_run(ED_COPY_REFE
 static void c_light(cui_ctx *ui) { (void)ui; ui_pref_set(PREF_THEME, 0); }
 static void c_dark(cui_ctx *ui) { (void)ui; ui_pref_set(PREF_THEME, 1); }
 static void c_system(cui_ctx *ui) { (void)ui; ui_pref_set(PREF_THEME, 2); }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
 static void c_tool_shot(cui_ctx *ui) { ui_toolbox_run("shot",NULL); }
 static void c_tool_ocr(cui_ctx *ui) { ui_toolbox_run("ocr",NULL); }
 static void c_tool_shot_translate(cui_ctx *ui) { ui_toolbox_run("shotTranslate",NULL); }
 static void c_tool_record(cui_ctx *ui) { ui_toolbox_run("record",NULL); }
+#ifdef __APPLE__
 static void c_tool_pause(cui_ctx *ui) { ui_toolbox_run("pause",NULL); }
 static void c_tool_stop(cui_ctx *ui) { ui_toolbox_run("stop",NULL); }
+#endif
 static void c_tool_voice(cui_ctx *ui) { ui_toolbox_run("voice",NULL); }
 static void c_tool_translate(cui_ctx *ui) { ui_toolbox_run("translate",NULL); }
+#ifdef __APPLE__
 static void c_tool_input(cui_ctx *ui) { ui_toolbox_run("input",NULL); }
 static void c_tool_scroll(cui_ctx *ui) { ui_toolbox_run("scroll",NULL); }
+#endif
 static void c_tool_clipboard(cui_ctx *ui) { ui_toolbox_run("clipboard",NULL); }
 static void c_tool_notes(cui_ctx *ui) { ui_toolbox_run("notes",NULL); }
+#ifdef _WIN32
+static void c_tool_setup(cui_ctx *ui) { ui_win_tool("keys",NULL); }
+#else
 static void c_tool_history(cui_ctx *ui) { ui_toolbox_run("history",NULL); }
 static void c_tool_setup(cui_ctx *ui) { ui_settings_open(SET_PAGE_TOOLBOX); }
+#endif
 #endif
 static void c_remote(cui_ctx *ui) { (void)ui; ui_remote_open("manage"); }
 static void c_settings(cui_ctx *ui) { (void)ui; ui_settings_open(-1); }
@@ -187,21 +195,27 @@ static const struct { int name; int keys; void (*run)(cui_ctx *); int group; } c
     { TR_cmd_system, UI_K_NONE, c_system, MG_VIEW },
     { TR_cmd_settings, UI_K_SETTINGS, c_settings, MG_FILE },
     { TR_cmd_remote, UI_K_NONE, c_remote, MG_FILE },
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     { TR_toolbox_setup, UI_K_NONE, c_tool_setup, MG_VIEW },
     { TR_toolbox_shot, UI_K_NONE, c_tool_shot, MG_VIEW },
     { TR_toolbox_ocr, UI_K_NONE, c_tool_ocr, MG_VIEW },
     { TR_toolbox_shot_translate, UI_K_NONE, c_tool_shot_translate, MG_VIEW },
     { TR_toolbox_record, UI_K_NONE, c_tool_record, MG_VIEW },
+#ifdef __APPLE__
     { TR_toolbox_pause, UI_K_NONE, c_tool_pause, MG_VIEW },
     { TR_toolbox_stop, UI_K_NONE, c_tool_stop, MG_VIEW },
+#endif
     { TR_toolbox_voice, UI_K_NONE, c_tool_voice, MG_VIEW },
     { TR_toolbox_translate, UI_K_NONE, c_tool_translate, MG_VIEW },
+#ifdef __APPLE__
     { TR_toolbox_input, UI_K_NONE, c_tool_input, MG_VIEW },
     { TR_toolbox_scroll, UI_K_NONE, c_tool_scroll, MG_VIEW },
+#endif
     { TR_toolbox_clipboard, UI_K_NONE, c_tool_clipboard, MG_VIEW },
     { TR_toolbox_notes, UI_K_NONE, c_tool_notes, MG_VIEW },
+#ifdef __APPLE__
     { TR_toolbox_history, UI_K_NONE, c_tool_history, MG_VIEW },
+#endif
 #endif
     { TR_cmd_zoom_in, UI_K_ZOOM_IN, c_zoom_in, MG_VIEW },
     { TR_cmd_zoom_out, UI_K_ZOOM_OUT, c_zoom_out, MG_VIEW },

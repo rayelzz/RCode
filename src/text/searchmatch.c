@@ -119,6 +119,12 @@ static void put_repl(out_buf *o, const char *repl, const char *line, const yc_rx
 }
 
 char *yc_search_replace_buffer(const yc_search_pat *p, const char *buf, size_t n, const char *repl, size_t *out_n, int *count) {
+    return yc_search_replace_selected(p,buf,n,repl,out_n,count,NULL,0);
+}
+
+char *yc_search_replace_selected(const yc_search_pat *p, const char *buf, size_t n, const char *repl,
+                                  size_t *out_n, int *count, const yc_search_pos *pos, int total) {
+    int line=0;
     *count = 0;
     *out_n = 0;
     if (!p || !repl) return NULL;
@@ -127,6 +133,7 @@ char *yc_search_replace_buffer(const yc_search_pat *p, const char *buf, size_t n
     int groups = p->re ? yc_rx_groups(p->re) : 0;
     if (groups > 10) groups = 10;
     for (size_t ls = 0; ls <= n;) {
+        ++line;
         const char *nl = memchr(buf + ls, '\n', n - ls);
         size_t le = nl ? (size_t)(nl - buf) : n, len = le - ls;
         const char *s = buf + ls;
@@ -135,7 +142,7 @@ char *yc_search_replace_buffer(const yc_search_pat *p, const char *buf, size_t n
             yc_rx_match m;
             for (size_t from = 0; from <= len && yc_rx_find(p->re, s, len, from, &m);) {
                 size_t at = (size_t)m.start[0], mlen = (size_t)(m.end[0] - m.start[0]);
-                if (mlen) {
+                if (mlen && (!pos || (*count<total && pos[*count].line==line && pos[*count].at==(int)at))) {
                     put(&o, buf + done, ls + at - done);
                     put_repl(&o, repl, s, &m, groups);
                     done = ls + at + mlen;
@@ -148,6 +155,7 @@ char *yc_search_replace_buffer(const yc_search_pat *p, const char *buf, size_t n
                 if (!lit_at(p, s + i) ||
                     ((p->flags & YC_SEARCH_WORD) && ((i > 0 && word_char((unsigned char)s[i - 1])) ||
                                                      (i + p->n < len && word_char((unsigned char)s[i + p->n]))))) { i++; continue; }
+                if (pos && (*count>=total || pos[*count].line!=line || pos[*count].at!=(int)i)) { i+=p->n; continue; }
                 put(&o, buf + done, ls + i - done);
                 put_repl(&o, repl, NULL, NULL, 0);
                 done = ls + i + p->n;

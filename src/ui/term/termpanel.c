@@ -282,6 +282,16 @@ static void start_run(panel_state *s, const run_config *r) {
     ui_term_show(true);
 }
 
+void ui_term_at_folder(int64_t root, const char *dir) {
+    panel_state *s=panel_of(root,true);
+    if (s->n>=YC_TERMS || slots_used(s)>=YC_TERMS) { yc_replace(&M.toast_text,TRS(term_too_many,TN("n",YC_TERMS))); return; }
+    int slot=add_terminal(s);
+    if (slot<0) return;
+    if (dir && *dir) term_set_command(root,slot,"",dir,NULL);
+    term_focus(root,slot);
+    ui_term_show(true);
+}
+
 static void ask_run(panel_state *s, const run_config *r) {
     char key[17];
     approval_key(s->root, r, key);

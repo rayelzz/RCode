@@ -127,6 +127,14 @@ static void project_heading(cui_ctx *ui, int64_t root, bool files) {
     const char *id = files ? "files-branch" : "threads-branch";
     const ui_project *cur = model_current_project();
     const char *branch = model_root_branch(root);
+    static int64_t seen;
+    if (cur && !cur->bot && seen!=cur->id) {
+        seen=cur->id;
+        int i=0;
+        while (i<11 && M.recent_projects[i]!=seen) i++;
+        memmove(M.recent_projects+1,M.recent_projects,(size_t)i*sizeof *M.recent_projects);
+        M.recent_projects[0]=seen;
+    }
     /* 项目入口只占图标、文字和箭头的宽度，没有分支时也给空白处留出拖动区域。 */
     float icon = cur ? BENCH_ICON + BENCH_ICON_GAP : 0;
     float pw = ceilf(HEADING_PAD + icon + 20 + ui_bench_width(ui, BENCH_NAME, cur ? cur->name : TR(sidebar_no_project)));
@@ -226,7 +234,7 @@ static tool_rows wrapped_tools(cui_ctx *ui) {
     if (tools <= 0) tools = BENCH_TOOLS_W(8) + 3 * BENCH_TOOL_GAP + 5;
     float room = width - 2 * (GUTTER + HEADER_GAP) - prefix_width(ui);
     bool files = room < 172 + tools;
-    float extra = BENCH_TOOLS_W(M.sidebar_view == VIEW_SEARCH ? 3 : 4) + 4;
+    float extra = BENCH_TOOLS_W(4) + 4;
     bool view = M.sidebar_view != VIEW_FILES && (!files || room < PROJECT_MIN + BRANCH_MIN + extra);
     return (tool_rows){ files, view };
 }
@@ -267,5 +275,12 @@ void ui_bench_outline_header(cui_ctx *ui, float turn) {
     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(UI_BENCH_OUTLINE), .pad_x = GUTTER, .align = CUI_ALIGN_CENTER) {
         if (fold_button(ui, "outline-head", TR(files_outline), turn, true)) M.bench_outline_open = !M.bench_outline_open;
         if (M.bench_outline_open) ui_outline_tools(ui);
+        if (ui_sidebar_tool(ui,"outline-position",ICON_MORE,TR(common_more),false)) cui_popover_toggle(ui,"outline-place");
+        kit_menu(ui,"outline-place",.width=185) {
+            const char *names[]={SIDE_LABEL("文件树下方","Below files"),SIDE_LABEL("编辑区下方","Below editor"),SIDE_LABEL("编辑区右侧","Right of editor")};
+            for (int i=0;i<3;i++) if (kit_menu_item(ui,names[i],.checked=M.outline_place==i)) {
+                M.outline_place=i; M.bench_outline_open=true;
+            }
+        }
     }
 }

@@ -17,6 +17,9 @@
 #include "ui/test/selftest.h"
 #include "ui/term/term.h"
 #include "ui/tray/tray.h"
+#ifdef _WIN32
+#include "os/desktop_win.h"
+#endif
 #include "ui/ui_internal.h"
 #include "ui/look/bench_style.h"
 #include "ui/view.h"
@@ -173,6 +176,9 @@ int main(int argc, char **argv) {
     const char *arg = argc > 1 ? argv[1] : NULL;
     int64_t open_thread = arg && !strncmp(arg, "--open-thread=", 14) ? atoll(arg + 14) : 0;
     bool open_settings = arg && !strcmp(arg, "--open-settings");
+#ifdef _WIN32
+    const char *win_tool=arg && !strncmp(arg,"--open-tool=",12) ? arg+12 : NULL;
+#endif
 #ifdef RCODE_C99_TOOLS
     int toolsPage=arg && !strcmp(arg,"--open-permissions") ? SET_PAGE_PERMISSIONS :
                   arg && !strcmp(arg,"--open-toolbox") ? SET_PAGE_TOOLBOX : -1;
@@ -236,6 +242,10 @@ int main(int argc, char **argv) {
     double t_fonts = yc_now();
     term_install(cui_app_ui(app));
     yc_wake_init(cui_app_native_window(app));
+#ifdef _WIN32
+    yc_desktop_start(cui_app_native_window(app));
+    ui_win_tool_init();
+#endif
 #if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
     yc_html_view_start(cui_app_native_window(app));
 #endif
@@ -277,6 +287,9 @@ int main(int argc, char **argv) {
             const char *ra = M.raise_args;
             if (ra && !strncmp(ra, "--open-thread=", 14)) { open_thread = atoll(ra + 14); started = yc_now(); }
             if (ra && !strcmp(ra, "--open-settings")) open_settings = true;
+#ifdef _WIN32
+            if (ra && !strncmp(ra,"--open-tool=",12)) win_tool=ra+12;
+#endif
 #ifdef RCODE_C99_TOOLS
             if (ra && !strcmp(ra,"--open-permissions")) toolsPage=SET_PAGE_PERMISSIONS;
             if (ra && !strcmp(ra,"--open-toolbox")) toolsPage=SET_PAGE_TOOLBOX;
@@ -285,6 +298,9 @@ int main(int argc, char **argv) {
         }
 #ifdef RCODE_C99_TOOLS
         if (toolsPage>=0) { ui_settings_open(toolsPage); toolsPage=-1; }
+#endif
+#ifdef _WIN32
+        if (win_tool) { ui_win_tool(win_tool,NULL); win_tool=NULL; }
 #endif
         if (M.front) { M.front = false; cui_app_activate(app); }   /* (a notification clicked: ui_go_to_thread) */
         if (open_thread && model_thread(open_thread)) { ui_select_thread(open_thread); open_thread = 0; }
@@ -302,6 +318,9 @@ int main(int argc, char **argv) {
         if (first && timing) fprintf(stderr, "bench: start-frame %.0f ms\nbench: start %.0f ms\n", (yc_now() - frame_t0) * 1000, (yc_now() - started) * 1000);
         first = false;
     }
+#ifdef _WIN32
+    yc_desktop_stop();
+#endif
 #if defined(__APPLE__) || defined(RCODE_WEBVIEW2)
     yc_html_view_stop();
 #endif

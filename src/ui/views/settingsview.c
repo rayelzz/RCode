@@ -119,7 +119,7 @@ static const struct { int group, page, title; const char *icon; int extra; } NAV
     { TR_settings_preferences, SET_PAGE_GENERAL, TR_settings_page_general, CUI_ICON_SLIDERS_HORIZONTAL, -1 },
     { TR_settings_preferences, SET_PAGE_APPEARANCE, TR_settings_page_appearance, CUI_ICON_PALETTE, -1 },
     { TR_settings_preferences, SET_PAGE_NOTIFY, TR_settings_notifications, CUI_ICON_BELL, -1 },
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     { TR_settings_preferences, SET_PAGE_TOOLBOX, TR_toolbox_name, CUI_ICON_BRIEFCASE, -1 },
 #endif
     { TR_settings_preferences, SET_PAGE_KEYS, TR_toolbox_app_keys, CUI_ICON_KEYBOARD, -1 },
@@ -1323,6 +1323,9 @@ static void search_results(cui_ctx *ui, const char *q) {
 /* ---- the card ---- */
 
 static void page_body(cui_ctx *ui, int page) {
+#ifdef _WIN32
+    if (page == SET_PAGE_TOOLBOX) { ui_win_tool_settings(ui); return; }
+#endif
     if (page >= SET_PAGE_TOOLBOX && page <= SET_PAGE_TOOL_KEYS) { ui_toolbox_page(ui,page); return; }
     if (page == SET_PAGE_ABOUT) { about_page(ui); return; }
     table_rows(ui, page);

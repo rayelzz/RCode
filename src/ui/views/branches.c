@@ -117,6 +117,7 @@ static void paint_branch(cui_ctx *ui, cui_rect r, void *user) {
     kit_row_band(ui, r, b->current, false, b->hovered);
     float cy = r.y + r.h / 2, in = KIT_CHILD_INDENT;
     if (b->current) ui_icon_check(ui, r.x + 24 + in, cy, 10, ui_c(p->text));
+    if (b->hovered) cui_draw_text(ui,CUI_FONT_BODY,UI_FONT,(cui_vec2){r.x+r.w-22,ui_text_top(ui,CUI_FONT_BODY,UI_FONT,r.y,r.h)},ui_c(p->text),"…",-1);
     char shown[200];
     float nx = r.x + 38 + in;
     ui_fit_text(ui, CUI_FONT_BODY, UI_FONT, b->name, r.x + r.w - 16 - nx, true, shown, sizeof shown);
@@ -151,6 +152,77 @@ static void switch_to(cui_ctx *ui, int64_t root, const struct ui_branch *b) {
 /* the card's field: a magnifier, the text; a one-pixel border inside its box, in the accent while
  * it has the keyboard (drawn as a border, not a filled box under another, so its corners are clean) */
 typedef struct { bool focused; } field_paint;
+#define L SIDE_LABEL
+static void ref_options(cui_ctx *ui,int64_t root,const char *key) {
+    const char *name=key+1;
+    bool tag=*key=='t', local=*key=='l', current=*key=='*';
+    char *ref=tag?yc_printf("refs/tags/%s",name):yc_strdup(name);
+    kit_menu_label(ui,name);
+    if (kit_menu_item(ui,L("复制名称","Copy name"))) cui_set_clipboard_text(ui,name);
+    if (!current) ui_side_item(ui,root,SIDE_COMPARE_REF,L("与工作区比较","Compare working tree"),NULL,ref,NULL);
+    ui_side_item(ui,root,SIDE_NEW_BRANCH,L("基于此版本建分支…","Branch from here…"),NULL,ref,L("新分支名","Branch name"));
+    if (!current) ui_side_item(ui,root,SIDE_MERGE,L("合并到当前分支…","Merge into current…"),NULL,ref,NULL);
+    if (!current && !tag) ui_side_item(ui,root,SIDE_REBASE,L("将当前分支变基到此处…","Rebase onto…"),NULL,name,NULL);
+    if (local) ui_side_item(ui,root,SIDE_RENAME_BRANCH,L("重命名分支…","Rename branch…"),NULL,name,L("新分支名","New name"));
+    if (local) ui_side_item(ui,root,SIDE_DELETE_BRANCH,L("删除已合并分支…","Delete merged branch…"),NULL,name,NULL);
+    if (tag) ui_side_item(ui,root,SIDE_PUSH_TAG,L("推送标签…","Push tag…"),NULL,name,L("远程名称","Remote"));
+    if (tag) ui_side_item(ui,root,SIDE_DELETE_TAG,L("删除本地标签…","Delete local tag…"),NULL,name,NULL);
+    free(ref);
+}
+
+/* 小型分支列表按斜线前缀折叠。搜索时恢复完整名称以便核对。 */
+static char *collapsed[3][64];
+static int closed_prefix(int g,const char *prefix) {
+    for (int i=0;i<64;i++) if (collapsed[g][i] && !strcmp(collapsed[g][i],prefix)) return i;
+    return -1;
+}
+static bool prefix_row(cui_ctx *ui,int g,const char *name,char *last,size_t cap) {
+    const char *slash=strrchr(name,'/');
+    if (!slash || (size_t)(slash-name)>=cap) { *last=0; return false; }
+    char prefix[256];
+    yc_snprintf(prefix,sizeof prefix,"%.*s",(int)(slash-name),name);
+    int slot=closed_prefix(g,prefix);
+    if (strcmp(last,prefix)) {
+        yc_snprintf(last,cap,"%s",prefix);
+        cui_push_id_int(ui,g);
+        float fold;
+        if (kit_group(ui,prefix,slot<0,&fold,.title=prefix,.box=KIT_NO_BOX,.chevron_x=28,.height=ROW)==KIT_HIT_ROW) {
+            if (slot>=0) yc_replace(&collapsed[g][slot],NULL);
+            else for (int i=0;i<64;i++) if (!collapsed[g][i]) { collapsed[g][i]=yc_strdup(prefix); break; }
+        }
+        cui_pop_id(ui);
+    }
+    return slot>=0;
+}
+
+static int64_t recent_root;
+static char recent[4][256];
+static void remember_branch(int64_t root,const char *name) {
+    if (recent_root!=root) { for (int g=0;g<3;g++) for (int i=0;i<64;i++) yc_replace(&collapsed[g][i],NULL); memset(recent,0,sizeof recent); recent_root=root; }
+    if (!name || !*name || strlen(name)>=sizeof recent[0] || !strcmp(name,recent[0])) return;
+    int i=1;
+    while (i<3 && strcmp(recent[i],name)) i++;
+    memmove(recent+1,recent,(size_t)i*sizeof recent[0]);
+    yc_snprintf(recent[0],sizeof recent[0],"%s",name);
+}
+static void reference_row(cui_ctx *ui,int64_t root,const char *id,branch_paint *bp,const struct ui_branch *b,const struct ui_branch **pick,bool *dismiss) {
+    cui_canvas_result hit=ui_painted(ui,id,CUI_FILL,CUI_PX(ROW),paint_branch,bp,sizeof *bp);
+    if (hit.hovered && (cui_mouse_clicked(ui,CUI_MOUSE_RIGHT) || (hit.clicked && cui_mouse_pos(ui).x>hit.rect.x+hit.rect.w-26))) {
+        char *key=yc_printf("%c%s",b->current && b->kind=='l'?'*':b->kind,b->name);
+        ui_side_more(ui,root,key,ref_options); free(key); *dismiss=true;
+    } else if (hit.clicked) *pick=b;
+}
+static void recent_menu(cui_ctx *ui,int64_t root,const char *unused) {
+    const ui_res *res=ui_res_use(ui_rkey(RK_BRANCHES,root),YC_PRIO_VISIBLE);
+    const ui_branches *list=res->data;
+    for (int j=0;list && j<4 && recent[j][0];j++)
+        for (int i=0;i<list->n;i++) {
+            struct ui_branch *b=&list->b[i];
+            if (b->kind=='l' && !strcmp(b->name,recent[j]) && kit_menu_item(ui,b->name,.checked=b->current) && !b->current)
+                ui_cmd(CMD_GIT_SWITCH,0,root,b->name,NULL,YC_SWITCH_PLAIN,0);
+        }
+}
+
 static void paint_field(cui_ctx *ui, cui_rect r, void *user) {
     const field_paint *f = user;
     const yc_palette *p = ui_pal();
@@ -196,6 +268,7 @@ void ui_branch_card(cui_ctx *ui, int64_t root, cui_rect anchor, bool clicked) {
     int nbranches = list ? list->n : 0;
     const struct ui_branch *pick = NULL;
     bool dismiss = false;
+    remember_branch(root,model_root_branch(root));
     int r = 0;
     cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(26)) {
         field_paint fp = { BC.focused };
@@ -226,6 +299,7 @@ void ui_branch_card(cui_ctx *ui, int64_t root, cui_rect anchor, bool clicked) {
         if (action(ui, "new-branch", ACT_NEW_BRANCH, TR(branch_new))) { BC.focus = true; }
         if (action(ui, "new-worktree", ACT_NEW_WORKTREE, TR(branch_new_worktree))) { ui_project *pr = model_root_project(root); if (pr) ui_new_thread(pr->id, true); dismiss = true; }
         if (action(ui, "history", ACT_HISTORY, TR(branch_history))) { ui_history_open(root); dismiss = true; }   /* F7 */
+        if (recent[1][0] && action(ui,"recent",ACT_HISTORY,L("最近分支","Recent branches"))) { ui_side_more(ui,root,"",recent_menu); dismiss=true; }
     }
     kit_separator(ui);
     if (res->state == RS_LOADING && !list)   /* placeholder rows until the branches come, from 150 ms on */
@@ -237,10 +311,23 @@ void ui_branch_card(cui_ctx *ui, int64_t root, cui_rect anchor, bool clicked) {
         if (!count && BC.query[0]) continue;
         rows += 1 + (!BC.closed[g] || BC.query[0] ? count : 0) + (g > 0);   /* and the line before it */
     }
+    bool grouped=!BC.query[0] && nbranches<=BRANCH_VIRTUAL_AT;
+    int folders=0;
+    if (grouped) for (int g=0;g<GROUPS;g++) if (!BC.closed[g]) {
+        char last[256]="";
+        for (int i=0;i<nbranches;i++) if (branches[i].kind==kinds[g]) {
+            const char *name=branches[i].name, *slash=strrchr(name,'/');
+            if (!slash || slash-name>=255) { *last=0; continue; }
+            char prefix[256]; yc_snprintf(prefix,sizeof prefix,"%.*s",(int)(slash-name),name);
+            if (strcmp(last,prefix)) { folders++; yc_snprintf(last,sizeof last,"%s",prefix); }
+            if (closed_prefix(g,prefix)>=0) folders--;
+        }
+    }
+    rows+=folders;
     float list_h = (float)rows * ROW > 480 ? 480 : (float)rows * ROW;   /* it grows with the groups opened, the card with it */
     /* as high as its rows, at most 480, and less when the window has no room for the card: it shrinks
      * first (the card's height is the room on its side) */
-    if (rows > BRANCH_VIRTUAL_AT) {
+    if (!grouped && rows > BRANCH_VIRTUAL_AT) {
         /* many (a large repository): one list of rows, the groups' titles and their branches, only those in view built
          * (cui_virtual_list); the groups fold at once, without the motion of the short list below */
         static struct { short g; int i; } items[BRANCH_ROWS_MAX];   /* i -1: group g's title */
@@ -283,7 +370,7 @@ void ui_branch_card(cui_ctx *ui, int64_t root, cui_rect anchor, bool clicked) {
                 yc_snprintf(id, sizeof id, "br-%d", i);
                 bp.hovered = ui_hovering(ui, id);
                 if (bp.hovered) cui_set_cursor(ui, CUI_CURSOR_HAND);
-                if (ui_painted(ui, id, CUI_FILL, CUI_PX(ROW), paint_branch, &bp, sizeof bp).clicked) pick = b;
+                reference_row(ui,root,id,&bp,b,&pick,&dismiss);
             }
         }
     } else {
@@ -303,19 +390,21 @@ void ui_branch_card(cui_ctx *ui, int64_t root, cui_rect anchor, bool clicked) {
                           .muted_title = true, .height = ROW) == KIT_HIT_ROW)
                 BC.closed[g] = !BC.closed[g];
             if (!kit_fold_begin(ui, fold, open, (float)count * ROW)) continue;
+            char last[256]="";
             for (int i = 0; i < nbranches; i++) {
                 const struct ui_branch *b = &branches[i];
                 if (b->kind != kinds[g] || !matches(b->name)) continue;
+                if (grouped && prefix_row(ui,g,b->name,last,sizeof last)) continue;
                 if (first_match < 0) first_match = i;
                 branch_paint bp;
                 memset(&bp, 0, sizeof bp);
-                yc_snprintf(bp.name, sizeof bp.name, "%s", b->name);
+                yc_snprintf(bp.name, sizeof bp.name, "%s",grouped && *last?yc_basename(b->name):b->name);
                 bp.current = b->current;
                 char id[24];
                 yc_snprintf(id, sizeof id, "br-%d", i);
                 bp.hovered = ui_hovering(ui, id);
                 if (bp.hovered) cui_set_cursor(ui, CUI_CURSOR_HAND);
-                if (ui_painted(ui, id, CUI_FILL, CUI_PX(ROW), paint_branch, &bp, sizeof bp).clicked) pick = b;
+                reference_row(ui,root,id,&bp,b,&pick,&dismiss);
             }
             kit_fold_end(ui);
         }

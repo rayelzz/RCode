@@ -362,6 +362,15 @@ void ui_reveal(cui_ctx *ui, const char *id, cui_rect row, float inset, float nee
 void ui_toolbox_dialog(cui_ctx *ui);
 int ui_tool_panel(const char *name);
 void ui_toolbox_end_recording(void);
+#ifdef _WIN32
+bool ui_win_attach_png(ui_thread *t, unsigned char *png, size_t n);
+void ui_win_tool_settings(cui_ctx *ui);
+void ui_win_tool(const char *op,const char *text);
+void ui_win_tool_result(const yc_msg *m);
+void ui_win_tools_frame(cui_ctx *ui);
+void ui_win_tool_init(void);
+void ui_win_tool_keys(bool enabled);
+#endif
 void ui_toolbox_run(const char *action, ui_thread *target);
 #ifdef RCODE_C99_TOOLS
 void ui_toolbox_selected(const char *text);
@@ -861,6 +870,20 @@ bool ui_mermaid_view(cui_ctx *ui, const char *id, const char *code, int len, flo
 void ui_diagrams_frame(void);   /* each frame, before the views */
 int ui_diagrams_test(int *boxes);   /* self test: diagrams drawn last frame, the boxes of the largest */
 const cui_syntax_span *ui_code_spans(const char *lang, const char *code, int len, int *count);
+void ui_term_at_folder(int64_t root, const char *dir);
+void ui_side_more(cui_ctx *ui, int64_t root, const char *path, void (*items)(cui_ctx *,int64_t,const char *));
+void ui_side_result(const yc_msg *m);
+void ui_side_dialogs(cui_ctx *ui);
+void ui_side_item(cui_ctx *ui,int64_t root,int op,const char *label,const char *paths,const char *arg,const char *field);
+const char *ui_side_label(const char *pair);
+void ui_side_action(int64_t root, int op, const char *title, const char *paths, const char *arg, const char *field);
+void ui_side_confirm(int64_t root, const char *title, const char *details, void (*apply)(int64_t, const char *), const char *value);
+void ui_side_copy(cui_ctx *ui, int64_t root, const char *paths);
+void ui_side_git(cui_ctx *ui, int64_t root, const char *paths, bool ignored);
+void ui_search_folder(cui_ctx *ui, const char *path);
+void ui_files_show_path(cui_ctx *ui, int64_t root, const char *path);
+void ui_search_dialog(cui_ctx *ui);
+#define SIDE_LABEL(zh,en) ui_side_label(zh "\0" en)
 void ui_search_replace_all(int64_t root);                     /* searchview.c */
 void ui_search_replaced(const yc_msg *m);                     /* EV_REPLACED */
 int ui_search_test_replaced(void);

@@ -1,5 +1,5 @@
 /* System notifications, from the UI thread: notify_mac.m (UNUserNotificationCenter, only when ycode runs
- * as an app bundle: a bare executable has none), notify_other.c elsewhere (none yet). A notification can
+ * as an app bundle), notify_win.c on Windows, notify_other.c elsewhere. A notification can
  * carry two actions (allow once, reject) for a request waiting; what the person does on it is queued (any
  * thread may add to it, under a lock) and taken by the UI thread each frame. */
 #ifndef YC_NOTIFY_H

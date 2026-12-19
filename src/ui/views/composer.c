@@ -295,6 +295,14 @@ static void paste(ui_thread *t) {
 
 static void paste_png(ui_thread *t, unsigned char *png, size_t n) { paste_raw(t, png, n, CUI_CLIP_PNG); }
 
+#ifdef _WIN32
+bool ui_win_attach_png(ui_thread *t, unsigned char *png, size_t n) {
+    if (!t || t->id<0 || !t->project || t->nattach>=ATTACH_MAX || npastes==PASTES || ui_remote()) return false;
+    paste_png(t,png,n);
+    return true;
+}
+#endif
+
 /* self test: a picture pasted as from the clipboard (png: malloc'd, handed over) */
 void ui_composer_test_paste_png(ui_thread *t, unsigned char *png, size_t n) { paste_png(t, png, n); }
 void ui_composer_test_paste_raw(ui_thread *t, unsigned char *raw, size_t n, int format) { paste_raw(t, raw, n, format); }
@@ -1493,7 +1501,9 @@ void ui_composer(cui_ctx *ui, ui_thread *t) {
     /* 键盘激活回复按钮的回车不能再触发同一帧的发送。 */
     bool defer_focus = replying && t->want_focus && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE));
     int ev = 0;
-#ifdef __APPLE__
+#ifdef _WIN32
+    bool mic = !ui_remote();
+#elif defined(__APPLE__)
     bool mic = true;
 #else
     bool mic = false;
@@ -1544,7 +1554,7 @@ void ui_composer(cui_ctx *ui, ui_thread *t) {
             if (draft && model_draft(project, false) != t) { ui_picture_dialog(ui); return; }
         }
     }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     if (ev & CUI_COMPOSER_RECORD) { t->want_focus = true; ui_toolbox_run("voice", t); }
 #endif
     if (ev & CUI_COMPOSER_STOP) ui_stop_thread(t);   /* G44: asked when threads it started still work */

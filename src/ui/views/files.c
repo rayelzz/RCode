@@ -10,6 +10,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#define L SIDE_LABEL
+typedef struct { char *path,*name; int depth,parent,end; bool dir,open; } flat_row;
+static flat_row *FL;
+static int nfl, capfl;
+static struct {
+    int64_t root;
+    char *selected[512], *pivot, *clipboard, *source, *dest, *recursive;
+    int n;
+    bool move, drag, filter_open, focus, row_hot;
+    cui_vec2 down;
+    char filter[180];
+} Fsel;
+static bool hidden_entry(const ui_dir *d,int i) {
+    if (M.tree_hide_ignored && d->ignored && d->ignored[i]) return true;
+    if (!Fsel.filter[0] || d->dirs[i]) return false;
+    size_t n=strlen(Fsel.filter);
+    for (const char *s=d->names[i];*s;s++) if (!strncasecmp(s,Fsel.filter,n)) return false;
+    return true;
+}
+static void file_options(cui_ctx *ui,int64_t root);
+
 
 /* 文件树与大纲共用行高和缩进。 */
 static float tree_row_height(void) { return BENCH_TREE_ROW; }
@@ -44,7 +65,7 @@ static struct {
 /* a folder of the tree: its RK_DIR, used while the tree shows it (watched: it follows the disk); NULL
  * until it is listed */
 static yc_rkey dir_key(const char *path) {
-    yc_rkey k = { RK_DIR, M.files.root, 0, path };
+    yc_rkey k = { RK_DIR, M.files.root, M.tree_modified, path };
     return k;
 }
 
@@ -111,11 +132,11 @@ static void toggle_open(int64_t root, const char *path) {
 /* the file the files view and the focused pane show: its content is a resource (model_file), used
  * by whoever draws it */
 void ui_files_open(int64_t root, const char *path) {
-    (void)root;
     ui_files *F = &M.files;
     yc_replace(&F->path, path);
     F->goto_line = F->goto_at = F->goto_len = 0;
     F->markdown_source = false;
+    if (M.tree_auto && M.sidebar_view==VIEW_FILES && root==F->root) ui_files_locate(root);
 }
 
 /* the text of a file as on disk: its copy's, or the editor's base once the editor took the copy's;
@@ -197,6 +218,7 @@ void ui_tree_tools(cui_ctx *ui, int64_t root) {
     if (tree_tool(ui, root, "refresh", ICON_REFRESH, TR(common_refresh))) ui_files_refresh();
     if (tree_tool(ui, root, "collapse", ICON_COLLAPSE_ALL, TR(sidebar_collapse))) model_files_collapse();
     if (tree_tool(ui, root, "locate", ICON_LOCATE, TR(sidebar_locate))) ui_files_locate(root);
+    if (M.sidebar_view==VIEW_FILES) file_options(ui,root);
 }
 
 void ui_show_files(int64_t root) {
@@ -382,31 +404,136 @@ static void rename_entry(cui_ctx *ui, int64_t root, int depth, bool dir) {
 
 static void new_in(int64_t root, bool dir, const char *parent);
 
+static int chosen(const char *p) {
+    for (int i=0;i<Fsel.n;i++) if (!strcmp(Fsel.selected[i],p)) return i;
+    return -1;
+}
+static void unselect(void) { while (Fsel.n) free(Fsel.selected[--Fsel.n]); }
+static void select_one(const char *p) {
+    if (p && Fsel.n<512 && chosen(p)<0) Fsel.selected[Fsel.n++]=yc_strdup(p);
+}
+static void select_row(const char *p,int mods) {
+    if (!(mods&CUI_MOD_PRIMARY)) unselect();
+    int idx=chosen(p);
+    if ((mods&CUI_MOD_SHIFT) && Fsel.pivot) {
+        int a=-1,b=-1;
+        for (int i=0;i<nfl;i++) if (FL[i].path) {
+            if (!strcmp(FL[i].path,p)) a=i;
+            if (!strcmp(FL[i].path,Fsel.pivot)) b=i;
+        }
+        if (a>=0 && b>=0) {
+            for (int i=a<b?a:b;i<=(a>b?a:b);i++) select_one(FL[i].path);
+            return;
+        }
+    }
+    yc_replace(&Fsel.pivot,p);
+    if (idx>=0) { free(Fsel.selected[idx]); Fsel.selected[idx]=Fsel.selected[--Fsel.n]; }
+    else select_one(p);
+}
+static char *selected_paths(const char *p) {
+    if (chosen(p)<0) return yc_strdup(p);
+    yc_buf b={0};
+    for (int i=0;i<nfl;i++) {
+        if (!FL[i].path || chosen(FL[i].path)<0) continue;
+        if (b.len) yc_buf_puts(&b,"\n");
+        yc_buf_puts(&b,FL[i].path);
+        if (FL[i].dir) i=FL[i].end-1;
+    }
+    return yc_buf_take(&b);
+}
+static bool closed_paths(int64_t root,const char *paths) {
+    for (int i=0;i<M.ntabs;i++) {
+        ui_tab *tab=&M.tabs[i];
+        if (tab->kind!=TAB_FILE || tab->root!=root) continue;
+        for (const char *s=paths;*s;) {
+            size_t n=strcspn(s,"\n");
+            if (!strncmp(tab->path,s,n) && (!tab->path[n] || tab->path[n]=='/')) {
+                yc_replace(&M.toast_text,L("请先关闭要移动或删除的文件标签","Close affected tabs first")); return false;
+            }
+            s+=n; if (*s) ++s;
+        }
+    }
+    return true;
+}
+static void paste_to(int64_t root,const char *paths,const char *dir,bool move) {
+    if (!paths || !*paths || (move && !closed_paths(root,paths))) return;
+    char *title=yc_printf("%s → %s",move?L("移动","Move"):L("复制","Copy"),*dir?dir:L("根目录","Root"));
+    ui_side_action(root,move?SIDE_MOVE:SIDE_COPY,title,paths,dir,NULL);
+    free(title);
+}
+static void trash_all(int64_t root,const char *paths) {
+    if (!closed_paths(root,paths)) return;
+    char *s=yc_strdup(paths);
+    for (char *p=s; p && *p;) {
+        char *next=strchr(p,'\n'); if (next) *next++=0;
+        ui_cmd(CMD_FILE_OP,0,root,p,NULL,FILE_OP_TRASH,0);
+        p=next;
+    }
+    free(s); unselect();
+}
+static void root_menu(cui_ctx *ui,int64_t root,const char *unused) {
+    if (kit_menu_item(ui,TR(files_new_file))) new_in(root,false,"");
+    if (kit_menu_item(ui,TR(files_new_folder))) new_in(root,true,"");
+    if (kit_menu_item(ui,L("粘贴","Paste"),.disabled=!Fsel.clipboard)) paste_to(root,Fsel.clipboard,"",Fsel.move);
+    if (kit_menu_item(ui,L("在终端中打开","Open terminal"))) ui_term_at_folder(root,"");
+    if (kit_menu_item(ui,L("在目录中查找","Find in folder"))) ui_search_folder(ui,"");
+    if (kit_menu_item(ui,TR(files_copy_path))) cui_set_clipboard_text(ui,model_root_path(root));
+    if (kit_menu_item(ui,TR(branch_history))) ui_history_open(root);
+}
+static void file_options(cui_ctx *ui,int64_t root) {
+    if (ui_sidebar_tool(ui,"tree-more",ICON_MORE,TR(common_more),Fsel.filter_open)) cui_popover_toggle(ui,"tree-options");
+    kit_menu(ui,"tree-options",.width=224) {
+        if (kit_menu_item(ui,L("按名称筛选…","Filter names…"),.checked=Fsel.filter_open)) { Fsel.filter_open=!Fsel.filter_open; Fsel.filter[0]=0; Fsel.focus=true; }
+        if (kit_menu_item(ui,L("按修改时间排序","Sort by modification"),.checked=M.tree_modified)) M.tree_modified=!M.tree_modified;
+        if (kit_menu_item(ui,L("隐藏忽略项","Hide ignored"),.checked=M.tree_hide_ignored)) M.tree_hide_ignored=!M.tree_hide_ignored;
+        if (kit_menu_item(ui,L("固定上级目录","Sticky folders"),.checked=!M.tree_no_sticky)) M.tree_no_sticky=!M.tree_no_sticky;
+        if (kit_menu_item(ui,L("自动定位当前文件","Auto reveal"),.checked=M.tree_auto)) M.tree_auto=!M.tree_auto;
+        if (kit_menu_item(ui,L("根目录","Root"),.shortcut="›")) ui_side_more(ui,root,"",root_menu);
+    }
+}
+static void git_menu(cui_ctx *ui,int64_t root,const char *p) { ui_side_git(ui,root,p,true); }
+
 /* a row's menu, in the order of Winc's tree menu: new, reveal, copy, rename and trash */
 static void row_menu(cui_ctx *ui, int64_t root, const char *child, const char *name, bool dir) {
     if (!kit_context_menu_begin(ui, "row-menu")) return;
     char parent[512];
-    if (dir) yc_snprintf(parent, sizeof parent, "%s", child);
-    else parent_of(child, parent, sizeof parent);
-    if (kit_menu_item(ui, TR(files_new_file))) new_in(root, false, parent);
-    if (kit_menu_item(ui, TR(files_new_folder))) new_in(root, true, parent);
-    kit_menu_separator(ui);
-    const char *reveal = TR(files_reveal);
-    if (!ui_remote() && kit_menu_item(ui, reveal)) ui_cmd(CMD_FILE_OP, 0, root, child, NULL, FILE_OP_REVEAL, 0);
-    kit_menu_separator(ui);
-    if (kit_menu_item(ui, TR(files_copy_path))) {
-        char *full = yc_printf("%s/%s", model_root_path(root), child);
-        cui_set_clipboard_text(ui, full);
-        free(full);
+    if (dir) yc_snprintf(parent,sizeof parent,"%s",child);
+    else parent_of(child,parent,sizeof parent);
+    char *paths=selected_paths(child);
+    bool multi=strchr(paths,'\n')!=NULL;
+    bool dirs=false;
+    for (int i=0;multi && i<nfl;i++) if (FL[i].dir && chosen(FL[i].path)>=0) dirs=true;
+    if (!multi) {
+        if (kit_menu_item(ui,TR(files_new_file))) new_in(root,false,parent);
+        if (kit_menu_item(ui,TR(files_new_folder))) new_in(root,true,parent);
+        kit_menu_separator(ui);
+        if (!dir && kit_menu_item(ui,TR(git_open_file))) ui_tab_open_file(root,child,false);
+        if (!ui_remote() && kit_menu_item(ui,TR(files_reveal))) ui_cmd(CMD_FILE_OP,0,root,child,NULL,FILE_OP_REVEAL,0);
+        if (kit_menu_item(ui,L("在终端中打开","Open terminal"))) ui_term_at_folder(root,parent);
+        if (dir && kit_menu_item(ui,L("在目录中查找","Find in folder"))) ui_search_folder(ui,child);
+        ui_side_item(ui,root,SIDE_DETAILS,L("文件详情","Details"),child,NULL,NULL);
+    } else if (!dirs) {
+        if (kit_menu_item(ui,L("打开所选文件","Open selected"))) {
+            for (int i=0;i<Fsel.n;i++) ui_tab_open_file(root,Fsel.selected[i],false);
+        }
+        if (Fsel.n==2) ui_side_item(ui,root,SIDE_COMPARE,L("比较所选文件","Compare files"),paths,NULL,NULL);
     }
-    if (kit_menu_item(ui, TR(files_copy_relative))) cui_set_clipboard_text(ui, child);
     kit_menu_separator(ui);
-    if (kit_menu_item(ui, TR(files_rename))) {
-        REN.on = REN.focus = true;
-        yc_snprintf(REN.path, sizeof REN.path, "%s", child);
-        yc_snprintf(REN.name, sizeof REN.name, "%s", name);
+    bool cut=kit_menu_item(ui,L("剪切","Cut"));
+    bool copy=kit_menu_item(ui,L("复制","Copy"));
+    if (cut || copy) { yc_replace(&Fsel.clipboard,paths); Fsel.move=cut; }
+    if (!multi && kit_menu_item(ui,L("粘贴","Paste"),.disabled=!Fsel.clipboard)) paste_to(root,Fsel.clipboard,parent,Fsel.move);
+    ui_side_copy(ui,root,paths);
+    ui_side_item(ui,root,SIDE_PROMPT,L("复制为提示词…","Copy as prompt…"),paths,NULL,NULL);
+    if (!dir && !dirs && kit_menu_item(ui,"Git",.shortcut="›")) ui_side_more(ui,root,paths,git_menu);
+    kit_menu_separator(ui);
+    if (!multi && kit_menu_item(ui,TR(files_rename))) {
+        REN.on=REN.focus=true;
+        yc_snprintf(REN.path,sizeof REN.path,"%s",child);
+        yc_snprintf(REN.name,sizeof REN.name,"%s",name);
     }
-    if (kit_menu_item(ui, TR(common_trash))) ui_cmd(CMD_FILE_OP, 0, root, child, NULL, FILE_OP_TRASH, 0);
+    if (kit_menu_item(ui,TR(common_trash),.danger=true)) ui_side_confirm(root,TR(common_trash),paths,trash_all,paths);
+    free(paths);
     kit_menu_end(ui);
 }
 
@@ -463,6 +590,7 @@ static int row_of(const char *path, const char *target, int *row) {
     const ui_dir *d = find_dir(path);
     if (!d) return -1;
     for (int i = 0; i < d->n; i++) {
+        if (hidden_entry(d,i)) continue;
         char *child = *path ? yc_printf("%s/%s", path, d->names[i]) : yc_strdup(d->names[i]);
         int at = (*row)++;
         if (!strcmp(child, target)) { free(child); return at; }
@@ -486,6 +614,15 @@ void ui_files_locate(int64_t root) {
     locating = true;   /* scrolled once the folders are listed */
 }
 
+void ui_files_show_path(cui_ctx *ui,int64_t root,const char *path) {
+    ui_set_view(ui,VIEW_FILES);
+    files_follow(root);
+    Fsel.filter[0]=0;
+    ui_tab_open_file(root,path,false);
+    ui_files_open(root,path);
+    ui_files_locate(root);
+}
+
 int ui_files_test_open(void) { return M.files.nopen; }   /* self test: folders open in the tree */
 static char fold_probe[256];        /* self test: the folder whose opening to follow */
 static float fold_probed = -1;
@@ -500,6 +637,7 @@ static int rows_under(const char *path) {
     if (!d) return 0;
     int n = d->n + (NEW.on && !strcmp(NEW.parent, path)) + (d->more > 0);
     for (int i = 0; i < d->n; i++) {
+        if (hidden_entry(d,i)) { n--; continue; }
         if (!d->dirs[i]) continue;
         char *child = *path ? yc_printf("%s/%s", path, d->names[i]) : yc_strdup(d->names[i]);
         if (open_index(child) >= 0) n += rows_under(child);
@@ -577,6 +715,7 @@ static void tree(cui_ctx *ui, int64_t root, const char *path, int depth) {
         return;
     }
     for (int i = 0; i < d->n; i++) {
+        if (hidden_entry(d,i)) continue;
         char *child = *path ? yc_printf("%s/%s", path, d->names[i]) : yc_strdup(d->names[i]);
         bool open = d->dirs[i] && open_index(child) >= 0;
         if (VT.on && !(REN.on && !strcmp(REN.path, child)) && vt_skip(open ? rows_under(child) : 0)) { free(child); continue; }
@@ -595,7 +734,12 @@ static void tree(cui_ctx *ui, int64_t root, const char *path, int depth) {
         if (fold > 0 && fold < 1) VT.folding = true;   /* moving: the next frame builds every row */
         if (fold_probe[0] && !strcmp(fold_probe, child)) fold_probed = fold;
         r.turn = fold;
-        r.selected = !d->dirs[i] && M.files.path && !strcmp(M.files.path, child);
+        r.selected = Fsel.n>1?chosen(child)>=0:(!d->dirs[i] && M.files.path && !strcmp(M.files.path,child));
+        if (Fsel.drag) {
+            cui_vec2 pt=cui_mouse_pos(ui);
+            cui_rect rect=cui_get_rect(ui,cui_make_id(ui,"row"));
+            r.selected=d->dirs[i] && pt.y>=rect.y && pt.y<rect.y+rect.h && pt.x>=rect.x && pt.x<rect.x+rect.w;
+        }
         r.git = model_git_letter(tree_git, child);
         r.agent = !d->dirs[i] && model_agent_changed(tree_agent, child);
         r.hovered = ui_hovering(ui, "row");
@@ -610,11 +754,41 @@ static void tree(cui_ctx *ui, int64_t root, const char *path, int depth) {
             continue;
         }
         cui_canvas_result res = ui_bench_item(ui, "row", row_h, paint_tree_row, &r, sizeof r);
+        if (res.pressed && cui_mouse_clicked(ui,CUI_MOUSE_LEFT)) {
+            Fsel.down=cui_mouse_pos(ui);
+            free(Fsel.source); Fsel.source=selected_paths(child);
+        }
+        cui_vec2 cursor=cui_mouse_pos(ui);
+        bool over=cursor.x>=res.rect.x && cursor.x<res.rect.x+res.rect.w && cursor.y>=res.rect.y && cursor.y<res.rect.y+res.rect.h;
+        if (res.hovered || (Fsel.drag && over)) {
+            Fsel.row_hot=true;
+            if (Fsel.drag) {
+                yc_replace(&Fsel.dest,d->dirs[i]?child:path);
+                kit_tooltip(ui,cui_key_mods(ui)&CUI_MOD_ALT?L("复制到此处","Copy here"):L("移动到此处","Move here"),UI_K_NONE);
+            }
+        }
         if (test_row_path && !strcmp(test_row_path, child)) test_row_rect = res.rect;
         if (r.hovered) {   /* a name that is cut shows whole */
             float width = ui_bench_width(ui, BENCH_ENTRY, r.name);
             float need = tree_text_offset(depth) + width + (r.agent ? 16 : 0) + (r.git ? 30 : 12);
             ui_reveal(ui, "row", res.rect, 8, need, true, paint_tree_row, &r, sizeof r);
+        }
+        if (cui_focused_id(ui)==cui_make_id(ui,"row") && !REN.on && !NEW.on) {
+            if (cui_shortcut(ui,0,CUI_KEY_F2)) {
+                REN.on=REN.focus=true;
+                yc_snprintf(REN.path,sizeof REN.path,"%s",child);
+                yc_snprintf(REN.name,sizeof REN.name,"%s",d->names[i]);
+            }
+            if (cui_shortcut(ui,CUI_MOD_PRIMARY,CUI_KEY_A)) {
+                unselect();
+                for (int j=0;j<nfl;j++) select_one(FL[j].path);
+            }
+            bool cut=cui_shortcut(ui,CUI_MOD_PRIMARY,CUI_KEY_X);
+            if (cut || cui_shortcut(ui,CUI_MOD_PRIMARY,CUI_KEY_C)) {
+                free(Fsel.clipboard); Fsel.clipboard=selected_paths(child); Fsel.move=cut;
+            }
+            if (Fsel.clipboard && cui_shortcut(ui,CUI_MOD_PRIMARY,CUI_KEY_V))
+                paste_to(root,Fsel.clipboard,d->dirs[i]?child:path,Fsel.move);
         }
         row_menu(ui, root, child, d->names[i], d->dirs[i]);
         if (r.agent && res.hovered) {
@@ -622,13 +796,26 @@ static void tree(cui_ctx *ui, int64_t root, const char *path, int depth) {
             TRF(tip, sizeof tip, files_agent_changed, TS("thread", tree_agent_of && tree_agent_of->title ? tree_agent_of->title : TR(files_this_thread)));
             kit_tooltip(ui, tip, UI_K_NONE);
         } else if (r.link && res.hovered) kit_tooltip(ui, r.link == UI_LINK_BROKEN ? TR(files_symlink_broken) : TR(files_symlink), UI_K_NONE);
-        if (res.clicked) {
+        if (res.clicked && !Fsel.drag) {
             M.files.tree_focused = true;
-            yc_replace(&M.files.folder_pick, d->dirs[i] ? child : path);
-            if (d->dirs[i]) toggle_open(root, child);
-            else {
-                ui_tab_open_file(root, child, ui_pref(PREF_PREVIEW_TABS) && !ui_double_click(ui, child));
-                if (ui_sidebar_floats(ui, ui_dock_rail_width(ui))) M.sidebar_shown = false;
+            int mods=cui_key_mods(ui);
+            select_row(child,mods);
+            if (!(mods&(CUI_MOD_PRIMARY|CUI_MOD_SHIFT))) {
+                yc_replace(&M.files.folder_pick,d->dirs[i]?child:path);
+                if (d->dirs[i]) {
+                    toggle_open(root,child);
+                    yc_replace(&Fsel.recursive,NULL);
+                    if ((mods&CUI_MOD_ALT) && !r.link) {
+                        if (!open) yc_replace(&Fsel.recursive,child);
+                        else for (int k=M.files.nopen-1;k>=0;k--) {
+                            const char *sub=M.files.open[k];
+                            if (!strncmp(sub,child,strlen(child)) && sub[strlen(child)]=='/') toggle_open(root,sub);
+                        }
+                    }
+                } else {
+                    ui_tab_open_file(root,child,ui_pref(PREF_PREVIEW_TABS) && !ui_double_click(ui,child));
+                    if (ui_sidebar_floats(ui,ui_dock_rail_width(ui))) M.sidebar_shown=false;
+                }
             }
         }
         if (d->dirs[i] && kit_fold_begin(ui, fold, open, (open || fold > 0 ? (float)rows_under(child) : 0) * row_h)) { tree(ui, root, child, depth + 1); kit_fold_end(ui); }
@@ -858,11 +1045,6 @@ static void preview(cui_ctx *ui, int64_t root) {
 
 #define STICKY_MAX 7
 
-typedef struct { char *path, *name; int depth, parent, end; bool dir, open; } flat_row;
-
-static flat_row *FL;
-static int nfl, capfl;
-
 /* the visible rows in order, as tree() draws them; end: one past the last row inside a folder */
 static void flatten(const char *path, int depth, int parent) {
     if (NEW.on && !strcmp(NEW.parent, path)) {   /* the new name's field is a row too */
@@ -874,6 +1056,7 @@ static void flatten(const char *path, int depth, int parent) {
     if (!d) return;
     for (int i = 0; i < d->n; i++) {
         if (nfl == capfl) { capfl = capfl ? capfl * 2 : 256; FL = realloc(FL, sizeof *FL * (size_t)capfl); }
+        if (hidden_entry(d,i)) continue;
         int at = nfl++;
         char *child = *path ? yc_printf("%s/%s", path, d->names[i]) : yc_strdup(d->names[i]);
         bool open = d->dirs[i] && open_index(child) >= 0;
@@ -894,6 +1077,8 @@ static void flat_update(void) {
     static uint64_t made;
     static int64_t made_root;
     uint64_t g = 1469598103934665603ull;
+    g^=(unsigned)M.tree_modified+2u*(unsigned)M.tree_hide_ignored;
+    for (const char *s=Fsel.filter;*s;s++) g=(g^(unsigned char)*s)*1099511628211ull;
     const ui_res *r = M.files.root ? ui_res_peek(dir_key("")) : NULL;
     g = (g ^ (r ? r->ver : 0)) * 1099511628211ull;
     for (int i = 0; i < M.files.nopen; i++) {
@@ -1091,6 +1276,30 @@ bool ui_files_test_row_point(const char *path, float *x, float *y) {
 float ui_files_test_fold(const char *path) { yc_snprintf(fold_probe, sizeof fold_probe, "%s", path); return fold_probed; }
 void ui_files_test_hovers(cui_ctx *ui, int *rows, bool *head) { *rows = hovered_rows_last; *head = ui_hovering(ui, "outline-head"); }
 
+/* 用已经订阅的目录逐批展开，不在绘制线程做磁盘遍历。 */
+static void expand_descendants(int64_t root) {
+    if (!Fsel.recursive) return;
+    size_t prefix=strlen(Fsel.recursive);
+    bool loading=false;
+    for (int i=0;i<M.files.nopen && M.files.nopen<100;i++) {
+        const char *p=M.files.open[i];
+        if (strncmp(p,Fsel.recursive,prefix) || (p[prefix] && p[prefix]!='/')) continue;
+        const ui_dir *d=find_dir(p);
+        if (!d) {
+            const ui_res *r=ui_res_peek(dir_key(p));
+            if (r && r->state!=RS_ERROR) loading=true;
+            continue;
+        }
+        for (int j=0;j<d->n && M.files.nopen<100;j++) {
+            if (!d->dirs[j] || (d->links && d->links[j]) || (d->ignored && d->ignored[j])) continue;
+            char *child=yc_printf("%s/%s",p,d->names[j]);
+            if (open_index(child)<0) toggle_open(root,child);
+            free(child);
+        }
+    }
+    if (!loading || M.files.nopen>=100) yc_replace(&Fsel.recursive,NULL);
+}
+
 void ui_files_tree(cui_ctx *ui) {
     int64_t root = model_current_root();   /* the selected thread's folder, else the current project's */
     if (!root) {
@@ -1100,6 +1309,31 @@ void ui_files_tree(cui_ctx *ui) {
         return;
     }
     files_follow(root);
+    if (Fsel.root!=root) {
+        unselect();
+        free(Fsel.pivot); free(Fsel.clipboard); free(Fsel.source); free(Fsel.dest); free(Fsel.recursive);
+        memset(&Fsel,0,sizeof Fsel);
+        Fsel.root=root;
+    }
+    if (Fsel.filter_open) {
+        bool focused=false;
+        cui_row(ui,.width=CUI_FILL,.height=CUI_PX(28),.pad_x=6) {
+            kit_search_field(ui,"filter-files",Fsel.filter,sizeof Fsel.filter,L("按名称筛选","Filter names"),Fsel.focus,&focused);
+            Fsel.focus=false;
+            if (ui_sidebar_tool(ui,"filter-off",ICON_CLEAR_RESULTS,TR(search_clear),false) || (focused && cui_key_pressed(ui,CUI_KEY_ESCAPE))) {
+                Fsel.filter[0]=0; Fsel.filter_open=false;
+            }
+        }
+    }
+    expand_descendants(root);
+    Fsel.row_hot=false;
+    Fsel.row_hot=false;
+    cui_vec2 mouse=cui_mouse_pos(ui);
+    if (Fsel.source && (!cui_window_focused(ui) || cui_key_pressed(ui,CUI_KEY_ESCAPE))) {
+        yc_replace(&Fsel.source,NULL); Fsel.drag=false;
+    }
+    if (Fsel.source && (fabsf(mouse.x-Fsel.down.x)>6 || fabsf(mouse.y-Fsel.down.y)>6)) Fsel.drag=true;
+    if (Fsel.drag) yc_replace(&Fsel.dest,"");
     /* the git letters, and what the agent changed this turn: the core sends them again when the folder changes */
     tree_git = model_git_status(root, YC_PRIO_VISIBLE);
     tree_agent = agent_changes(root);
@@ -1122,7 +1356,7 @@ void ui_files_tree(cui_ctx *ui) {
     hovered_rows_last = hovered_rows;
     hovered_rows = 0;
     sticky_row st[STICKY_MAX];
-    int nst = si.view_h > 0 ? sticky_rows(si.y, si.view_h, st) : 0;
+    int nst = !M.tree_no_sticky && si.view_h > 0 ? sticky_rows(si.y, si.view_h, st) : 0;
     last_sticky = nst;
     last_sticky_top = nst ? FL[st[0].index].path : NULL;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
@@ -1131,6 +1365,16 @@ void ui_files_tree(cui_ctx *ui) {
             vt_begin(&si);
             tree(ui, root, "", 0);
             vt_flush(ui);
+        }
+        cui_rect zone=cui_get_rect(ui,cui_make_id(ui,"tree"));
+        bool inside=mouse.x>=zone.x && mouse.x<zone.x+zone.w && mouse.y>=zone.y && mouse.y<zone.y+zone.h;
+        if (inside && !Fsel.row_hot && cui_mouse_clicked(ui,CUI_MOUSE_RIGHT)) ui_side_more(ui,root,"",root_menu);
+        if (inside && !Fsel.row_hot && !nfl && cui_mouse_clicked(ui,CUI_MOUSE_LEFT) && ui_double_click(ui,"tree-background"))
+            new_in(root,false,"");
+        if (Fsel.source && !cui_mouse_down(ui,CUI_MOUSE_LEFT)) {
+            if (Fsel.drag && inside) paste_to(root,Fsel.source,Fsel.dest,!(cui_key_mods(ui)&CUI_MOD_ALT));
+            Fsel.drag=false;
+            yc_replace(&Fsel.source,NULL);
         }
         if (nst) {
             sticky_paint sp;

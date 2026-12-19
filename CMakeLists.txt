@@ -108,7 +108,7 @@ set(YC_OS_CORE src/os/env.c src/os/proc.c src/os/trash_test.c)   # (daemon_*.c: 
 set(YC_OS_UI src/os/sysfont_lang.c)
 if(WIN32)
     list(APPEND YC_OS_CORE src/os/win32.c src/os/proc_win.c src/os/pty_win.c src/os/product_win.c src/os/trash_win.c src/os/daemon_win.c src/os/selfupdate_win.c src/os/perms_other.c src/os/copy_win.c src/os/memzone.c src/os/memzone_win.c)
-    list(APPEND YC_OS_UI src/os/wake_win.c src/os/sysfont_win.c src/os/filemap_win.c src/os/locale_win.c src/os/notify_other.c src/os/autostart_win.c src/os/menubar_other.c src/os/tray_win.c)
+    list(APPEND YC_OS_UI src/os/wake_win.c src/os/sysfont_win.c src/os/filemap_win.c src/os/locale_win.c src/os/notify_win.c src/os/autostart_win.c src/os/menubar_other.c src/os/tray_win.c)
 elseif(APPLE)
     list(APPEND YC_OS_CORE src/os/proc_posix.c src/os/pty_posix.c src/os/trash_mac.m src/os/daemon_posix.c src/os/selfupdate_posix.c src/os/perms_mac.c src/os/copy_posix.c src/os/memzone.c src/os/memzone_posix.c)
     list(APPEND YC_OS_UI src/os/wake_mac.m src/os/sysfont_mac.c src/os/filemap_posix.c src/os/locale_mac.c src/os/notify_mac.m src/os/winter_mac.m src/os/autostart_posix.c src/os/menubar_mac.m src/os/tray_mac.m)
@@ -124,6 +124,8 @@ endif()
 # core: the server side, on the core thread and its pool (never CUI)
 if(APPLE AND RCODE_C99_TOOLS)
     set(YC_TOOLBOX src/core/toolbox_c99.c src/core/tool_store.c src/core/tool_archive.c src/core/tool_voice.c src/core/tool_image.c src/core/tool_stitch.c src/core/tool_cloud.c src/core/tool_stream.c src/core/tool_realtime.c src/core/tool_translate.c)
+elseif(WIN32)
+    set(YC_TOOLBOX src/core/toolbox_win.c)
 else()
     set(YC_TOOLBOX src/host/no_toolbox.c)
 endif()
@@ -142,7 +144,7 @@ set(YC_CORE
     src/core/agent/drv_acp.c src/core/agent/drv_claude.c src/core/agent/drv_codex.c
     src/core/git/gitops.c src/core/git/gitrepos.c src/core/git/jobs.c src/core/git/worktree.c src/core/git/wtname.c src/core/git/history.c src/core/git/storage.c
     src/core/bot/bot.c src/core/bot/botfiles.c src/core/bot/auto.c src/core/bot/memlines.c src/core/bot/memory.c
-    src/core/fs/files.c src/core/fs/watch.c src/core/fs/backup.c src/core/fs/themes.c src/core/fs/syntaxes.c src/core/fs/attach.c src/core/fs/search.c src/core/fs/format.c src/core/fs/formatters.c src/core/fs/checkers.c src/core/fs/refs.c src/core/fs/perms.c
+    src/core/fs/files.c src/core/fs/sidebar.c src/core/fs/watch.c src/core/fs/backup.c src/core/fs/themes.c src/core/fs/syntaxes.c src/core/fs/attach.c src/core/fs/search.c src/core/fs/format.c src/core/fs/formatters.c src/core/fs/checkers.c src/core/fs/refs.c src/core/fs/perms.c
     src/core/term/termhost.c src/core/term/runconfig.c
     src/core/update/manifest.c src/core/update/update.c)
 set(YCODE_CORE_SOURCES ${YC_BASE} ${YC_PROTO} ${YC_TEXT_CORE} ${YC_SYNTAX_CORE} ${YC_MEDIA} ${YC_OS_CORE} ${YC_CORE})
@@ -204,7 +206,7 @@ set(YC_UI
     src/ui/look/fileicons.c src/ui/look/filekinds_table.c src/ui/look/fonts.c src/ui/look/fontface.c src/ui/look/fontlist.c
     src/ui/look/textfit.c src/ui/look/syncolor.c src/ui/look/thumbs.c src/ui/look/pictures.c
     src/ui/views/chrome.c src/ui/views/dock.c src/ui/views/dock_card.c src/ui/views/sidebar.c src/ui/views/threadlist.c src/ui/views/bots.c src/ui/views/botmemory.c src/ui/views/botpage.c src/ui/views/history.c src/ui/views/storageview.c src/ui/views/usageview.c src/ui/views/roles.c src/ui/views/skillsview.c src/ui/views/mcpview.c src/ui/look/userthemes.c src/ui/look/usersyntax.c src/ui/views/workspace.c src/ui/layout/workbench.c src/ui/layout/section_order.c src/ui/layout/split.c src/ui/layout/stack.c src/ui/views/tabs.c src/ui/views/panes.c src/ui/views/chat.c src/ui/views/chat_images.c src/ui/views/chat_fork.c src/ui/views/translate.c src/ui/views/update.c src/ui/views/msgcard.c src/ui/views/msgcard_data.c
-    src/ui/views/codeblock.c src/ui/views/toolview.c src/ui/views/chat_work.c src/ui/views/chat_handoff.c src/ui/views/question.c src/ui/views/composer.c src/ui/views/composer_reply.c src/ui/views/composer_picker.c src/ui/views/files.c src/ui/views/gitview.c src/ui/views/annotate.c src/ui/views/importview.c
+    src/ui/views/codeblock.c src/ui/views/toolview.c src/ui/views/chat_work.c src/ui/views/chat_handoff.c src/ui/views/question.c src/ui/views/composer.c src/ui/views/composer_reply.c src/ui/views/composer_picker.c src/ui/views/files.c src/ui/views/sidebar_actions.c src/ui/views/gitview.c src/ui/views/annotate.c src/ui/views/importview.c
     src/ui/views/branches.c src/ui/views/searchview.c src/ui/views/picker.c src/ui/views/settingsview.c src/ui/views/theme_cards.c src/ui/views/providerview.c src/ui/views/permsview.c src/ui/views/diagram.c
     src/ui/editor/editor.c src/ui/editor/find.c src/ui/editor/fold.c src/ui/editor/park.c src/ui/editor/edmenu.c src/ui/editor/analysis.c src/ui/editor/complete.c src/ui/editor/suggest.c src/ui/editor/links.c src/ui/editor/typing.c src/ui/editor/blame.c src/ui/editor/docsync.c src/ui/editor/nav.c src/ui/editor/mdpreview.c
     src/ui/term/term.c src/ui/term/termpanel.c
@@ -304,6 +306,8 @@ elseif(UNIX)
         target_compile_definitions(ycode PRIVATE YCODE_X11_WAKE)
     endif()
 elseif(WIN32)
+    target_sources(ycode PRIVATE src/os/desktop_win.c src/ui/views/windows_tools.c)
+    target_link_libraries(ycode PRIVATE ole32 oleaut32 msimg32)
     target_link_libraries(ycode PRIVATE shell32 user32 gdi32 advapi32)   # trash_win.c: the Recycle Bin, Explorer; tray_win.c, autostart_win.c
 endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")

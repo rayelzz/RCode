@@ -66,6 +66,30 @@ static void write_folds(yyjson_mut_doc *d, yyjson_mut_val *root) {
     yyjson_mut_obj_add_bool(d, folds, "bench_files", M.bench_files_closed);
     yyjson_mut_obj_add_bool(d, folds, "bench_outline", M.bench_outline_open);
     yyjson_mut_obj_add_bool(d, folds, "git_tree", M.git_tree);
+    yyjson_mut_obj_add_bool(d,folds,"git_index",M.git_index);
+    yyjson_mut_obj_add_int(d,folds,"git_order",M.git_order);
+    yyjson_mut_obj_add_bool(d,folds,"git_hide_nested",M.git_hide_nested);
+    yyjson_mut_obj_add_int(d,folds,"outline_place",M.outline_place);
+    yyjson_mut_obj_add_bool(d,folds,"tree_modified",M.tree_modified);
+    yyjson_mut_obj_add_bool(d,folds,"tree_auto",M.tree_auto);
+    yyjson_mut_obj_add_bool(d,folds,"hide_ignored",M.tree_hide_ignored);
+    yyjson_mut_obj_add_bool(d,folds,"no_sticky",M.tree_no_sticky);
+    yyjson_mut_val *recent=yyjson_mut_arr(d), *attached=yyjson_mut_arr(d), *docs=yyjson_mut_arr(d);
+    for (int i=0;i<12 && M.recent_projects[i];i++) yyjson_mut_arr_add_int(d,recent,M.recent_projects[i]);
+    for (int i=0;i<48;i++) {
+        if (M.attached[i][0]) {
+            yyjson_mut_arr_add_int(d,attached,M.attached[i][0]);
+            yyjson_mut_arr_add_int(d,attached,M.attached[i][1]);
+        }
+        if (!M.outline_files[i] || !M.outline_hidden[i][0]) continue;
+        yyjson_mut_val *doc=yyjson_mut_arr(d);
+        yyjson_mut_arr_add_uint(d,doc,M.outline_files[i]);
+        for (int j=0;j<64 && M.outline_hidden[i][j];j++) yyjson_mut_arr_add_uint(d,doc,M.outline_hidden[i][j]);
+        yyjson_mut_arr_append(docs,doc);
+    }
+    yyjson_mut_obj_add_val(d,folds,"recent_projects",recent);
+    yyjson_mut_obj_add_val(d,folds,"attached",attached);
+    yyjson_mut_obj_add_val(d,folds,"outline_docs",docs);
     yyjson_mut_obj_add_val(d, root, "folds", folds);
 }
 
@@ -86,6 +110,22 @@ static void read_folds(yyjson_val *folds) {
     M.bench_files_closed = yyjson_is_true(yyjson_obj_get(folds, "bench_files"));
     M.bench_outline_open = yyjson_is_true(yyjson_obj_get(folds, "bench_outline"));
     M.git_tree = yyjson_is_true(yyjson_obj_get(folds, "git_tree"));
+    M.git_index=yyjson_is_true(yyjson_obj_get(folds,"git_index"));
+    M.git_hide_nested=yyjson_is_true(yyjson_obj_get(folds,"git_hide_nested"));
+    M.git_order=(int)yyjson_get_uint(yyjson_obj_get(folds,"git_order"))%3;
+    M.outline_place=(int)yyjson_get_uint(yyjson_obj_get(folds,"outline_place"))%3;
+    M.tree_modified=yyjson_is_true(yyjson_obj_get(folds,"tree_modified"));
+    M.tree_auto=yyjson_is_true(yyjson_obj_get(folds,"tree_auto"));
+    M.tree_hide_ignored=yyjson_is_true(yyjson_obj_get(folds,"hide_ignored"));
+    M.tree_no_sticky=yyjson_is_true(yyjson_obj_get(folds,"no_sticky"));
+    yyjson_val *recent=yyjson_obj_get(folds,"recent_projects"), *attached=yyjson_obj_get(folds,"attached"), *docs=yyjson_obj_get(folds,"outline_docs");
+    for (int i=0;i<12;i++) M.recent_projects[i]=yyjson_get_sint(yyjson_arr_get(recent,i));
+    for (int i=0;i<48;i++) {
+        for (int j=0;j<2;j++) M.attached[i][j]=yyjson_get_sint(yyjson_arr_get(attached,2*i+j));
+        yyjson_val *doc=yyjson_arr_get(docs,i);
+        M.outline_files[i]=yyjson_get_uint(yyjson_arr_get(doc,0));
+        for (int j=0;j<64;j++) M.outline_hidden[i][j]=yyjson_get_uint(yyjson_arr_get(doc,j+1));
+    }
 }
 
 static int64_t tab_root(const ui_tab *t) {

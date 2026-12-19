@@ -254,7 +254,7 @@ char *yc_git_changes(const char *repo, yc_git_file_cb cb, void *u) {
         const char *o = old_text ? old_text : "";
         const char *x = index_at[i] >= 0 ? (texts[index_at[i]] ? texts[index_at[i]] : "") : o;
         char status = e[i].status == 'A' && e[i].change == 'U' ? '?' : e[i].status;   /* untracked: its own group in the Git view */
-        cb(u, e[i].path, status, o, new_text ? new_text : "", strcmp(x, o) ? x : NULL);
+        cb(u, e[i].path, status, o, new_text ? new_text : "", index_at[i]>=0 ? x : NULL);
         free(new_text);
     }
     for (int i = 0; i < ns; i++) { free(specs[i]); free(texts[i]); }
@@ -315,6 +315,43 @@ void yc_git_worktree_rollback(const char *repo, const char *path, const char *br
  * something is, else everything. `amend` rewrites the last commit (its message kept when `message`
  * is empty). */
 char *yc_git_commit(const char *repo, const char *message, const char *paths, bool amend, char **summary) {
+    return yc_git_commit_opts(repo,message,paths,amend,false,false,summary);
+}
+
+/* 暂存区布局只接受界面列出的整个暂存区。清空或多了路径时不能回退到 git add -A。 */
+static bool same_index(const char *repo,const char *paths) {
+    if (!paths || !*paths) return false;
+    char *args[]={"git","diff","--cached","--no-renames","--name-only","-z",NULL};
+    char *data=NULL;
+    size_t size=0;
+    int rc=yc_run_bytes(repo,args,&data,&size,4u<<20);
+    if (rc || !size) { free(data); return false; }
+    size_t count=0;
+    for (const char *p=paths;*p;) {
+        size_t n=strcspn(p,"\n");
+        if (!n) { free(data); return false; }
+        count++;
+        p+=n; if (*p) p++;
+    }
+    for (size_t i=0;i<size;) {
+        const char *name=data+i;
+        bool found=false;
+        for (const char *p=paths;*p;) {
+            size_t n=strcspn(p,"\n");
+            if (n==strlen(name) && !memcmp(name,p,n)) { found=true; break; }
+            p+=n; if (*p) p++;
+        }
+        if (!found || !count) { free(data); return false; }
+        count--; i+=strlen(name)+1;
+    }
+    free(data);
+    return count==0;
+}
+char *yc_git_commit_opts(const char *repo,const char *message,const char *paths,bool amend,bool staged_only,bool skip,char **summary) {
+    if (staged_only) {
+        if (!same_index(repo,paths)) return yc_t("core-git-step-failed","index changed",NULL);
+        paths=NULL;
+    }
     if (summary) *summary = NULL;
     char *out = NULL;
     int npaths = 0;
@@ -351,6 +388,7 @@ char *yc_git_commit(const char *repo, const char *message, const char *paths, bo
         int any = yc_run(repo, staged, NULL, &out, 1 << 16);   /* 1: something is staged, commit just that */
         free(out);
         out = NULL;
+        if (any!=1 && staged_only) { free(argv); return yc_t("core-git-step-failed","index changed",NULL); }
         if (any != 1 && !amend) {
             char *add[] = { "git", "add", "-A", NULL };
             if (yc_run_merged(repo, add, &out, 1 << 20) != 0) { char *e = yc_t("core-git-op-failed", "add", out ? out : ""); free(out); free(argv); return e; }
@@ -362,6 +400,10 @@ char *yc_git_commit(const char *repo, const char *message, const char *paths, bo
         if (message && *message) { argv[k++] = "-m"; argv[k++] = (char *)message; }
         else argv[k++] = "--no-edit";
         argv[k] = NULL;
+    }
+    if (skip) {
+        memmove(argv+3,argv+2,(size_t)(k-1)*sizeof *argv);
+        argv[2]="--no-verify";
     }
     int rc = yc_run_merged(repo, argv, &out, 1 << 20);
     free(argv);

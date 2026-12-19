@@ -126,6 +126,7 @@ enum {
     EV_TOOLBOX,       /* 单窗口的草稿、工具状态及设置跳转 */
     EV_FORKED,        /* thread 来源，base 新会话，ver 请求号，s1 失败提示 */
     EV_REMOTE,         /* 专用通道的身份、版本、权限和回执。仅发往指定连接 */
+    EV_SIDEBAR,       /* 侧栏任务结果，仅回到请求窗口 */
     EV_KINDS           /* not a kind: the count, for proto/route.c's table */
 };
 
@@ -285,6 +286,8 @@ enum {
     CMD_FORK,         /* thread 来源，seq 指定回复或 0 侧聊，ver 请求号，s1 首问，s2 附件，s3 点名，s4 新标题 */
     CMD_REMOTE,       /* s1 操作，s2 请求号，s3 预期版本；act 的 blob 是一条完整命令 */
     CMD_HTML_THEME,   /* 当前查看端的颜色表，只用于后台预览 */
+    CMD_SIDEBAR,      /* thread 是工作目录，s1 是逐行路径，s2 参数，s3 分支，s4 第二参数 */
+
     /* new kinds go at the end (both enums): a core and a client of different builds number them the same (YC_PROTO_VERSION) */
 };
 
@@ -383,6 +386,14 @@ enum { FILE_TEXT = 0, FILE_BINARY, FILE_IMAGE, FILE_LARGE };   /* FILE_LARGE: te
 /* thread status */
 enum { TH_IDLE = 0, TH_STARTING, TH_RUNNING, TH_ERROR };
 
+enum {
+    SIDE_COPY = 1, SIDE_MOVE, SIDE_COMPARE, SIDE_PROMPT, SIDE_DETAILS,
+    SIDE_STAGE, SIDE_UNSTAGE, SIDE_STASH, SIDE_ROLLBACK, SIDE_IGNORE, SIDE_LOCAL_IGNORE,
+    SIDE_LOG, SIDE_COMPARE_REF, SIDE_LOG_REPO, SIDE_TAG, SIDE_NEW_BRANCH, SIDE_MERGE, SIDE_REBASE,
+    SIDE_RENAME_BRANCH, SIDE_DELETE_BRANCH, SIDE_DELETE_TAG, SIDE_PUSH_TAG, SIDE_REMOTE_LIST,
+    SIDE_ADD_REMOTE, SIDE_EDIT_REMOTE, SIDE_REMOVE_REMOTE, SIDE_PUSH_TO, SIDE_PULL_FROM,
+    SIDE_HEAD, SIDE_UNDO, SIDE_PREVIOUS, SIDE_SIGN, SIDE_AUTHORS, SIDE_CHECK, SIDE_STATUS, SIDE_PRUNE
+};
 enum { FILE_OP_NEW_FILE = 0, FILE_OP_NEW_DIR, FILE_OP_RENAME, FILE_OP_TRASH, FILE_OP_REVEAL };
 
 /* ---- resources ---- */
@@ -539,7 +550,7 @@ typedef struct {
 #define YC_TERMS 8   /* terminals (shells) a root may have at once: the terminal panel's tabs */
 #define YC_TERM_CREDIT (1u << 20)     /* a shell's output the UI may have not taken yet (CMD_TERM_ACK) */
 #define YC_TERM_ACK_STEP (64u << 10)
-enum { GIT_COMMIT_AMEND = 1, GIT_COMMIT_PUSH = 2 };   /* CMD_GIT_COMMIT i1 */
+enum { GIT_COMMIT_AMEND = 1, GIT_COMMIT_PUSH = 2, GIT_COMMIT_INDEX = 4, GIT_COMMIT_SYNC = 8, GIT_COMMIT_SKIP = 16 };   /* CMD_GIT_COMMIT i1 */
 enum { YC_SWITCH_PLAIN, YC_SWITCH_CREATE, YC_SWITCH_TRACK, YC_SWITCH_DETACH };   /* CMD_GIT_SWITCH i1 */
 
 /* EV_SUMMARY 的 base 第 49–51 位描述 i3 这一轮，旧版本和历史记录为未知。 */

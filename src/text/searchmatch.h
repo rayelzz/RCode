@@ -28,6 +28,10 @@ int yc_search_buffer(const yc_search_pat *p, const char *buf, size_t n, yc_searc
 /* buf with every match replaced: repl as it is, or for a regular expression with $0..$9 the
  * groups ($$ a dollar sign); empty matches are left. malloc'd, *out_n its length, *count the
  * matches replaced; NULL when nothing matched. */
+/* 只替换预览中保留的行、字节位置。省略范围时沿用整文件替换。 */
+typedef struct { int line, at; } yc_search_pos;
+char *yc_search_replace_selected(const yc_search_pat *p, const char *buf, size_t n, const char *repl,
+                                  size_t *out_n, int *count, const yc_search_pos *pos, int total);
 char *yc_search_replace_buffer(const yc_search_pat *p, const char *buf, size_t n, const char *repl, size_t *out_n, int *count);
 
 /* RK_SEARCH's key path: "include \x1f exclude \x1f navigation \x1f query", the query last and whole (it may

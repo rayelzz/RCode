@@ -54,6 +54,17 @@ static bool replaced(const char *q, int flags, const char *text, const char *rep
 }
 
 void test_search_replace(void) {
+    /* 只替换第二处，保留中文前缀、分组和原换行。 */
+    const char *original="前言\r\nA1 A2\r\n";
+    yc_search_pat *pat=yc_search_pat_new("A([0-9])",YC_SEARCH_REGEX);
+    yc_search_pos second={2,3};
+    size_t bytes=0;
+    int hits=0;
+    char *result=yc_search_replace_selected(pat,original,strlen(original),"B$1",&bytes,&hits,&second,1);
+    CHECK(hits==1 && result && !strcmp(result,"前言\r\nA1 B2\r\n"));
+    free(result);
+    yc_search_pat_free(pat);
+
     CHECK(replaced("foo", 0, "foo bar FOO\nfoofoo\n", "x", "x bar x\nxx\n", 4));                        /* any case */
     CHECK(replaced("foo", YC_SEARCH_CASE, "foo bar FOO\n", "x", "x bar FOO\n", 1));
     CHECK(replaced("foo", YC_SEARCH_WORD, "foo food foo\n", "x", "x food x\n", 2));                     /* whole words */

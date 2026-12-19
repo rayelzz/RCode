@@ -1458,6 +1458,8 @@ static void search_take(const ui_res *r, ui_search *S, size_t from) {
             h->col = atoi(f[2]);
             h->len = atoi(f[3]);
             h->at = atoi(f[4]);
+            const char *stamp=strchr(f[4],':');
+            h->version=stamp?(unsigned)strtoul(stamp+1,NULL,10):0;
             if (h->col < 0) h->col = 0;
             if (h->len < 0) h->len = 0;
             if (h->col > tl) h->col = tl;
@@ -1922,6 +1924,7 @@ void model_apply(yc_msg *m) {
         if (m->s1) ui_editor_saved(m->thread, m->s1, m->i1);
         if (!m->i1 && m->s2) { yc_replace(&M.toast_text, m->s2); M.toast_tone = 2; }
         break;
+    case EV_SIDEBAR: ui_side_result(m); break;
     case EV_FILE_OP: ui_files_op_done(m->thread, m->i1, m->i2 != 0, m->s1, m->s2); break;
     case EV_REPLACED: ui_search_replaced(m); break;
     case EV_UI_STATE: ui_session_restore(m->s1); break;

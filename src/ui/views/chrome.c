@@ -654,7 +654,7 @@ static void paint_status(cui_ctx *ui, cui_rect bar, void *user) {
     if (s->hover == SB_USAGE) cui_draw_rect(ui,pill,CUI_CORNERS(UI_RADIUS_ROW),ui_c(p->hover));
     cui_draw_icon(ui,CUI_ICON_CHART_BAR,pill,15,ui_c(s->hover==SB_USAGE ? p->text : p->text_muted));
     sb_hits[SB_USAGE]=pill;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     right -= STATUS_SLOT + STATUS_GAP;
     slot = right - STATUS_SLOT;
     pill.x = slot - CRUMB_PAD;
@@ -847,7 +847,7 @@ static void status_bar(cui_ctx *ui) {
         if (r.clicked) { ui_usage_page_part(0); ui_settings_open(SET_PAGE_USAGE); }
     }
     if (s.hover == SB_GEAR) kit_tooltip_rect(ui, TR(settings_title), UI_K_SETTINGS, sb_hits[SB_GEAR]);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     if (s.hover == SB_TOOLS) kit_tooltip_rect(ui, TR(toolbox_name), UI_K_NONE, sb_hits[SB_TOOLS]);
     if (r.clicked && s.hover == SB_TOOLS) cui_popover_toggle(ui,"status-tools");
     kit_menu(ui,"status-tools",.anchor=sb_hits[SB_TOOLS],.placement=CUI_PLACE_TOP_END) { ui_toolbox_menu(ui,NULL); }

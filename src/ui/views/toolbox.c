@@ -48,6 +48,9 @@ int ui_toolbox_uses(const char *id, int uses[8]) {
 void ui_toolbox_prefs(const char *json) {
     yyjson_doc_free(settings);
     settings = json ? yyjson_read(json, strlen(json), 0) : NULL;
+#ifdef _WIN32
+    ui_win_tool_keys(!strcmp(ui_toolbox_value("toolbox.windowsHotkeys"),"on"));
+#endif
 }
 
 void ui_toolbox_set(const char *key, const char *v) {
@@ -69,6 +72,10 @@ void ui_toolbox_selected(const char *text) {
 #endif
 
 void ui_toolbox_run(const char *action, ui_thread *t) {
+#ifdef _WIN32
+    ui_win_tool(action,NULL);
+    return;
+#endif
 #ifdef RCODE_C99_TOOLS
     if (!strcmp(action,"importModel")) {
         char *path=yc_tools_pick(NULL);
@@ -119,6 +126,9 @@ static bool insert_pending(ui_thread *t) {
 }
 
 void ui_toolbox_dialog(cui_ctx *ui) {
+#ifdef _WIN32
+    ui_win_tools_frame(ui);
+#endif
     if (!choose_target || !npending) return;
     ui_thread *t=ui_shown_thread();
     ui_project *project=model_project(target_project);
@@ -160,6 +170,9 @@ void ui_toolbox_dialog(cui_ctx *ui) {
 
 void ui_toolbox_event(const yc_msg *m) {
     if (!m->s1) return;
+#ifdef _WIN32
+    if (!strcmp(m->s1,"win-result")) { ui_win_tool_result(m); return; }
+#endif
     if (!strcmp(m->s1,"status")) {
         yyjson_doc_free(health);
         health = m->s2 ? yyjson_read(m->s2, strlen(m->s2), 0) : NULL;
@@ -190,6 +203,20 @@ void ui_toolbox_event(const yc_msg *m) {
 }
 
 void ui_toolbox_menu(cui_ctx *ui, ui_thread *target) {
+#ifdef _WIN32
+    if (ui_remote()) { kit_menu_label(ui,SIDE_LABEL("请在本机使用","Local window only")); return; }
+    bool keys=!strcmp(ui_toolbox_value("toolbox.windowsHotkeys"),"on");
+    for (int i=0;i<TOOL_MENU_COUNT;i++) {
+        const char *op=tool_menu[i].action;
+        const char *shortcut=!strcmp(op,"record")?"Win+Shift+R":!strcmp(op,"voice")?"Win+H":
+            !strcmp(op,"clipboard")?"Win+V":keys && !strcmp(op,"shot")?"Ctrl+Alt+A":
+            keys && !strcmp(op,"ocr")?"Ctrl+Alt+O":NULL;
+        if (kit_menu_item(ui,yc_tr(tool_menu[i].label),.shortcut=shortcut)) ui_win_tool(op,NULL);
+    }
+    kit_menu_separator(ui);
+    if (kit_menu_item(ui,TR(toolbox_setup))) ui_win_tool("keys",NULL);
+    return;
+#endif
     if (npending) {
         if (kit_menu_item(ui, TR(toolbox_insert))) choose_target=true;
         if (kit_menu_item(ui, TR(toolbox_discard))) drop_pending();

@@ -34,6 +34,7 @@ void yc_git_worktree_rollback(const char *repo, const char *path, const char *br
 
 /* git commit -m message: what is staged, or (nothing staged) every change, as git add -A would.
  * Returns an error text or NULL; *summary gets the new commit line. */
+char *yc_git_commit_opts(const char *repo,const char *message,const char *paths,bool amend,bool staged,bool skip,char **summary);
 char *yc_git_commit(const char *repo, const char *message, const char *paths, bool amend, char **summary);   /* paths: one a line, NULL every change */
 char *yc_git_discard(const char *repo, const char *path);   /* a file back to HEAD */
 /* "l|r|t \t name \t *?" a line each; NULL: not a repository (*err NULL), or git failed (*err why, yc_git_failure's) */

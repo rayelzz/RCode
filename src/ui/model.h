@@ -324,6 +324,7 @@ typedef struct {
     int line;                     /* from 1 */
     int col, len;                 /* the match in text, bytes; len 0: an empty match */
     int at;                       /* the match's byte in the whole line */
+    unsigned version;
     uint32_t path_at, text_at;    /* where path and text are in the copy's data (it moves as batches come) */
 } ui_search_hit;
 
@@ -390,6 +391,8 @@ typedef struct {
     const ui_diff_file *diff_files;   /* RK_CHANGES of (diff_thread, diff_turn): its copy's (model_changes_point) */
     int ndiff;
     unsigned diff_gen;                /* one more each time diff_files is another list (its address may be the freed one's) */
+    bool git_index, git_hide_nested;
+    int git_order;
     bool git_tree;                    /* 改动面板的文件树视图，默认平铺列表 */
     int diff_selected;
     char *diff_keep;              /* the selected file's path: selected again when the list changes */
@@ -428,6 +431,10 @@ typedef struct {
                                    * the status bar tells of its file; else of the page's thread */
     float bench_page_width;       /* 工作台单独记忆拖动宽度，0 随可用空间平分 */
     float bench_threads_height;   /* the workbench's threads over its files, as dragged by the edge between, 0 the default */
+    bool tree_modified, tree_auto, tree_no_sticky, tree_hide_ignored;
+    int64_t recent_projects[12], attached[48][2];
+    uint64_t outline_files[48], outline_hidden[48][64];
+    int outline_place; /* 0 侧栏，1 编辑区底部，2 编辑区右侧 */
     float bench_outline_height;
     bool bench_threads_closed, bench_files_closed, bench_outline_open;   /* 工作台单独记忆，旧存档仍展开会话和文件 */
     bool sidebar_shown;

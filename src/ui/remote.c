@@ -85,7 +85,7 @@ static void recent(cui_ctx *ui) {
 }
 
 void ui_remote_button(cui_ctx *ui) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     bool remote = ui_remote();
     const char *name = ui_remote_label();
     const char *short_name = strlen(name)>12 ? "SSH" : name;

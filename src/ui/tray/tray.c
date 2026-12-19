@@ -28,7 +28,7 @@
 #include "os/tray.h"
 #include "ui/lang/tr.h"
 #include "ui/tray/tray.h"
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
 #include "ui/tray/tool_menu.h"
 #endif
 #include <stdio.h>
@@ -148,7 +148,7 @@ static void settings(const char *json) {
 }
 
 static void open_window(const char *arg);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
 enum { TOOL_BASE = 20 };
 #endif
 static void window_lost(int work);
@@ -304,7 +304,7 @@ static void build(void) {
         ROW(.label = TR(tray_pause_all), .id = ID_PAUSE, .checked = paused_all);
     }
     ROW(.separator = true);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     ROW(.label = TR(toolbox_name), .submenu = true);
     for (int i=0;i<TOOL_MENU_COUNT && n < MENU_MAX-6;i++)
         ROW(.label=yc_tr(tool_menu[i].label),.id=TOOL_BASE+i,.child=true);
@@ -389,7 +389,14 @@ static bool confirm(const char *title, const char *text) {
 }
 
 static void clicked(int id) {
-#ifdef __APPLE__
+#ifdef _WIN32
+    if (id>=TOOL_BASE && id<TOOL_BASE+TOOL_MENU_COUNT) {
+        char *arg=yc_printf("--open-tool=%s",tool_menu[id-TOOL_BASE].action);
+        open_window(arg);
+        free(arg);
+        return;
+    }
+#elif defined(__APPLE__)
     if (id>=TOOL_BASE && id<TOOL_BASE+TOOL_MENU_COUNT) {
         yc_msg *m=yc_msg_new(CMD_TOOLBOX);
         m->s1=yc_strdup(tool_menu[id-TOOL_BASE].action);

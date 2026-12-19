@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   installer-paths:
-    if: github.ref_name == 'windows-dev-port'
+    if: github.ref_name == 'windows-dev-port' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'main')
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
@@ -33,7 +33,7 @@ jobs:
           tests/windows/make-installer-fixture.ps1 -BuildDir $fixture
           tests/windows/test-dev-package.ps1 -BuildDir $fixture -InstallerOnly
   msvc:
-    if: github.ref_name == 'windows-dev-port'
+    if: github.ref_name == 'windows-dev-port' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'main')
     runs-on: windows-2022
     timeout-minutes: 25
     env:
@@ -88,6 +88,19 @@ jobs:
         run: |
           build-dev/windows-x64-msvc/ycode_unit.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise Windows helper, local pipes and SSH fixtures
+        shell: pwsh
+        working-directory: remote
+        run: go test -count=1 ./...
+      - name: Exercise the packaged workbench and WebView2 preview
+        shell: pwsh
+        timeout-minutes: 7
+        run: |
+          $zip = Get-ChildItem 'build-dev/windows-x64-msvc/rcode-dev-*-windows-x64.zip' -File
+          $root = Join-Path $env:RUNNER_TEMP 'RCode 体验'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $root
+          tests/windows/test-workbench.ps1 -Exe "$root\rcode-dev.exe"
+          tests/windows/test-webview.ps1 -Exe "$root\rcode-dev.exe"
       - name: Create checksums
         shell: pwsh
         run: |

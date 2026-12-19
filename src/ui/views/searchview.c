@@ -34,7 +34,7 @@ static struct {
     ui_search_key key;              /* the search asked last */
     bool focus;
     int *rows;                      /* >= 0 a hit; -1 - i: the file header before hit i */
-    int nrows, cap;
+    int nrows, cap, shown_files, shown_hits;
     int rows_for;                   /* the hit count rows were built for (-1: build them again) */
     const ui_search *rows_of;       /* and the hits */
     bool *fold;                     /* by a file's first hit: toggled from all_folded (B5: as many files as there are hits) */
@@ -43,6 +43,11 @@ static struct {
     char include[256], exclude[256];
     char asked_filters[520];
     bool replace_open, details_open;
+    bool open_only, zoom, tree;
+    int64_t zoom_root;
+    char *closed_dir[128];
+    int nclosed;
+    unsigned tabs;
     bool focused[4];                /* the query, the replacement, Include, Exclude had the keyboard last frame */
     bool *gone;                     /* hits dropped from the list (by index), for the hits of key */
     int gone_cap;
@@ -128,24 +133,155 @@ static void fold_toggle(int first) {
     V.rows_for = -1;
 }
 
+#define L SIDE_LABEL
+static void open_hit(int64_t root,const ui_search_hit *h,bool keep);
+static bool visible_file(const char *path) {
+    if (!V.open_only) return true;
+    for (int i=0;i<M.ntabs;i++) if (M.tabs[i].kind==TAB_FILE && M.tabs[i].root==V.key.root && !strcmp(path,M.tabs[i].path)) return true;
+    return false;
+}
+
+static int dir_index(const char *dir) {
+    for (int i=0;i<V.nclosed;i++) if (!strcmp(dir,V.closed_dir[i])) return i;
+    return -1;
+}
+
+static void clear_dirs(void) {
+    while (V.nclosed) free(V.closed_dir[--V.nclosed]);
+}
+
+void ui_search_folder(cui_ctx *ui,const char *path) {
+    if (strlen(path)>=sizeof V.include || strpbrk(path,",*?")) { yc_replace(&M.toast_text,L("目录名无法作为搜索条件","Unsupported folder filter")); return; }
+    ui_set_view(ui,VIEW_SEARCH);
+    yc_snprintf(V.include,sizeof V.include,"%s",path);
+    V.details_open=true; V.changed_at=1e-9;
+    ui_search_focus();
+}
+
+static char confirm_query[256],confirm_repl[256];
+static int confirm_flags;
+static void apply_selected(int64_t root,const char *value) {
+    for (const char *s=value;s && *s;) {
+        const char *end=strchr(s,'\t');
+        if (!end) return;
+        char *path=yc_strndup(s,(size_t)(end-s));
+        bool dirty=ui_editor_dirty(root,path);
+        free(path);
+        if (dirty) { yc_replace(&M.toast_text,L("有未保存编辑，已停止替换","Unsaved edits, stopped")); return; }
+        s=strchr(end,'\n'); if (s) s++;
+    }
+    yc_msg *m=yc_msg_new(CMD_SEARCH_REPLACE);
+    m->thread=root; m->i1=confirm_flags;
+    m->s1=yc_strdup(confirm_query); m->s2=yc_strdup(confirm_repl); m->s4=yc_strdup(value);
+    yc_core_send(m);
+}
+
+/* 记录每个保留命中的字节位置和原文件版本，禁止重新搜索扩大替换范围。 */
+static void preview(int64_t root,int chosen,bool file) {
+    if (root!=V.key.root || S_running || S_error || V.changed_at || !S->done || !S->nhits || (chosen<0 && S->nhits>=5000)) {
+        yc_replace(&M.toast_text,L("请先等搜索完成或缩小搜索范围","Wait for complete search results")); return;
+    }
+    yc_buf selection={0},summary={0};
+    int count=0,files=0;
+    const char *previous=NULL;
+    for (int i=0;i<S->nhits;i++) {
+        const ui_search_hit *h=&S->hits[i];
+        if (hit_gone(i) || !visible_file(h->path) || (chosen>=0 && (file?strcmp(S->hits[chosen].path,h->path)!=0:i!=chosen))) continue;
+        char pos[64];
+        if (!previous || strcmp(previous,h->path)) {
+            if (!h->version || ui_editor_dirty(root,h->path) || strpbrk(h->path,"\t\r\n")) {
+                yc_replace(&M.toast_text,L("文件未保存或版本不可确认，请刷新","Save files and refresh before replacing"));
+                yc_buf_free(&selection); yc_buf_free(&summary); return;
+            }
+            if (selection.len) yc_buf_puts(&selection,"\n");
+            yc_buf_puts(&selection,h->path);
+            yc_snprintf(pos,sizeof pos,"\t%u",h->version);
+            yc_buf_puts(&selection,pos);
+            previous=h->path; files++;
+        }
+        yc_snprintf(pos,sizeof pos,":%d,%d",h->line,h->at);
+        yc_buf_puts(&selection,pos);
+        if (++count<=36) {
+            char *line=yc_printf("%s · %d\n%s\n",h->path,h->line,h->text);
+            yc_buf_puts(&summary,line); free(line);
+            if (!(V.flags&YC_SEARCH_REGEX) && h->len>0) {
+                line=yc_printf("→ %.*s%s%s\n",h->col,h->text,V.repl,h->text+h->col+h->len);
+                yc_buf_puts(&summary,line); free(line);
+            }
+        }
+    }
+    if (count) {
+        yc_snprintf(confirm_query,sizeof confirm_query,"%s",V.asked);
+        yc_snprintf(confirm_repl,sizeof confirm_repl,"%s",V.repl);
+        confirm_flags=V.asked_flags;
+        char *head=yc_printf(L("替换 %d 个文件中的 %d 处？","Replace matches across %d files (%d)?"),files,count);
+        char *detail=yc_printf("%s → %s\n%s%s",V.asked,V.repl,count>36?L("预览前 36 处\n","First 36 matches\n"):"",summary.p);
+        V.zoom=false;
+        ui_side_confirm(root,head,detail,apply_selected,selection.p);
+        free(detail); free(head);
+    }
+    yc_buf_free(&selection); yc_buf_free(&summary);
+}
+
+static void result_menu(cui_ctx *ui,int64_t root,int index,bool file) {
+    kit_context_menu(ui,"search-menu") {
+        const ui_search_hit *h=&S->hits[index];
+        if (kit_menu_item(ui,TR(git_open_file))) { V.zoom=false; open_hit(root,h,true); }
+        if (kit_menu_item(ui,TR(sidebar_locate))) { V.zoom=false; ui_files_show_path(ui,root,h->path); }
+        if (!file && kit_menu_item(ui,L("复制匹配行","Copy matching line"))) cui_set_clipboard_text(ui,h->text);
+        if (V.replace_open && kit_menu_item(ui,file?L("替换此文件…","Replace in file…"):L("替换此处…","Replace match…"))) preview(root,index,file);
+        if (kit_menu_item(ui,L("移除结果","Dismiss result"))) {
+            for (int i=index;i<S->nhits && !strcmp(S->hits[i].path,h->path);i++) { drop_hit(i); if (!file) break; }
+        }
+        ui_side_copy(ui,root,h->path);
+    }
+}
+
 static void build_rows(void) {
+    unsigned tabs=0;
+    if (V.open_only) for (int i=0;i<M.ntabs;i++) tabs=tabs*31+M.tabs[i].uid;
+    if (V.tabs!=tabs) { V.tabs=tabs; V.rows_for=-1; }
     if (V.rows_for == S->nhits && V.rows_of == S) return;
     V.rows_for = S->nhits;
     V.rows_of = S;
     V.nrows = 0;
     int first = 0;
+    V.shown_files=V.shown_hits=0;
+    bool skip=false;
+    char *last_dir=NULL;
     for (int i = 0; i < S->nhits; i++) {
-        if (V.nrows + 2 > V.cap) { V.cap = V.cap ? V.cap * 2 : 256; V.rows = realloc(V.rows, sizeof *V.rows * (size_t)V.cap); }
+        if (V.nrows + 67 > V.cap) { V.cap = V.cap ? V.cap * 2 : 256; V.rows = realloc(V.rows, sizeof *V.rows * (size_t)V.cap); }
         bool head = !i || strcmp(S->hits[i - 1].path, S->hits[i].path);
         if (head) {
             first = i;
             int left = 0;   /* the file's hits not dropped: none, no row for it */
             for (int k = i; k < S->nhits && !strcmp(S->hits[k].path, S->hits[i].path); k++) left += !hit_gone(k);
-            if (!left) continue;
+            skip=!left || !visible_file(S->hits[i].path);
+            if (skip) continue;
+            V.shown_files++; V.shown_hits+=left;
+            const char *p=S->hits[i].path, *slash=strrchr(p,'/');
+            if (V.tree && slash) {
+                const char *part=p;
+                for (int depth=0;part && depth<64;depth++) {
+                    const char *end=depth==63?slash:strchr(part,'/');
+                    if (!end) break;
+                    size_t n=(size_t)(end-p);
+                    char *dir=yc_strndup(p,n);
+                    if (!last_dir || strncmp(last_dir,dir,n) || (last_dir[n] && last_dir[n]!='/'))
+                        V.rows[V.nrows++]=-10001-i*64-depth;
+                    skip=dir_index(dir)>=0;
+                    free(dir);
+                    if (skip || end==slash) break;
+                    part=end+1;
+                }
+                free(last_dir); last_dir=yc_strndup(p,(size_t)(slash-p));
+                if (skip) continue;
+            } else { free(last_dir); last_dir=NULL; }
             V.rows[V.nrows++] = -1 - i;
         }
-        if ((!folded(first) || first == V.anim_first) && !hit_gone(i)) V.rows[V.nrows++] = i;   /* a closing file's, until it has closed */
+        if (!skip && (!folded(first) || first == V.anim_first) && !hit_gone(i)) V.rows[V.nrows++] = i;   /* a closing file's, until it has closed */
     }
+    free(last_dir);
 }
 
 static int count_in_file(int first) {
@@ -178,15 +314,26 @@ static void paint_dismiss(cui_ctx *ui, cui_rect slot, bool hovered) {
 
 typedef struct {
     char name[256], dir[512], count[16];
+    int depth;
     bool open, hovered, on_end, whole;   /* whole: drawn by ui_reveal, nothing at the right end */
     float turn;                          /* the chevron: 0 folded .. 1 open, turning */
 } head_paint;
 
+static int path_depth(const char *p) {
+    int depth=0;
+    if (V.tree) for (;*p && depth<8;p++) if (*p=='/') depth++;
+    return depth;
+}
+static void indent_path(cui_ctx *ui,cui_rect *r,int depth) {
+    for (int i=0;i<depth;i++) cui_draw_rect(ui,(cui_rect){r->x+12+i*12,r->y,1,r->h},CUI_CORNERS(0),ui_c(ui_pal()->indent_guide));
+    r->x+=depth*12; r->w-=depth*12;
+}
 static void paint_head(cui_ctx *ui, cui_rect row, void *user) {
     const head_paint *h = user;
     const yc_palette *p = ui_pal();
     kit_row_band(ui, row, false, false, h->hovered);
     float cy = row.y + row.h / 2;
+    indent_path(ui,&row,h->depth);
     ui_icon_chevron(ui, row.x + PANEL_CHEVRON, cy, 6, h->turn * 1.57079633f, ui_c(p->text_dim));
     ui_icon_file(ui, row.x + PANEL_LEFT, cy, h->name, p->dark);
     float x = row.x + PANEL_TEXT, right = row.x + row.w - 12;
@@ -216,7 +363,7 @@ static void paint_head(cui_ctx *ui, cui_rect row, void *user) {
 
 typedef struct {
     char text[256], number[16];
-    int col, len;
+    int col, len, depth;
     float numbers;               /* the line numbers' column: as wide as the widest */
     bool hovered, on_end;
 } hit_paint;
@@ -226,6 +373,7 @@ static void paint_hit(cui_ctx *ui, cui_rect row, void *user) {
     const yc_palette *p = ui_pal();
     kit_row_band(ui, row, false, false, h->hovered);
     cui_rect slot = end_slot(row);
+    indent_path(ui,&row,h->depth);
     float digit = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, "0", -1).width, pad = (slot.w - digit) / 2;
     float numbers_right = slot.x + slot.w - pad;
     if (h->hovered) paint_dismiss(ui, slot, h->on_end);
@@ -313,7 +461,7 @@ static void fields(cui_ctx *ui, int64_t root) {
             bool can = V.query[0] && V.key.root == root && S->nhits && !S_running;
             if (tool(ui, "replace-all", KIT_TOOL_REPLACE_ALL, false, can, 0, V.flags & YC_SEARCH_REGEX ? TR(search_replace_all_regex) : TR(search_replace_all)) ||
                 (can && (r & CUI_SUBMITTED)))
-                ui_search_replace_all(root);
+                preview(root,-1,false);
         }
         kit_field_end(ui);
     }
@@ -351,9 +499,17 @@ void ui_search_tools(cui_ctx *ui, int64_t root) {
         V.query[0] = 0;
         V.changed_at = 1e-9;
     }
+    if (ui_sidebar_tool(ui,"search-mode",ICON_MORE,TR(common_more),V.tree || V.open_only)) cui_popover_toggle(ui,"search-options");
+    kit_menu(ui,"search-options",.width=216) {
+        if (kit_menu_item(ui,TR(git_file_list),.checked=!V.tree)) { V.tree=false; V.rows_for=-1; }
+        if (kit_menu_item(ui,TR(git_file_tree),.checked=V.tree)) { V.tree=true; V.rows_for=-1; }
+        if (kit_menu_item(ui,L("仅打开的文件","Open files only"),.checked=V.open_only)) { V.open_only=!V.open_only; V.rows_for=-1; }
+        if (kit_menu_item(ui,L("放大搜索","Expand search"))) { V.zoom=true; V.zoom_root=root; V.focus=true; }
+    }
     bool all = V.all_folded && !V.nfolded;
     if (ui_sidebar_tool(ui, "search-fold", all ? ICON_EXPAND_ALL : ICON_COLLAPSE_ALL, all ? TR(search_expand_all) : TR(search_collapse_all), false) && has) {
         V.all_folded = !all;
+        clear_dirs();
         V.nfolded = 0;
         if (V.fold) memset(V.fold, 0, (size_t)V.fold_cap);
         V.rows_for = -1;
@@ -366,6 +522,7 @@ static void hit_row(cui_ctx *ui, int64_t root, int v, float numbers, float rh, c
         const ui_search_hit *h = &S->hits[v];
         hit_paint hp;
         memset(&hp, 0, sizeof hp);
+        hp.depth=path_depth(h->path);
         yc_snprintf(hp.text, sizeof hp.text, "%s", h->text);
         yc_snprintf(hp.number, sizeof hp.number, "%d", h->line);   /* from 1 already */
         hp.col = h->col < (int)strlen(hp.text) ? h->col : (int)strlen(hp.text);
@@ -375,11 +532,12 @@ static void hit_row(cui_ctx *ui, int64_t root, int v, float numbers, float rh, c
         cui_rect slot = end_slot(cui_get_rect(ui, cui_make_id(ui, id)));
         hp.on_end = hp.hovered && mouse.x >= slot.x && mouse.x < slot.x + slot.w && mouse.y >= slot.y && mouse.y < slot.y + slot.h;
         cui_canvas_result res = ui_painted(ui, id, CUI_FILL, CUI_PX(rh), paint_hit, &hp, sizeof hp);
-        if (res.clicked) { if (hp.on_end) drop_hit(v); else open_hit(root, h, ui_double_click(ui, id)); }
+        result_menu(ui,root,v,false);
+        if (res.clicked) { if (hp.on_end) drop_hit(v); else { V.zoom=false; open_hit(root,h,ui_double_click(ui,id)); } }
         if (hp.hovered) cui_set_cursor(ui, CUI_CURSOR_HAND);
 }
 
-void ui_search_view(cui_ctx *ui) {
+static void search_body(cui_ctx *ui) {
     int64_t root = model_current_root();
     if (!root) {
         cui_box(ui, .width = CUI_FILL, .pad = 12) {
@@ -390,13 +548,14 @@ void ui_search_view(cui_ctx *ui) {
     use_hits();
     cui_column(ui, .width = CUI_FILL, .pad_x = 8, .pad_top = UI_SIDEBAR_GAP / 2) {
         fields(ui, root);
+        if (V.key.root==root) build_rows();
         /* the count, its text on the fields' left line (Winc's draw_summary) */
         char sum[96] = "";
         if (V.asked[0] && V.key.root == root) {
-            if (S->nhits) {
+            if (V.shown_hits) {
                 char shown[24];
-                yc_snprintf(shown, sizeof shown, "%d%s", S->nhits, S->nhits >= 5000 ? "+" : "");
-                TRF(sum, sizeof sum, search_summary, TN("results", S->nhits), TS("shown", shown), TN("files", S->files), TS("more", S_running ? "\xe2\x80\xa6" : ""));
+                yc_snprintf(shown, sizeof shown, "%d%s", V.shown_hits, S->nhits >= 5000 ? "+" : "");
+                TRF(sum, sizeof sum, search_summary, TN("results", V.shown_hits), TS("shown", shown), TN("files", V.shown_files), TS("more", S_running ? "\xe2\x80\xa6" : ""));
             } else if (S_error) {   /* it failed (git could not list the files): why, not "no results" (A4) */
                 char why[80];
                 yc_snprintf(sum, sizeof sum, "%s", yc_tr_core(S_error, why, sizeof why));
@@ -441,14 +600,29 @@ void ui_search_view(cui_ctx *ui) {
             int v = V.rows[k];
             char id[32];
             yc_snprintf(id, sizeof id, "sh-%d", v);
-            if (v < 0) {
+            if (v<=-10001) {
+                int key=-10001-v,depth=key%64;
+                const char *p=S->hits[key/64].path,*end=p;
+                for (int i=0;i<=depth;i++) end=strchr(end+(i?1:0),'/');
+                if (depth==63) end=strrchr(p,'/');
+                char *dir=yc_strndup(p,(size_t)(end-p));
+                int slot=dir_index(dir);
+                float fold;
+                if (kit_group(ui,id,slot<0,&fold,.title=yc_basename(dir),.box=KIT_NO_BOX,.chevron_x=12+12*fminf(depth,8),.height=rh)==KIT_HIT_ROW) {
+                    if (slot>=0) { free(V.closed_dir[slot]); V.closed_dir[slot]=V.closed_dir[--V.nclosed]; }
+                    else if (V.nclosed<128) V.closed_dir[V.nclosed++]=yc_strdup(dir);
+                    V.rows_for=-1;
+                }
+                free(dir);
+            } else if (v < 0) {
                 int i = -1 - v;
                 const ui_search_hit *h = &S->hits[i];
                 head_paint hp;
                 memset(&hp, 0, sizeof hp);
+                hp.depth=path_depth(h->path);
                 const char *slash = strrchr(h->path, '/');
                 yc_snprintf(hp.name, sizeof hp.name, "%s", slash ? slash + 1 : h->path);
-                if (slash) yc_snprintf(hp.dir, sizeof hp.dir, "%.*s", (int)(slash - h->path), h->path);
+                if (slash && !V.tree) yc_snprintf(hp.dir, sizeof hp.dir, "%.*s", (int)(slash - h->path), h->path);
                 yc_snprintf(hp.count, sizeof hp.count, "%d", count_in_file(i));
                 hp.open = !folded(i);
                 char fid[32];
@@ -460,6 +634,7 @@ void ui_search_view(cui_ctx *ui) {
                 cui_rect slot = end_slot(last_rect);
                 hp.on_end = hp.hovered && mouse.x >= slot.x && mouse.x < slot.x + slot.w && mouse.y >= slot.y && mouse.y < slot.y + slot.h;
                 cui_canvas_result res = ui_painted(ui, id, CUI_FILL, CUI_PX(rh), paint_head, &hp, sizeof hp);
+                result_menu(ui,root,i,true);
                 if (res.clicked) {
                     if (hp.on_end) { for (int g = i; g < S->nhits && !strcmp(S->hits[g].path, h->path); g++) drop_hit(g); }
                     else fold_toggle(i);
@@ -488,6 +663,19 @@ void ui_search_view(cui_ctx *ui) {
     else if (V.anim_first >= 0) cui_request_wakeup(ui, 0);
 }
 
+void ui_search_view(cui_ctx *ui) {
+    if (!V.zoom) search_body(ui);
+}
+
+void ui_search_dialog(cui_ctx *ui) {
+    if (!V.zoom) return;
+    if (V.zoom_root!=model_current_root() || M.sidebar_view!=VIEW_SEARCH) { V.zoom=false; return; }
+    kit_dialog(ui,TR(search_placeholder),&V.zoom,.width=800) {
+        cui_column(ui,.width=CUI_FILL,.height=CUI_PX(fminf(620,cui_viewport_size(ui).y*.7f))) { search_body(ui); }
+        kit_dialog_footer(ui) { if (kit_button(ui,"close-search",L("返回侧栏","Back to sidebar"),KIT_BUTTON_NEUTRAL,true)) V.zoom=false; }
+    }
+}
+
 void ui_search_replace_all(int64_t root) {
     if (!root || !V.query[0]) return;
     yc_msg *m = yc_msg_new(CMD_SEARCH_REPLACE);
@@ -502,7 +690,10 @@ void ui_search_replace_all(int64_t root) {
 /* EV_REPLACED: what changed, and the search again over the files as they are now */
 void ui_search_replaced(const yc_msg *m) {
     char text[160];
-    if (m->s1) yc_snprintf(text, sizeof text, "%s", m->s1);
+    if (m->s1) {
+        char why[256];
+        yc_snprintf(text,sizeof text,L("已写入 %d 个文件，已停止。%s","Stopped after %d files. %s"),m->i2,yc_tr_core(m->s1,why,sizeof why));
+    }
     else TRF(text, sizeof text, search_replaced, TN("n", m->i1), TN("files", m->i2));
 
     yc_replace(&M.toast_text, text);   /* as EV_TOAST shows one */

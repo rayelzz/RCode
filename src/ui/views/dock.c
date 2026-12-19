@@ -4,6 +4,7 @@
  * for the person, else as its row in the thread list does; the hover card lists individual conversations. Bots'
  * folders are not in it (they are the Bots section's). */
 #include "ui/ui_internal.h"
+#include "ui/res.h"
 #include "ui/kit/tilefx.h"
 #include "proto/link.h"
 #include <cui/cui_app.h>
@@ -137,6 +138,88 @@ static int tile_menu(cui_ctx *ui, const ui_project *mp, bool header) {
     return picked;
 }
 
+#define L SIDE_LABEL
+static void recent_menu(cui_ctx *ui,int64_t root,const char *ignored) {
+    for (int i=0;i<12 && M.recent_projects[i];i++) {
+        ui_project *p=model_project(M.recent_projects[i]);
+        if (!p || p->bot) continue;
+        cui_push_id_int(ui,i);
+        if (kit_menu_item(ui,p->name,.checked=root==p->root,.badge=ui_badge_color(p)+1)) ui_open_project(p->id);
+        cui_pop_id(ui);
+    }
+    kit_menu_separator(ui);
+    if (kit_menu_item(ui,L("清空最近记录","Clear recent"))) memset(M.recent_projects,0,sizeof M.recent_projects);
+}
+
+/* 只复用通过信任确认的项目。附加只是侧栏引用，浏览时保留当前的会话和仓库。 */
+static int64_t attached_project;
+static void folder_view(cui_ctx *ui,int64_t root,const char *dir) {
+    ui_project *p=model_project(attached_project);
+    if (!p) return;
+    kit_menu_label(ui,*dir?dir:p->name);
+    if (kit_menu_item(ui,L("切换至此项目","Switch to project"))) { ui_open_project(p->id); return; }
+    if (*dir && kit_menu_item(ui,L("返回上一级","Parent folder"))) {
+        char *path=yc_strdup(dir),*s=strrchr(path,'/');
+        if (s) *s=0; else *path=0;
+        ui_side_more(ui,root,path,folder_view);
+        free(path); return;
+    }
+    kit_menu_separator(ui);
+    const ui_res *r=ui_res_use((yc_rkey){RK_DIR,p->root,0,dir},YC_PRIO_VISIBLE);
+    const ui_dir *d=r?r->data:NULL;
+    if (!d) { kit_menu_label(ui,r && r->state==RS_ERROR?L("无法读取","Unavailable"):TR(search_running)); return; }
+    for (int i=0;i<d->n;i++) {
+        cui_push_id_int(ui,i);
+        bool hit=kit_menu_item(ui,d->names[i],.shortcut=d->dirs[i]?"›":NULL);
+        cui_pop_id(ui);
+        if (!hit) continue;
+        char *path=*dir?yc_printf("%s/%s",dir,d->names[i]):yc_strdup(d->names[i]);
+        if (d->dirs[i]) ui_side_more(ui,root,path,folder_view);
+        else {
+            char *full=yc_printf("%s/%s",p->path,path);
+            if (!ui_remote()) ui_cmd(CMD_FILE_OP,0,p->root,path,NULL,FILE_OP_REVEAL,0);
+            else cui_set_clipboard_text(ui,full);
+            free(full);
+        }
+        free(path); return;
+    }
+}
+
+static int folder_slot(int64_t id,int64_t target) {
+    for (int i=0;i<48;i++) if (M.attached[i][0]==id && M.attached[i][1]==target) return i;
+    return -1;
+}
+static void folder_menu(cui_ctx *ui,int64_t root,const char *unused) {
+    const ui_project *cur=model_current_project();
+    if (!cur) return;
+    for (int i=0;i<48;i++) if (M.attached[i][0]==cur->id) {
+        ui_project *p=model_project(M.attached[i][1]);
+        if (!p) continue;
+        cui_push_id_int(ui,i);
+        if (kit_menu_item(ui,p->name,.shortcut="›",.badge=ui_badge_color(p)+1)) {
+            attached_project=p->id;
+            ui_side_more(ui,root,"",folder_view);
+        }
+        cui_pop_id(ui);
+    }
+    kit_menu_label(ui,L("勾选附加目录，取消仅移除引用","Toggle linked folders"));
+    for (int i=0;i<M.nprojects;i++) {
+        const ui_project *p=&M.projects[i];
+        if (p->bot || p->id==cur->id) continue;
+        int slot=folder_slot(cur->id,p->id);
+        cui_push_id_int(ui,i+48);
+        if (kit_menu_item(ui,p->name,.checked=slot>=0)) {
+            if (slot>=0) M.attached[slot][0]=M.attached[slot][1]=0;
+            else for (int j=0;j<48;j++) if (!M.attached[j][0] || !model_project(M.attached[j][1]) || !model_project(M.attached[j][0])) {
+                M.attached[j][0]=cur->id; M.attached[j][1]=p->id; break;
+            }
+        }
+        cui_pop_id(ui);
+    }
+    if (kit_menu_item(ui,TR(sidebar_add_project))) ui_add_project();
+    if (kit_menu_item(ui,L("管理远程连接…","Manage connections…"))) ui_remote_open("manage");
+}
+
 void ui_dock_project_items(cui_ctx *ui, const ui_project *cur) {
     const ui_project *list[UI_DOCK_PROJECTS];
     int n = ui_dock_projects(list, UI_DOCK_PROJECTS);
@@ -149,6 +232,8 @@ void ui_dock_project_items(cui_ctx *ui, const ui_project *cur) {
     }
     if (n) kit_menu_separator(ui);
     if (kit_menu_item(ui, TR(sidebar_add_project), .icon = CUI_ICON_FOLDER_OPEN)) ui_add_project();
+    if (kit_menu_item(ui,L("最近项目","Recent projects"),.shortcut="›")) ui_side_more(ui,model_current_root(),"",recent_menu);
+    if (cur && kit_menu_item(ui,L("项目目录","Project folders"),.shortcut="›")) ui_side_more(ui,model_current_root(),"",folder_menu);
     if (ui_bots_on() && kit_menu_item(ui, TR(sidebar_new_bot), .icon = CUI_ICON_SPARKLES)) ui_new_bot();
     if (cur && cur->bot && ui_bot_shown(model_bot(cur->bot)) &&
         kit_menu_item(ui, TR(sidebar_bot_automations), .icon = CUI_ICON_CLOCK)) ui_bot_automations(cur->bot);

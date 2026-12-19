@@ -93,10 +93,13 @@ void ui_bench_sections(cui_ctx *ui) {
     float bot_height = roundf(shown * (UI_BOTS_HEADER + bot_body * bots));
     float t = kit_fold_progress(ui, "bench-threads-fold", !M.bench_threads_closed);
     float f = kit_fold_progress(ui, "bench-files-fold", !M.bench_files_closed);
-    float o = kit_fold_progress(ui, "bench-outline-fold", M.bench_outline_open);
+    const ui_tab *tab=ui_tab_active();
+    bool detached=M.outline_place && tab && tab->kind==TAB_FILE;
+    float o=detached?0:kit_fold_progress(ui,"bench-outline-fold",M.bench_outline_open);
     float h = cui_get_rect(ui, cui_make_id(ui, "bench-sections")).h;
     if (h <= 0) h = cui_viewport_size(ui).y - UI_TOP_INSET - UI_STATUS - UI_BENCH_TOP_H;
     float base = h - bot_height - 2 * UI_BENCH_HEADER - UI_BENCH_OUTLINE - 2 * UI_SECTION_FOOT_H;
+    if (detached) base+=UI_BENCH_OUTLINE+UI_SECTION_FOOT_H;
     float file_head = ui_bench_file_header_height(ui);
     float space = fmaxf(1, base - (file_head - UI_BENCH_HEADER));
     float min = fminf(3 * UI_BENCH_ROW, space / (2 + o));
@@ -118,6 +121,7 @@ void ui_bench_sections(cui_ctx *ui) {
         int previous = -1, flexible = 0;
         for (int i = 0; i < BENCH_SECTIONS; i++) {
             int section = M.bench_order[i];
+            if (detached && section==BENCH_OUTLINE) continue;
             if (section == BENCH_BOTS) {
                 if (bot_height < 1) continue;
             } else {

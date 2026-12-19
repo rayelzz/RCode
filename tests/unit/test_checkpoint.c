@@ -66,6 +66,15 @@ static void changes(const char *dir) {
     CHECK(e == NULL);
     free(e);
     CHECK(t.n == 6 && has(&t, "both.txt M [b1\n] [b3\n] [-]") && has(&t, "new.txt A [] [n1\n] [-]") && has(&t, "gone.txt D [d1\n] [] [-]"));
+    /* 界面过期时不得扩大提交范围。部分暂存的另一次编辑必须保留。 */
+    CHECK(sh(repo,"git config user.name Test && git config user.email test@example.invalid && echo index > both.txt && git add both.txt && echo work > both.txt"));
+    e=yc_git_commit_opts(repo,"wrong","mod.txt",false,true,false,NULL);
+    CHECK(e!=NULL); free(e);
+    e=yc_git_commit_opts(repo,"staged","both.txt",false,true,false,NULL);
+    CHECK(e==NULL); free(e);
+    CHECK(sh(repo,"test \"$(git show HEAD:both.txt)\" = index && test \"$(cat both.txt)\" = work"));
+    e=yc_git_commit_opts(repo,"empty","both.txt",false,true,false,NULL);
+    CHECK(e!=NULL); free(e);
     free(repo);
 }
 

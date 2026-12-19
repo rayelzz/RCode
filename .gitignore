@@ -202,3 +202,4 @@ id_ed25519*
 !/docs/windows-dev-port.md
 !/docs/desktop-updates.md
 !/tests/windows/test-workbench.ps1
+!/tests/windows/test-webview.ps1

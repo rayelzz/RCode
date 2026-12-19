@@ -858,6 +858,8 @@ void yc_emit_usage(yc_thread *t);   /* the context as last said (t->usage), when
  * (never left half made), yc_wt_settled(t, false), the thread kept with the reason until retried or moved to the folder */
 void yc_wt_create(yc_thread *t, const char *opts, const char *message);
 void yc_wt_back(yc_thread *t, int what, bool with_changes);
+bool yc_side_valid_path(const char *root, const char *p);
+void yc_sidebar_task(const char *folder, const yc_msg *request);
 void yc_git_changed_at(const char *repo);   /* jobs.c: a folder's git resources computed again (it changed) */   /* step 5: YC_WT_APPLY, _UPDATE, _MERGE_ABORT */   /* opts: JSON (worktree.c), NULL the defaults; message: the branch's name from it */
 void yc_wt_branch_name(const char *prefix, const char *message, int64_t thread, char *out, size_t cap);   /* <prefix (ycode/)><words>-<thread> */
 bool yc_wt_prefix_ok(const char *prefix);   /* worktree step 3: a prefix git takes */
@@ -985,7 +987,7 @@ void yc_job_restore(yc_thread *t, int turn);            /* put the files back to
 /* ---- files (thread pool): saves and file operations; files, folders, marks, backups, the file index and searches are resources (res.h) ---- */
 
 void yc_files_op(int64_t root, int op, const char *rel, const char *to);   /* CMD_FILE_OP */
-void yc_search_replace(int64_t root, const char *query, const char *repl, const char *filters, int flags);   /* CMD_SEARCH_REPLACE */
+void yc_search_replace(int64_t root, const char *query, const char *repl, const char *filters, int flags, const char *selection);   /* CMD_SEARCH_REPLACE */
 void yc_backup_save(int64_t root, const char *rel, const char *text);   /* CMD_BACKUP_SAVE; NULL text removes it */
 /* clients.c: where events go (proto/route.h) */
 void yc_route(yc_msg *m);                  /* yc_emit's: to its recipients, or dropped */

@@ -299,10 +299,11 @@ static void git_work(job *j) {
     char *summary = NULL, *err = NULL;
     if (j->kind == CMD_GIT_COMMIT) {
         bool amend = j->flags & GIT_COMMIT_AMEND;
-        err = yc_git_commit(j->path, j->message, j->a, amend, &summary);
+        err = yc_git_commit_opts(j->path,j->message,j->a,amend,j->flags&GIT_COMMIT_INDEX,j->flags&GIT_COMMIT_SKIP,&summary);
         if (!err && summary && !(j->flags & GIT_COMMIT_PUSH)) { char *s = yc_t("core-committed-as", summary, NULL); free(summary); summary = s; }
         if (!err && (j->flags & GIT_COMMIT_PUSH)) {   /* and push: the commit's summary, then the push's outcome */
-            err = yc_git_push(j->path);
+            if (j->flags&GIT_COMMIT_SYNC) err=yc_git_pull(j->path);
+            if (!err) err = yc_git_push(j->path);
             if (!err) { char *both = yc_t("core-committed-pushed", summary ? summary : "", NULL); free(summary); summary = both; }
         }
     } else if (j->kind == CMD_GIT_DISCARD) {

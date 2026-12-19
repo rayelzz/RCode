@@ -1875,7 +1875,7 @@ static void quote_bar(cui_ctx *ui, ui_thread *t, cui_rect view) {
         cui_row(ui,.gap=4,.align=CUI_ALIGN_CENTER) {
             hit=kit_button(ui,"quote",TR(chat_quote),KIT_BUTTON_GHOST,true);
             quote_action = cui_last_rect(ui);   /* 测试点引用按钮，整行中间可能是翻译 */
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
             translate=kit_button(ui,"translate",TR(toolbox_translate),KIT_BUTTON_GHOST,true);
             note=kit_button(ui,"note",TR(toolbox_save_note),KIT_BUTTON_GHOST,true);
 #endif
@@ -1888,7 +1888,11 @@ static void quote_bar(cui_ctx *ui, ui_thread *t, cui_rect view) {
         }
         if ((hit || translate || note) && quote_text[0]) {
             if (hit) quote_into(ui, t, quote_text, &quote_where, view);
+#ifdef _WIN32
+            else ui_win_tool(note?"notes":"translate",quote_text);
+#else
             else ui_cmd(CMD_TOOLBOX,0,0,note ? "saveNote" : "translate",quote_text,0,0);
+#endif
             quote_text[0] = 0; quote_down = false;
             cui_popover_close(ui, "quote-pop");
         }

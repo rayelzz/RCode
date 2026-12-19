@@ -98,14 +98,40 @@ static void untick_new_untracked(void) {
     nseen_untracked = nnow;
 }
 
+#define L SIDE_LABEL
+static bool in_group(const ui_diff_file *f, int group);
+static bool selected(const ui_diff_file *f) { return M.git_index ? f->staged : !skipped(f->path); }
+
+static void stage_paths(int64_t root,const char *paths,bool stage) {
+    if (!paths || !*paths) return;
+    ui_side_action(root,stage?SIDE_STAGE:SIDE_UNSTAGE,stage?TR(git_stage):TR(git_unstage),paths,NULL,NULL);
+}
+
+static char *scope_paths(int group,bool chosen) {
+    yc_buf b={0};
+    for (int i=0;i<M.ndiff;i++) {
+        const ui_diff_file *f=&M.diff_files[i];
+        if (!in_group(f,group) || (chosen && !selected(f))) continue;
+        if (b.len) yc_buf_puts(&b,"\n");
+        yc_buf_puts(&b,f->path);
+    }
+    return yc_buf_take(&b);
+}
+
+static void toggle_scope(int64_t root,int group,bool on) {
+    if (M.git_index) {
+        char *paths=scope_paths(group,!on);
+        stage_paths(root,paths,on); free(paths);
+    } else for (int i=0;i<M.ndiff;i++) if (in_group(&M.diff_files[i],group)) set_skip(M.diff_files[i].path,!on);
+}
+
 /* the ticked files of a group (-1 every file), and how many it has */
 static int group_ticked(int group, int *total) {
     int n = 0, t = 0;
     for (int i = 0; i < M.ndiff; i++) {
-        if (group >= 0 && untracked(&M.diff_files[i]) != (group == 1)) continue;
-        if (is_other_repo(M.diff_files[i].path)) continue;
+        if (!in_group(&M.diff_files[i],group)) continue;
         t++;
-        n += !skipped(M.diff_files[i].path);
+        n += selected(&M.diff_files[i]);
     }
     if (total) *total = t;
     return n;
@@ -211,6 +237,41 @@ static bool group_closed[3];
 
 static bool over(cui_rect r, cui_vec2 m) { return m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h; }
 
+/* 行选择单独保存，不影响提交范围。 */
+static struct { bool *pick; int count,anchor; unsigned version; int64_t root; } G;
+static void select_changes(int i,int mods) {
+    if (!(mods&CUI_MOD_PRIMARY)) memset(G.pick,0,(size_t)G.count*sizeof *G.pick);
+    if ((mods&CUI_MOD_SHIFT) && G.anchor>=0) {
+        int a=G.anchor;
+        for (int j=a<i?a:i;j<=(a>i?a:i);j++) if (!is_other_repo(M.diff_files[j].path)) G.pick[j]=true;
+    } else {
+        G.pick[i]=!G.pick[i]; G.anchor=i;
+    }
+}
+static void change_menu(cui_ctx *ui,int64_t root,int i,const ui_diff_file *f) {
+    bool multi=G.pick[i];
+    yc_buf b={0};
+    int count=0;
+    for (int k=0;k<M.ndiff;k++) if (multi?G.pick[k]:k==i) {
+        if (count++) yc_buf_puts(&b,"\n");
+        yc_buf_puts(&b,M.diff_files[k].path);
+    }
+    if (count==1 && kit_menu_item(ui,L("查看差异","Show diff"))) ui_git_open_file(i);
+    bool open=kit_menu_item(ui,TR(git_open_file));
+    if (count==1 && kit_menu_item(ui,TR(sidebar_locate),.disabled=f->status=='D')) ui_files_show_path(ui,root,f->path);
+    if (count==1 && !ui_remote() && kit_menu_item(ui,TR(files_reveal))) ui_cmd(CMD_FILE_OP,0,root,f->path,NULL,FILE_OP_REVEAL,0);
+    ui_side_copy(ui,root,b.p);
+    kit_menu_separator(ui);
+    bool check=!M.git_index && kit_menu_item(ui,L("勾选","Check"));
+    bool uncheck=!M.git_index && kit_menu_item(ui,L("取消勾选","Uncheck"));
+    for (int k=0;k<M.ndiff;k++) if (multi?G.pick[k]:k==i) {
+        if (open && M.diff_files[k].status!='D') ui_tab_open_file(root,M.diff_files[k].path,false);
+        if (check || uncheck) set_skip(M.diff_files[k].path,uncheck);
+    }
+    ui_side_git(ui,root,b.p,untracked(f));
+    yc_buf_free(&b);
+}
+
 static void file_row(cui_ctx *ui, int64_t root, int i, int group, bool diff_shown, int depth) {
     const ui_diff_file *f = &M.diff_files[i];
     cui_vec2 mouse = cui_mouse_pos(ui);
@@ -221,21 +282,29 @@ static void file_row(cui_ctx *ui, int64_t root, int i, int group, bool diff_show
     if (!depth && sl) yc_snprintf(r.dir, sizeof r.dir, "%.*s", (int)(sl - f->path), f->path);
     r.depth = depth;
     r.status = f->status;
-    r.state = group < 0 ? 2 : skipped(f->path) ? -1 : 1;
-    r.selected = i == M.diff_selected && diff_shown;
+    r.state = group < 0 ? 2 : selected(f) ? 1 : -1;
+    r.selected = (i == M.diff_selected && diff_shown) || (group>=0 && G.pick[i]);
     char id[24];
     yc_snprintf(id, sizeof id, "chg-%d", i);
     r.hovered = ui_hovering(ui, id);
     cui_rect lr = cui_get_rect(ui, cui_make_id(ui, id));
     if (r.hovered) r.on_action = over(action_rect(lr, 1), mouse) ? 1 : group >= 0 && over(action_rect(lr, 2), mouse) ? 2 : 0;
     cui_canvas_result res = ui_painted(ui, id, CUI_FILL, CUI_PX(UI_TREE_ROW), paint_change, &r, sizeof r);
+    if (group>=0) {
+        char menu[36]; yc_snprintf(menu,sizeof menu,"git-row-menu-%d",i);
+        kit_context_menu(ui,menu) { change_menu(ui,root,i,f); }
+    }
     if (res.clicked) {
         cui_rect box = { file_box(lr, depth) - 8, lr.y, 16, lr.h };
         if (r.on_action == 1) ui_tab_open_file(root, f->path, false);
-        else if (r.on_action == 2) ui_ask_discard(root, f->path, untracked(f));
-        else if (group >= 0 && over(box, mouse)) set_skip(f->path, !skipped(f->path));
+        else if (r.on_action==2) ui_side_action(root,SIDE_ROLLBACK,L("回滚并保留储藏","Revert with stash"),f->path,NULL,NULL);
+        else if (group>=0 && over(box,mouse)) {
+            if (M.git_index) stage_paths(root,f->path,!f->staged);
+            else set_skip(f->path,!skipped(f->path));
+        }
+        else if (group>=0 && (cui_key_mods(ui)&(CUI_MOD_PRIMARY|CUI_MOD_SHIFT))) select_changes(i,cui_key_mods(ui));
         else if (f->status == 'U') { ui_git_open_file(i); ui_conflicts_open(root, f->path); }   /* F7: its conflicts, resolved here */
-        else ui_git_open_file(i);
+        else { if (group>=0) select_changes(i,0); ui_git_open_file(i); }
     }
     if (r.hovered) {   /* a name and folder that do not fit show whole */
         change_paint whole = r;
@@ -283,10 +352,10 @@ static bool cbutton(cui_ctx *ui, const char *id, const char *label, bool primary
 /* the ticked files (one a line), NULL when all are */
 static char *ticked_paths(void) {
     int total = 0, ticked = group_ticked(-1, &total);
-    if (ticked >= total) return NULL;
+    if (ticked >= total && total==M.ndiff) return NULL;
     yc_buf b = { 0 };
     for (int i = 0; i < M.ndiff; i++)
-        if (!skipped(M.diff_files[i].path)) { yc_buf_append(&b, M.diff_files[i].path, strlen(M.diff_files[i].path)); yc_buf_append(&b, "\n", 1); }
+        if (!is_other_repo(M.diff_files[i].path) && !skipped(M.diff_files[i].path)) { yc_buf_append(&b, M.diff_files[i].path, strlen(M.diff_files[i].path)); yc_buf_append(&b, "\n", 1); }
     return yc_buf_take(&b);
 }
 
@@ -295,29 +364,77 @@ static void write_message(int64_t root) {
     M.git_writing = true;
     yc_msg *m = yc_msg_new(CMD_GIT_MESSAGE);
     m->thread = root;
-    m->s2 = ticked_paths();
+    m->s2 = M.git_index?NULL:ticked_paths();
     yc_core_send(m);
 }
 
 void ui_git_test_write_message(int64_t root) { write_message(root); }   /* self test: as "Write it with AI" */
 
-static void commit(int64_t root, bool push) {
-    /* the ticked files; every change ticked: NULL, so what is staged (hunks) still commits alone */
-    int total = 0, ticked = group_ticked(-1, &total);
-    char *paths = NULL;
-    if (ticked < total) {
-        yc_buf b = { 0 };
-        for (int i = 0; i < M.ndiff; i++)
-            if (!skipped(M.diff_files[i].path)) { yc_buf_append(&b, M.diff_files[i].path, strlen(M.diff_files[i].path)); yc_buf_append(&b, "\n", 1); }
-        paths = yc_buf_take(&b);
-    }
+static bool skip_once;
+static int64_t skip_root;
+static void submit_commit(int64_t root,bool push,bool sync) {
+    int total=0,ticked=group_ticked(-1,&total);
+    if (M.git_busy || M.diff_loading || (!ticked && (M.git_index || !M.commit_amend))) return;
+    char *paths=M.git_index?scope_paths(-1,true):ticked_paths();
     M.git_busy = true;
     yc_msg *m = yc_msg_new(CMD_GIT_COMMIT);
     m->thread = root;   /* the folder's commit (msg.h) */
     m->s1 = M.commit_msg[0] ? yc_strdup(M.commit_msg) : NULL;
     m->s2 = paths;
     m->i1 = (M.commit_amend ? GIT_COMMIT_AMEND : 0) | (push ? GIT_COMMIT_PUSH : 0);
+    if (M.git_index) m->i1|=GIT_COMMIT_INDEX;
+    if (sync) m->i1|=GIT_COMMIT_SYNC;
+    if (skip_once && skip_root==root) m->i1|=GIT_COMMIT_SKIP;
+    skip_once=false;
     yc_core_send(m);
+}
+
+static void commit(int64_t root,bool push) { submit_commit(root,push,false); }
+
+static void extra_commit(cui_ctx *ui,int64_t root) {
+    if (kit_menu_item(ui,L("提交并同步","Commit and sync"),.disabled=M.git_busy || !M.commit_msg[0])) submit_commit(root,true,true);
+    ui_side_item(ui,root,SIDE_PREVIOUS,L("复用上次提交信息…","Reuse last message…"),NULL,NULL,NULL);
+    ui_side_item(ui,root,SIDE_SIGN,"Signed-off-by…",NULL,NULL,NULL);
+    ui_side_item(ui,root,SIDE_CHECK,L("检查空白错误","Check whitespace"),NULL,NULL,NULL);
+    if (kit_menu_item(ui,L("本次跳过提交钩子","Skip hooks once"),.checked=skip_once && skip_root==root)) {
+        skip_once=!skip_once || skip_root!=root; skip_root=root;
+    }
+    ui_side_item(ui,root,SIDE_HEAD,L("撤销上次未推送提交…","Undo unpublished commit…"),NULL,NULL,NULL);
+}
+static void remote_items(cui_ctx *ui,int64_t root,const char *unused) {
+    const char *name=L("远程名称","Remote");
+    ui_side_item(ui,root,SIDE_REMOTE_LIST,L("列出远程仓库","List remotes"),NULL,NULL,NULL);
+    ui_side_item(ui,root,SIDE_PULL_FROM,L("拉取自…","Pull from…"),NULL,NULL,name);
+    ui_side_item(ui,root,SIDE_PUSH_TO,L("推送至…","Push to…"),NULL,NULL,name);
+    ui_side_item(ui,root,SIDE_ADD_REMOTE,L("添加远程…","Add remote…"),NULL,NULL,name);
+    ui_side_item(ui,root,SIDE_EDIT_REMOTE,L("修改远程地址…","Change remote URL…"),NULL,NULL,name);
+    ui_side_item(ui,root,SIDE_REMOVE_REMOTE,L("移除远程…","Remove remote…"),NULL,NULL,name);
+}
+static void display_items(cui_ctx *ui,int64_t root,const char *unused) {
+    if (kit_menu_item(ui,L("变更列表","Changes"),.checked=!M.git_index)) M.git_index=false;
+    if (kit_menu_item(ui,L("暂存区布局","Staging area"),.checked=M.git_index)) M.git_index=true;
+    kit_menu_separator(ui);
+    const char *labels[]={L("按路径排序","By path"),L("按名称排序","By name"),L("按状态排序","By status")};
+    for (int i=0;i<3;i++) if (kit_menu_item(ui,labels[i],.checked=M.git_order==i)) M.git_order=i;
+    if (kit_menu_item(ui,L("显示其他仓库","Show other repositories"),.checked=!M.git_hide_nested)) M.git_hide_nested=!M.git_hide_nested;
+    if (kit_menu_item(ui,TR(search_expand_all))) memset(group_closed,0,sizeof group_closed);
+    if (kit_menu_item(ui,TR(search_collapse_all))) memset(group_closed,1,sizeof group_closed);
+}
+static void change_items(cui_ctx *ui,int64_t root,const char *unused) {
+    if (kit_menu_item(ui,TR(git_stage_all))) { char *p=scope_paths(-1,false); stage_paths(root,p,true); free(p); }
+    if (kit_menu_item(ui,TR(git_unstage_all))) {
+        yc_buf b={0};
+        for (int i=0;i<M.ndiff;i++) if (M.diff_files[i].staged && !is_other_repo(M.diff_files[i].path)) {
+            if (b.len) yc_buf_puts(&b,"\n");
+            yc_buf_puts(&b,M.diff_files[i].path);
+        }
+        stage_paths(root,b.p,false); yc_buf_free(&b);
+    }
+    char *paths=scope_paths(-1,true);
+    if (kit_menu_item(ui,L("储藏已选更改…","Stash selected…"),.disabled=!*paths)) ui_side_action(root,SIDE_STASH,L("储藏已选更改","Stash selected"),paths,NULL,L("说明","Message"));
+    if (kit_menu_item(ui,L("回滚已选并保留储藏…","Revert selected…"),.disabled=!*paths,.danger=true))
+        ui_side_action(root,SIDE_ROLLBACK,L("回滚并保留储藏","Revert with stash"),paths,NULL,NULL);
+    free(paths);
 }
 
 static bool commit_focused;
@@ -349,10 +466,11 @@ static void commit_card(cui_ctx *ui, int64_t root) {
                 if (M.git_busy) kit_loader(ui, M.git_net ? KIT_LOADER_ORBIT : KIT_LOADER_BARS, 12);   /* a network wait, or local steps */
                 if (M.git_busy && M.git_net && kit_link(ui, "git-cancel", TR(git_cancel))) ui_cmd(CMD_GIT_CANCEL, 0, root, NULL, NULL, 0, 0);   /* C5 */
                 kit_dropdown(ui, "git-more", .icon = CUI_ICON_CHEVRON_DOWN, .tip = TR(common_more)) {
+                    extra_commit(ui,root);
                     if (kit_menu_item(ui, TR(git_push))) { M.git_busy = M.git_net = true; ui_cmd(CMD_GIT_PUSH, 0, root, NULL, NULL, 0, 0); }
                     if (kit_menu_item(ui, TR(git_open_pr))) { M.git_busy = true; ui_cmd(CMD_GIT_PR, 0, root, NULL, NULL, 0, 0); }
-                    if (kit_menu_item(ui, TR(git_tick_all))) for (int i = 0; i < M.ndiff; i++) set_skip(M.diff_files[i].path, is_other_repo(M.diff_files[i].path));
-                    if (kit_menu_item(ui, TR(git_untick_all))) for (int i = 0; i < M.ndiff; i++) set_skip(M.diff_files[i].path, true);
+                    if (kit_menu_item(ui,TR(git_tick_all))) toggle_scope(root,-1,true);
+                    if (kit_menu_item(ui,TR(git_untick_all))) toggle_scope(root,-1,false);
                 }
             }
             if (M.git_fail && M.git_fail_root == root) {   /* the commit failed (a hook, a conflict): what git said, and the agent to fix it */
@@ -393,6 +511,14 @@ void ui_git_tools(cui_ctx *ui, int64_t root) {
     if (ui_sidebar_tool(ui, "git-source", ICON_MORE, tip, cui_popover_is_open(ui, id))) cui_popover_toggle(ui, id);
     menu = kit_menu_begin_ex(ui, id, &(kit_menu_opts){0});
     if (menu) {
+        if (kit_menu_item(ui,L("显示与排序","View and sort"),.shortcut="›")) ui_side_more(ui,root,"",display_items);
+        if (!M.diff_turn && M.ndiff && kit_menu_item(ui,TR(common_changes),.shortcut="›")) ui_side_more(ui,root,"",change_items);
+        if (kit_menu_item(ui,L("历史与储藏","History and stashes"))) ui_history_open(root);
+        if (kit_menu_item(ui,L("远程仓库","Remotes"),.shortcut="›")) ui_side_more(ui,root,"",remote_items);
+        ui_side_item(ui,root,SIDE_TAG,L("新建标签…","New tag…"),NULL,NULL,L("标签名","Tag name"));
+        ui_side_item(ui,root,SIDE_PRUNE,L("清理失效工作树…","Prune worktrees…"),NULL,NULL,NULL);
+        ui_side_item(ui,root,SIDE_STATUS,L("Git 状态","Git status"),NULL,NULL,NULL);
+        kit_menu_separator(ui);
         if (kit_menu_item(ui, TR(git_working_tree), .checked = M.diff_turn == 0)) ui_load_root_changes(root);
         if (t && t->turns) kit_menu_separator(ui);
         for (int k = t ? t->turns : 0; k >= 1 && k > t->turns - 20; k--) {
@@ -558,7 +684,7 @@ static int repo_row(cui_ctx *ui, const char *id, const repo_paint *in, bool open
 }
 
 static bool in_group(const ui_diff_file *f, int group) {
-    return (group < 0 || untracked(f) == (group == 1)) && !is_other_repo(f->path);
+    return (group<0 || (M.git_index ? !f->staged : untracked(f))==(group==1)) && !is_other_repo(f->path);
 }
 
 /* 每次 Git 返回一版改动时才构建索引。更改、未跟踪和单轮改动的折叠状态分别保存。 */
@@ -567,13 +693,14 @@ static ui_change_tree *group_tree(int group) {
         int64_t root, thread;
         int turn;
         unsigned gen;
+        bool staging;
         uint64_t repos;
         ui_change_tree tree;
     } tree_cache;
     static tree_cache cache[3];
     tree_cache *c = &cache[group + 1];
     int64_t thread = M.diff_turn ? M.diff_thread : 0;
-    bool same = c->root == M.diff_root && c->thread == thread && c->turn == M.diff_turn;
+    bool same = c->staging==M.git_index && c->root == M.diff_root && c->thread == thread && c->turn == M.diff_turn;
     if (!same || c->gen != M.diff_gen || c->repos != parsed_ver) {
         ui_change_path *paths = malloc((size_t)M.ndiff * sizeof *paths);
         if (!paths && M.ndiff) abort();
@@ -588,6 +715,7 @@ static ui_change_tree *group_tree(int group) {
         c->thread = thread;
         c->turn = M.diff_turn;
         c->gen = M.diff_gen;
+        c->staging=M.git_index;
         c->repos = parsed_ver;
     }
     return &c->tree;
@@ -602,7 +730,7 @@ static void tree_rows(cui_ctx *ui, ui_change_tree *tree, int64_t root, int group
     for (int i = 0; i < tree->count; i++) tree->rows[i].ticked = 0;
     for (int i = tree->count - 1; i >= 0; i--) {
         ui_change_row *row = &tree->rows[i];
-        if (!row->dir && group >= 0) row->ticked = !skipped(M.diff_files[row->file].path);
+        if (!row->dir && group >= 0) row->ticked = selected(&M.diff_files[row->file]);
         if (row->parent >= 0) tree->rows[row->parent].ticked += row->ticked;
     }
     for (int i = 0; i < tree->count;) {
@@ -622,15 +750,26 @@ static void tree_rows(cui_ctx *ui, ui_change_tree *tree, int64_t root, int group
         if (ui_hovering(ui, "change-folder")) kit_tooltip(ui, row->dir, UI_K_NONE);
         cui_pop_id(ui);
         if (hit == KIT_HIT_BOX) {
-            for (int j = i + 1; j < row->end; j++) {
-                const ui_change_row *child = &tree->rows[j];
-                if (!child->dir) set_skip(M.diff_files[child->file].path, row->ticked == row->count);
+            yc_buf b={0};
+            for (int j=i+1;j<row->end;j++) {
+                const ui_change_row *child=&tree->rows[j];
+                if (child->dir) continue;
+                const char *path=M.diff_files[child->file].path;
+                if (M.git_index) { if (b.len) yc_buf_puts(&b,"\n"); yc_buf_puts(&b,path); }
+                else set_skip(path,row->ticked==row->count);
             }
+            if (M.git_index) stage_paths(root,b.p,row->ticked!=row->count);
+            yc_buf_free(&b);
         } else if (hit == KIT_HIT_ROW) row->closed = !row->closed;
         i = row->closed ? row->end : i + 1;
     }
 }
 
+static int sort_change(const void *a,const void *b) {
+    const ui_diff_file *x=&M.diff_files[*(const int *)a],*y=&M.diff_files[*(const int *)b];
+    int cmp=M.git_order==1?strcasecmp(yc_basename(x->path),yc_basename(y->path)):M.git_order==2?x->status-y->status:0;
+    return cmp?cmp:strcmp(x->path,y->path);
+}
 /* -1 为只读的单轮改动，0 为更改，1 为未跟踪。列表和树共用勾选、冲突处理和差异预览。 */
 static void group_rows(cui_ctx *ui, int64_t root, int group, const char *title, bool diff_shown, bool nested) {
     int total = 0, ticked = group >= 0 ? group_ticked(group, &total) : 0;
@@ -652,7 +791,7 @@ static void group_rows(cui_ctx *ui, int64_t root, int group, const char *title, 
                         .box = box, .chevron_x = nested ? 37 : 22, .box_x = nested ? BOX_X + 16 : BOX_X);
     }
     if (hit == KIT_HIT_BOX) {
-        for (int i = 0; i < M.ndiff; i++) if (in_group(&M.diff_files[i], group)) set_skip(M.diff_files[i].path, ticked == total);
+        toggle_scope(root,group,ticked!=total);
     } else if (hit == KIT_HIT_ROW) group_closed[slot] = !group_closed[slot];
     ui_change_tree *tree = M.git_tree ? group_tree(group) : NULL;
     if (!kit_fold_begin(ui, fold, !group_closed[slot], (float)(tree ? tree->count : total) * UI_TREE_ROW)) return;
@@ -661,7 +800,11 @@ static void group_rows(cui_ctx *ui, int64_t root, int group, const char *title, 
         tree_rows(ui, tree, root, group, diff_shown, nested ? 2 : 1);
         cui_pop_id(ui);
     } else {
-        for (int i = 0; i < M.ndiff; i++) if (in_group(&M.diff_files[i], group)) file_row(ui, root, i, group, diff_shown, 0);
+        int *order=malloc((size_t)M.ndiff*sizeof *order), n=0;
+        for (int i=0;i<M.ndiff;i++) if (in_group(&M.diff_files[i],group)) order[n++]=i;
+        if (M.git_order && group>=0) yc_qsort(order,(size_t)n,sizeof *order,sort_change);
+        for (int i=0;i<n;i++) file_row(ui,root,order[i],group,diff_shown,0);
+        free(order);
     }
     kit_fold_end(ui);
 }
@@ -934,6 +1077,11 @@ void ui_git_view(cui_ctx *ui) {
     bool diff_shown = active && active->kind == TAB_DIFF;
     parse_repos(root);
     untick_new_untracked();
+    if (G.root!=root || G.version!=M.diff_gen || G.count!=M.ndiff) {
+        free(G.pick); G.pick=calloc((size_t)M.ndiff+1,sizeof *G.pick);
+        G.version=M.diff_gen; G.root=root; G.count=M.ndiff; G.anchor=-1;
+    }
+    if (skip_root!=root) skip_once=false;
     for (int i = 0; i < M.ndiff; i++) if (is_other_repo(M.diff_files[i].path) && !skipped(M.diff_files[i].path)) set_skip(M.diff_files[i].path, true);
     cui_scroll(ui, .id = "changes", .width = CUI_FILL, .height = CUI_FILL) {
         static double loading_since;
@@ -949,7 +1097,7 @@ void ui_git_view(cui_ctx *ui) {
             char title[48];
             TRF(title, sizeof title, git_changed_in_turn, TN("n", M.diff_turn));
             group_rows(ui, root, -1, title, diff_shown, false);
-        } else if (nothers || (M.git_tree && M.ndiff)) {   /* 树形视图以当前仓库为根，普通列表保留原有分组。 */
+        } else if (nothers || M.ndiff) {   /* 树形视图以当前仓库为根，普通列表保留原有分组。 */
             int total = 0, ticked = group_ticked(-1, &total);
             repo_paint g;
             memset(&g, 0, sizeof g);
@@ -962,19 +1110,25 @@ void ui_git_view(cui_ctx *ui) {
                 cui_column(ui, .width = CUI_FILL, .bg = M.git_tree ? (cui_color){ 0 } : ui_c(yc_alpha(p->selected_inactive, p->selected_inactive.a * 0.6f)), .radius = UI_RADIUS_POPUP) {
                     float fold;
                     int hit = repo_row(ui, "repo-current", &g, !repo_closed[0], &fold);
-                    if (hit == KIT_HIT_BOX) for (int i = 0; i < M.ndiff; i++) set_skip(M.diff_files[i].path, ticked == total || is_other_repo(M.diff_files[i].path));
+                    kit_context_menu(ui,"repo-menu") {
+                        if (kit_menu_item(ui,TR(files_copy_path))) cui_set_clipboard_text(ui,folder);
+                        if (!ui_remote() && kit_menu_item(ui,TR(files_reveal))) ui_cmd(CMD_REVEAL,0,0,folder,NULL,0,0);
+                        if (kit_menu_item(ui,L("在终端中打开","Open terminal"))) ui_term_at_folder(root,"");
+                        if (kit_menu_item(ui,TR(branch_history))) ui_history_open(root);
+                    }
+                    if (hit == KIT_HIT_BOX) toggle_scope(root,-1,ticked!=total);
                     else if (hit == KIT_HIT_ROW) repo_closed[0] = !repo_closed[0];
                     if (kit_fold_begin(ui, fold, !repo_closed[0], (float)(M.ndiff + 2) * UI_TREE_ROW)) {
-                        group_rows(ui, root, 0, TR(common_changes), diff_shown, true);
-                        group_rows(ui, root, 1, TR(git_untracked), diff_shown, true);
+                        group_rows(ui, root, 0, M.git_index?TR(git_staged):TR(common_changes), diff_shown, true);
+                        group_rows(ui, root, 1, M.git_index?TR(git_not_staged):TR(git_untracked), diff_shown, true);
                         kit_fold_end(ui);
                     }
                 }
             }
-            other_repos(ui, root);
+            if (!M.git_hide_nested) other_repos(ui, root);
         } else {
-            group_rows(ui, root, 0, TR(common_changes), diff_shown, false);
-            group_rows(ui, root, 1, TR(git_untracked), diff_shown, false);
+            group_rows(ui, root, 0, M.git_index?TR(git_staged):TR(common_changes), diff_shown, false);
+            group_rows(ui, root, 1, M.git_index?TR(git_not_staged):TR(git_untracked), diff_shown, false);
         }
     }
     if (!M.diff_turn) worktrees(ui);

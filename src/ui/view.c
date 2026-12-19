@@ -229,7 +229,18 @@ void ui_main_panes(cui_ctx *ui) { ui_panes_draw(ui, pane_leaf); }
 
 static void main_content(cui_ctx *ui) {
     ui_tab *tab = ui_tab_active();
-    if (tab && tab->kind == TAB_FILE) ui_file_view(ui);
+    if (tab && tab->kind==TAB_FILE && M.outline_place) {
+        bool right=M.outline_place==2 && M.bench_outline_open;
+        float height=M.bench_outline_open?198:UI_BENCH_OUTLINE;
+        cui_box(ui,.dir=right?CUI_ROW:CUI_COLUMN,.width=CUI_FILL,.height=CUI_FILL,.clip=true) {
+            cui_column(ui,.width=CUI_FILL,.height=CUI_FILL,.clip=true) { ui_file_view(ui); }
+            cui_box(ui,.width=right?CUI_PX(1):CUI_FILL,.height=right?CUI_FILL:CUI_PX(1),.bg=ui_c(ui_pal()->separator)) {}
+            cui_column(ui,.width=right?CUI_PX(228):CUI_FILL,.height=right?CUI_FILL:CUI_PX(height),.clip=true) {
+                ui_bench_outline_header(ui,M.bench_outline_open?1:0);
+                if (M.bench_outline_open) ui_outline_rows(ui,CUI_FILL);
+            }
+        }
+    } else if (tab && tab->kind==TAB_FILE) ui_file_view(ui);
     else if (tab && tab->kind == TAB_DIFF) ui_diff_tab(ui);
 }
 
@@ -276,6 +287,7 @@ void view_frame(cui_ctx *ui) {
     ui_window(ui);
     ui_reveal_frame(ui);
     ui_links_frame(ui);   /* a followed link waiting for the folder's file index */
+    ui_side_dialogs(ui);
     ui_dialogs(ui);
     ui_bot_dialog(ui);
     ui_role_dialog(ui);   /* batch 8 */

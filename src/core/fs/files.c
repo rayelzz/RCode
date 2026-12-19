@@ -84,8 +84,13 @@ static int cmp_entries(const void *a, const void *b) {
     return strcmp(x->name, y->name);
 }
 
-typedef struct { uv_dirent_t e; unsigned char link; } dir_ent;   /* RK_DIR's entry and its link mark, sorted together */
-static int cmp_dir_ents(const void *a, const void *b) { return cmp_entries(&((const dir_ent *)a)->e, &((const dir_ent *)b)->e); }
+typedef struct { uv_dirent_t e; unsigned char link; int64_t modified; } dir_ent;   /* RK_DIR's entry and its link mark, sorted together */
+static int cmp_dir_ents(const void *a, const void *b) {
+    const dir_ent *x=a,*y=b;
+    if ((x->e.type==UV_DIRENT_DIR)==(y->e.type==UV_DIRENT_DIR) && x->modified!=y->modified)
+        return x->modified>y->modified?-1:1;
+    return cmp_entries(&x->e,&y->e);
+}
 
 
 static bool ends_with_ci(const char *s, const char *suffix) {
@@ -580,6 +585,13 @@ char *yc_res_dir(const char *root, yc_rkey key, const char *extra, size_t *n, ch
         dir_ent *sorted = malloc(sizeof *sorted * (size_t)(k + 1));
         if (!sorted) abort();
         for (int i = 0; i < k; i++) sorted[i] = (dir_ent){ ents[i], links[i] };
+        if (key.n==1) for (int i=0;i<k;i++) {
+            char *full=yc_printf("%s/%s",dir,ents[i].name);
+            uv_fs_t meta;
+            if (!uv_fs_lstat(NULL,&meta,full,NULL)) sorted[i].modified=meta.statbuf.st_mtim.tv_sec;
+            uv_fs_req_cleanup(&meta);
+            free(full);
+        }
         yc_qsort(sorted, (size_t)k, sizeof sorted[0], cmp_dir_ents);
         for (int i = 0; i < k; i++) { ents[i] = sorted[i].e; links[i] = sorted[i].link; }
         free(sorted);

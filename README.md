@@ -48,6 +48,13 @@ Hover over the dots above the message box to expand the Dock. Click an icon to s
 
 </details>
 
+## Desktop sidebar
+
+- **Files** — Use ⌘ or Shift to select several entries. Right-click to compare two files, copy text as a prompt or open a terminal. Drag to move or ⌥-drag to copy. An existing destination stops the operation. ⌥-click a directory to expand its children. The ⋯ menu controls filtering, sorting and ignored entries.
+- **Search** — Right-click a folder to scope a search. Use ⋯ to group by directory, limit results to open files or expand the search panel. Open the replace field and right-click a match or file to preview replacements. Batch replacement skips dismissed results and stops on a changed file. Earlier writes remain in place.
+- **Git** — Right-click a branch or tag for actions. In the changes panel, ⋯ → View and sort → Staging area makes checkboxes update the Git index. Revert saves a stash, recoverable from History and stashes. Commit and sync commits, pulls with fast-forward only and pushes.
+- **Projects and outline** — Use the project menu to reopen recent projects or link folders from trusted projects. Unchecking a folder only removes its link. Place the outline below the file tree, below the editor or on its right. Folding is remembered per file.
+
 ## Previews, editing, and automation
 
 - **Interactive previews.** Agents that support visual replies can put a working preview directly in a thread. Try “Draw the Big Dipper with a slider for the magnitude limit and buttons to toggle the grid and star labels.” Use the button in the upper right to go full screen.
@@ -57,6 +64,12 @@ Hover over the dots above the message box to expand the Dock. Click an icon to s
 
 - **Recurring tasks.** Schedule a bot to summarize commits each morning.
 - **Usage.** Choose **Usage statistics** in the command palette to see token counts and estimated costs by project and model.
+
+## Windows 11 x64 development build
+
+Both the installer and portable ZIP run RCode DEV. Open Toolbox from the status bar or system tray. Enable shortcuts in Settings → Toolbox to capture a region (`Ctrl + Alt + A`), recognize text (`Ctrl + Alt + O`), or read the current selection (`Ctrl + Alt + T`). Review the text before translating it, asking for an explanation, or adding it to a draft. Dictation, clipboard history, and screen recording use Windows system tools.
+
+[Windows build and verification notes (Chinese)](docs/windows-dev-port.md)
 
 ## macOS Toolbox
 

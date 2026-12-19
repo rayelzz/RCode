@@ -64,12 +64,19 @@ typedef struct {
     yc_res_stream *s;
     bool stopped;            /* cancelled: nothing more goes out */
     const char *path;
+    unsigned version;
     yc_buf out;
     int total;
     held_hit *held;          /* navigation: this file's hits, checked before they go out */
     int nheld, capheld;
     const yc_syn_set *syn;   /* Y5: the core's language set, held for the search */
 } collect;
+
+static unsigned file_version(const char *buf,size_t n) {
+    unsigned v=2166136261u;
+    for (size_t i=0;i<n;i++) v=(v^(unsigned char)buf[i])*16777619u;
+    return v?v:1;
+}
 
 static void flush(collect *c, bool last) {
     if (last) yc_buf_puts(&c->out, "\tdone\n");
@@ -150,7 +157,7 @@ static bool emit_hit(collect *c, int line, const char *text, size_t n, size_t co
         if (col + len > n) len = col < n ? n - col : 0;
     }
     char head[64];
-    yc_snprintf(head, sizeof head, "\t%d\t%zu\t%zu\t%zu\t", line + 1, col, len, at);
+    yc_snprintf(head, sizeof head, "\t%d\t%zu\t%zu\t%zu:%u\t", line + 1, col, len, at,c->version);
     yc_buf_puts(&c->out, c->path);
     yc_buf_puts(&c->out, head);
     for (size_t i = 0; i < n; i++) yc_buf_append(&c->out, text[i] == '\t' ? " " : text + i, 1);
@@ -199,6 +206,7 @@ void yc_res_search(const char *root, yc_rkey key, yc_res_stream *s) {
                 fclose(f);
                 if (!memchr(buf, 0, n < 8000 ? n : 8000)) {
                     c.path = path;
+                    c.version=file_version(buf,n);
                     if (nav_mode[0]) {
                         yc_search_buffer(pat, buf, n, hold_hit, &c);
                         if (c.nheld) release_held(&c, buf, n, nav_mode, nav_name, nav_origin);
@@ -230,13 +238,52 @@ void yc_res_search(const char *root, yc_rkey key, yc_res_stream *s) {
 typedef struct {
     int64_t thread;
     int flags, count, files;
+    char *selection;
     char *root, *query, *repl, *err;
     char *include, *exclude;
 } replace_job;
 
+/* 只按确认过的命中写入，移除的结果、预览之后新增的文件都不会进入替换范围。 */
+static void replace_selected(replace_job *j,yc_search_pat *pat) {
+    yc_search_pos *pos=calloc(SEARCH_HITS_MAX,sizeof *pos);
+    char *next=j->selection;
+    while (next && *next) {
+        char *path=next;
+        next=strchr(path,'\n');
+        if (next) *next++=0;
+        char *q=strchr(path,'\t');
+        if (!q) break;
+        *q++=0;
+        if (!yc_side_valid_path(j->root,path)) { j->err=yc_strdup(YC_T("core-outside")); break; }
+        char *full=yc_printf("%s/%s",j->root,path);
+        size_t n=0,out_n=0;
+        char *buf=yc_read_file(full,SEARCH_FILE_MAX,&n);
+        unsigned version=(unsigned)strtoul(q,&q,10);
+        int total=0, count=0;
+        while (*q==':' && total<SEARCH_HITS_MAX) {
+            int used=0;
+            if (sscanf(q,":%d,%d%n",&pos[total].line,&pos[total].at,&used)!=2 || used<=0) break;
+            q+=used; total++;
+        }
+        char *out=NULL;
+        if (!*q && total && buf && !memchr(buf,0,n) && file_version(buf,n)==version)
+            out=yc_search_replace_selected(pat,buf,n,j->repl,&out_n,&count,pos,total);
+        if (!out || count!=total || !yc_write_atomic(full,out,out_n)) j->err=yc_t("core-write-failed",path,NULL);
+        else { j->count+=count; j->files++; }
+        free(full); free(buf); free(out);
+        if (j->err) break;
+    }
+    free(pos);
+}
+
 static void replace_work(void *u) {
     replace_job *j = u;
     yc_search_pat *pat = yc_search_pat_new(j->query, j->flags & ~YC_SEARCH_NAV);
+    if (j->selection) {
+        replace_selected(j,pat);
+        yc_search_pat_free(pat);
+        return;
+    }
     char *list = NULL;
     char *list_err = NULL;
     if (pat) list = list_files(j->root, j->flags, &list_err);
@@ -287,13 +334,14 @@ static void replace_done(void *u, bool ran) {
     yc_emit(m);
     free(j->root);
     free(j->query);
+    free(j->selection);
     free(j->repl);
     free(j->include);
     free(j->exclude);
     free(j);
 }
 
-void yc_search_replace(int64_t root, const char *query, const char *repl, const char *filters, int flags) {
+void yc_search_replace(int64_t root, const char *query, const char *repl, const char *filters, int flags, const char *selection) {
     const char *folder = yc_root_path(root);
     if (!folder || !query || !*query || !repl) return;
     replace_job *j = calloc(1, sizeof *j);
@@ -302,6 +350,7 @@ void yc_search_replace(int64_t root, const char *query, const char *repl, const 
     j->root = yc_strdup(folder);
     j->query = yc_strdup(query);
     j->repl = yc_strdup(repl);
+    j->selection=selection?yc_strdup(selection):NULL;
     split_filters(filters, &j->include, &j->exclude);
     /* it writes files: kept, after other changes in the folder */
     char *serial = yc_printf("fs:%s", j->root);

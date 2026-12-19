@@ -28,7 +28,7 @@ static void (*on_wake)(void);
 static unsigned char base_px[TRAY_PX * TRAY_PX * 4];
 static int px_w, px_h, cur_state;
 static HICON icon;
-static struct { char *label, *detail; int id; bool checked, disabled, separator, child; } rows[TRAY_ROWS];
+static struct { char *label, *detail; int id; bool checked, disabled, separator, child, submenu; } rows[TRAY_ROWS];
 static int nrows;
 
 /* RGBA (straight alpha) to an icon: a 32-bit top-down DIB for its colors, an empty mask (the alpha is the shape) */
@@ -123,14 +123,22 @@ static void icon_add(void) {
 static void menu_show(int x, int y) {
     HMENU m = CreatePopupMenu();
     if (!m) return;
+    HMENU group = NULL;
     for (int i = 0; i < nrows; i++) {
+        if (!rows[i].child) group = NULL;
         if (rows[i].separator) { AppendMenuW(m, MF_SEPARATOR, 0, NULL); continue; }
-        char *text = yc_printf("%s%s%s%s", rows[i].child ? "    " : "", rows[i].label ? rows[i].label : "", rows[i].detail ? "\t" : "",
+        char *text = yc_printf("%s%s%s%s", rows[i].child && !group ? "    " : "", rows[i].label ? rows[i].label : "", rows[i].detail ? "\t" : "",
                                rows[i].detail ? rows[i].detail : "");
         for (char *c = text; *c; c++) if (*c == '&') *c = '+';   /* (& would underline the next letter) */
         wchar_t *w = yc_wide(text);
         UINT flags = MF_STRING | (rows[i].checked ? MF_CHECKED : 0) | (!rows[i].id || rows[i].disabled ? MF_GRAYED : 0);
-        AppendMenuW(m, flags, (UINT_PTR)rows[i].id, w ? w : L"");   /* the row's own id: the rows may be rebuilt while the menu is up (its loop dispatches the wake) */
+        if (rows[i].submenu) {
+            group = CreatePopupMenu();
+            if (group && !AppendMenuW(m, MF_POPUP, (UINT_PTR)group, w ? w : L"")) {
+                DestroyMenu(group);
+                group = NULL;
+            }
+        } else AppendMenuW(group ? group : m, flags, (UINT_PTR)rows[i].id, w ? w : L"");
         free(w);
         free(text);
     }
@@ -220,6 +228,7 @@ void yc_tray_menu(const yc_tray_item *items, int n) {
         rows[nrows].disabled = items[i].disabled;
         rows[nrows].separator = items[i].separator;
         rows[nrows].child = items[i].child;
+        rows[nrows].submenu = items[i].submenu;
         nrows++;
     }
 }
