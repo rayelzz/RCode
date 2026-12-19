@@ -1,6 +1,6 @@
 # RCode
 
-**English** · [简体中文](README.zh-CN.md) · By Rayel
+**English** · [Simplified Chinese](README.zh-CN.md) · By Rayel
 
 RCode is a native desktop workspace for coding with agents. Work with Claude Code, Codex, or another agent in the same window where you edit files, comment on individual lines, and run tests.
 
@@ -14,11 +14,11 @@ On a Mac, you can capture an error from another app and put the text straight in
 
 ## Open your first project
 
-Follow the [build instructions](#build-from-source-on-macos) and run `make dev` to launch the desktop app. For SSH or mobile access, run `make package`, unzip the result, and keep `RCode DEV.app` together with the `RCode DEV 组件` folder.
+Follow the [build instructions](#build-from-source-on-macos) and run `make dev` to launch the desktop app. For SSH or mobile access, run `make package`, unzip the result, and keep `RCode DEV.app` and its companion components folder in the same directory.
 
 1. **Connect an agent.** On the computer where the project runs, install and sign in to Claude Code, Codex, or a command-line client that supports the Agent Client Protocol (ACP). Open **Settings → Command-line clients** to see what RCode found. Add extra accounts or API providers under **Settings → Models & accounts**.
 2. **Open a project.** Click **Add a project folder** and select your code directory. Press `⌘N` to start a thread. Choose an agent, model, and permission mode in the message box.
-3. **Give the agent a specific task.** For Luna, try “Show stars of magnitude 4 or brighter. Add a slider to adjust the limit.”
+3. **Give the agent a specific task.** For Luna, try “Add a magnitude filter to the star chart. Show stars of magnitude 4 or brighter by default.”
 4. **Review the changes.** Open the diff for that turn and check whether the filter in `src/sky.ts` changed from `<` to `<=`. Click the line, write “Add a test to confirm that a star at magnitude 4.0 still appears,” and choose **Send to the agent**. Press `⌘J` to open the terminal and run the tests. Then stage and commit your changes in the Git panel.
 
 [![Select files in Git on the left and compare the star chart with changes to the magnitude limit and filter on the right](assets/screenshots/git-review.en.png)](assets/screenshots/git-review.en.png)
@@ -29,7 +29,7 @@ Press `⇧⌘P` to find a command by name. If a newly installed agent is missing
 
 | What you want to do | How to do it | What happens to the files |
 | --- | --- | --- |
-| Try a new palette while tests run | Type `/side Try teal lines with Cassiopeia.` or use `/btw`. Choose **Quote in main chat** to add the answer to your draft. | The side chat shares the main thread’s files. |
+| Try a new palette while tests run | Type `/side Switch to Cassiopeia and try teal lines.` or use `/btw`. Choose **Quote in main chat** to add the answer to your draft. | The side chat shares the main thread’s files. |
 | Explore a different idea from an earlier reply | Choose **Fork from this response** below the reply. | The new thread starts with the conversation up to that reply. The files stay at their current versions. |
 | Build two approaches in parallel | Open the command palette in a Git project and choose **New thread in a worktree**. | Each worktree has its own directory and branch. Bring the changes you want back to your original branch. |
 
@@ -90,22 +90,22 @@ Text recognition runs on your Mac. Dictation can use a local model. If you enabl
 The full package includes remote access. The host stores your files and runs your terminal and coding agents. The host can be an Apple silicon Mac or an x64 or arm64 Linux machine.
 
 1. Open **Local** in the title bar. For a remote project, choose **Add SSH environment**, check the host, and open the remote folder. For a local project, go straight to the next step.
-2. Open **Environments and remote access**, select the host, and open **手机和网页** (Mobile and web). Enter an HTTPS address your phone can reach, enable access, and click **检查入口** (Check endpoint).
+2. Open **Environments and remote access**, select the host, and open **Mobile and web**. Enter an HTTPS address your phone can reach, enable access, and click **Check endpoint**.
 3. Select a project and access level, then generate a one-time QR code. Scan it on your phone, request access, and compare the six digits on both screens before approving the device on your computer.
 
-Read-only access is the default. It lets you view threads, files, and diffs. Choose **可操作** (interactive access) to send messages, approve requests, and take over terminal input. If your phone disconnects, tasks continue as long as the host stays awake and running. [Remote setup and pairing (Chinese)](remote/README.md)
+Read-only access is the default. It lets you view threads, files, and diffs. Choose **Interactive access** to send messages, approve requests, and take over terminal input. If your phone disconnects, tasks continue as long as the host stays awake and running. [Remote setup and pairing (Chinese)](remote/README.md)
 
 ## Mobile gallery
 
-These four grids show the same demo scenarios on an isolated host. The projects, conversations, accounts, and usage figures are simulated. The mobile interface is shown in Chinese. Click a grid for its **3888 × 7686** lossless original.
+These four grids show the same demo scenarios on an isolated host. The projects, conversations, accounts, and usage figures are simulated. The screenshots use English translations of the mobile controls, which currently appear in Chinese in the app. Click a grid for its **3888 × 7686** lossless original.
 
 | Light · No wallpaper | Black · No wallpaper |
 | :---: | :---: |
-| [![Mobile workspace in light mode without wallpaper](assets/screenshots/mobile-light.webp)](assets/screenshots/mobile-light.webp) | [![Mobile workspace on a black background](assets/screenshots/mobile-black.webp)](assets/screenshots/mobile-black.webp) |
+| [![Mobile workspace in light mode without wallpaper](assets/screenshots/mobile-light.en.webp)](assets/screenshots/mobile-light.en.webp) | [![Mobile workspace on a black background](assets/screenshots/mobile-black.en.webp)](assets/screenshots/mobile-black.en.webp) |
 
 | Aurora wallpaper | Midnight · No wallpaper |
 | :---: | :---: |
-| [![Mobile workspace with the Aurora wallpaper](assets/screenshots/mobile-aurora.webp)](assets/screenshots/mobile-aurora.webp) | [![Mobile workspace in the dark blue Midnight theme](assets/screenshots/mobile-midnight.webp)](assets/screenshots/mobile-midnight.webp) |
+| [![Mobile workspace with the Aurora wallpaper](assets/screenshots/mobile-aurora.en.webp)](assets/screenshots/mobile-aurora.en.webp) | [![Mobile workspace in the dark blue Midnight theme](assets/screenshots/mobile-midnight.en.webp)](assets/screenshots/mobile-midnight.en.webp) |
 
 Read each row from left to right. The first shows the thread list, an interactive star chart, and an approval request. The second shows Markdown, a Git diff, and the terminal. The third shows the model picker, usage, and appearance settings.
 

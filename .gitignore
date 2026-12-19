@@ -187,9 +187,13 @@ id_ed25519*
 !/assets/screenshots/toolbox.en.png
 !/assets/screenshots/toolbox.zh.png
 !/assets/screenshots/mobile-aurora.webp
+!/assets/screenshots/mobile-aurora.en.webp
 !/assets/screenshots/mobile-light.webp
+!/assets/screenshots/mobile-light.en.webp
 !/assets/screenshots/mobile-black.webp
+!/assets/screenshots/mobile-black.en.webp
 !/assets/screenshots/mobile-midnight.webp
+!/assets/screenshots/mobile-midnight.en.webp
 
 # Windows DEV port tooling, not locally built or installed files.
 !/packaging/windows/identity.nsh.in
