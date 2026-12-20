@@ -261,6 +261,7 @@ provider-quota-nothing = 接口未返回可显示的额度。
 provider-wire = API 协议
 provider-wire-responses = Responses
 provider-wire-chat = Chat Completions
+provider-wire-chat-only = 这个地址只提供 Chat Completions。Codex 0.172 起需要 Responses，请改用 Claude Code，或换一个地址。
 provider-models = 模型
 provider-fetch = 获取模型列表
 provider-fetching = 正在获取…
@@ -334,8 +335,16 @@ settings-word-complete = 行尾单词补全
 settings-word-complete-desc = 在行尾补全本文件中出现过的词。按 Tab 接受，Esc 取消。
 settings-group-events = 通知事件
 settings-group-startup = 启动与后台
-settings-tray-icon = 显示菜单栏图标
-settings-tray-icon-desc = 隐藏图标后，后台任务仍会运行。按 ⌘Q 完全退出。
+settings-tray-icon = { $platform ->
+    [macos] 显示菜单栏图标
+    [windows] 显示托盘图标
+   *[other] 显示托盘图标
+}
+settings-tray-icon-desc = { $platform ->
+    [macos] 隐藏图标后，后台任务仍会运行。按 ⌘Q 完全退出。
+    [windows] 隐藏图标后，后台任务仍会运行。要完全退出，请使用“完全退出”。
+   *[other] 隐藏图标后，后台任务仍会运行。要完全退出，请使用“完全退出”。
+}
 settings-login = 登录时自动启动
 settings-login-desc = 登录后在后台启动 RCode，定时任务无需打开窗口即可运行。
 settings-key-change = 修改

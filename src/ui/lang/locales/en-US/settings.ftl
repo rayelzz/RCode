@@ -266,6 +266,7 @@ provider-quota-nothing = The API returned no usable quota data.
 provider-wire = API protocol
 provider-wire-responses = Responses
 provider-wire-chat = Chat Completions
+provider-wire-chat-only = This endpoint speaks Chat Completions only. Codex 0.172 and later need Responses; run it with Claude Code, or pick another endpoint.
 provider-models = Models
 provider-fetch = Fetch Models
 provider-fetching = Fetching…
@@ -342,8 +343,16 @@ settings-word-complete = Inline word completion
 settings-word-complete-desc = Complete words from this file at the end of a line. Press Tab to accept or Esc to dismiss.
 settings-group-events = Notification events
 settings-group-startup = Startup and background
-settings-tray-icon = Show menu bar icon
-settings-tray-icon-desc = Hiding the icon keeps background tasks running. Press ⌘Q to quit.
+settings-tray-icon = { $platform ->
+    [macos] Show menu bar icon
+    [windows] Show tray icon
+   *[other] Show tray icon
+}
+settings-tray-icon-desc = { $platform ->
+    [macos] Hiding the icon keeps background tasks running. Press ⌘Q to quit.
+    [windows] Hiding the icon keeps background tasks running. Use Quit completely to exit.
+   *[other] Hiding the icon keeps background tasks running. Use Quit completely to exit.
+}
 settings-login = Launch at login
 settings-login-desc = Start RCode in the background at login so scheduled tasks can run without a window.
 settings-key-change = Change
@@ -474,7 +483,7 @@ usage-quota-about = The plans' windows and balances: each CLI's own account as t
 usage-quota-refresh = Refresh
 usage-quota-empty = Nothing to show yet.
 usage-quota-auth = The key was refused: { $text }
-usage-quota-unsupported = This provider has no quota API a key can ask.
+usage-quota-unsupported = This provider has no quota API that a key can query.
 usage-quota-need-cred = Needs another credential to ask: { $text }
 usage-quota-shape = The answer was not understood: { $text }
 usage-quota-stale = Shown as of { $at }; asking again failed: { $text }

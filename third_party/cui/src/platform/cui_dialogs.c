@@ -10,6 +10,8 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <initguid.h>
+#include <shobjidl.h>
 #include <shellapi.h>
 
 /* UTF-8 to UTF-16; always terminated, empty on failure. */
@@ -37,20 +39,44 @@ bool cui__plat_file_dialog(cui_app *app, const cui_file_dialog_opts *o, char *ou
     cui__to_wide(o->title ? o->title : (o->kind == CUI_FILE_SAVE ? "Save" : "Open"), title, 256);
     WCHAR path[MAX_PATH * 4] = { 0 };
     if (o->kind == CUI_FILE_FOLDER) {
-        /* the new style folder dialog needs COM on this thread */
+        /* IFileOpenDialog: a path box, and hidden folders such as AppData. COM on this thread. */
         HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        BROWSEINFOW bi;
-        memset(&bi, 0, sizeof bi);
-        bi.hwndOwner = owner;
-        bi.lpszTitle = title;
-        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-        LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
         BOOL ok = FALSE;
-        if (pidl) {
-            ok = SHGetPathFromIDListW(pidl, path);
-            CoTaskMemFree(pidl);
+        IFileOpenDialog *dlg = NULL;
+        HRESULT hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dlg);
+        if (SUCCEEDED(hr) && dlg) {
+            DWORD flags = 0;
+            dlg->lpVtbl->GetOptions(dlg, &flags);
+            dlg->lpVtbl->SetOptions(dlg, flags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_FORCESHOWHIDDEN | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+            dlg->lpVtbl->SetTitle(dlg, title);
+            hr = dlg->lpVtbl->Show(dlg, owner);
+            if (SUCCEEDED(hr)) {
+                IShellItem *item = NULL;
+                if (SUCCEEDED(dlg->lpVtbl->GetResult(dlg, &item)) && item) {
+                    PWSTR wpath = NULL;
+                    if (SUCCEEDED(item->lpVtbl->GetDisplayName(item, SIGDN_FILESYSPATH, &wpath)) && wpath) {
+                        wcsncpy(path, wpath, MAX_PATH * 4 - 1);
+                        path[MAX_PATH * 4 - 1] = 0;
+                        ok = path[0] != 0;
+                        CoTaskMemFree(wpath);
+                    }
+                    item->lpVtbl->Release(item);
+                }
+            }
+            dlg->lpVtbl->Release(dlg);
+        } else {
+            BROWSEINFOW bi;
+            memset(&bi, 0, sizeof bi);
+            bi.hwndOwner = owner;
+            bi.lpszTitle = title;
+            bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+            LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
+            if (pidl) {
+                ok = SHGetPathFromIDListW(pidl, path);
+                CoTaskMemFree(pidl);
+            }
         }
-        if (SUCCEEDED(com)) CoUninitialize();
+        if (com == S_OK) CoUninitialize();   /* S_FALSE: COM was already up on this thread */
         if (!ok) return false;
     } else {
         /* filter: "Images\0*.png;*.jpg\0All files\0*.*\0\0" */
