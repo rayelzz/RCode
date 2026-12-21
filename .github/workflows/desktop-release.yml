@@ -79,12 +79,12 @@ jobs:
           python3 tools/desktop-version.py --prepare --version "$VERSION"
           test "$(bash tools/version.sh)" = "$VERSION"
           mkdir dist
-      - name: 构建 macOS 桌面更新包
+      - name: 构建 macOS 安装映像和桌面更新包
         if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
-          bash tools/package-macos.sh "--$RCODE_CHANNEL" --update-zip
-          cp "build-$RCODE_CHANNEL/"*-"$VERSION-macos-arm64.zip" dist/
+          bash tools/package-macos.sh "--$RCODE_CHANNEL" --update-zip --dmg
+          cp "build-$RCODE_CHANNEL/"*-"$VERSION-macos-arm64".{dmg,zip} dist/
       - name: 构建 Windows 安装包和便携包
         if: runner.os == 'Windows'
         shell: pwsh

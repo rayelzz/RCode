@@ -15,7 +15,7 @@ test -n "$public"
 manifest="$feed.json"
 minisign -Vq -P "$public" -m "feed/$manifest"
 base="$stem-$VERSION"
-assets=("$base-macos-arm64.zip" "$base-windows-x64-setup.exe" "$base-windows-x64.zip" "$base-linux-x64.tar.gz" "$base-linux-arm64.tar.gz")
+assets=("$base-macos-arm64.dmg" "$base-macos-arm64.zip" "$base-windows-x64-setup.exe" "$base-windows-x64.zip" "$base-linux-x64.tar.gz" "$base-linux-arm64.tar.gz")
 for item in "${assets[@]}"; do
     if [[ ! -f "dist/$item" || ! -s "dist/$item" || -L "dist/$item" ]]; then echo "缺包或文件异常 $item" >&2; exit 1; fi
 done
