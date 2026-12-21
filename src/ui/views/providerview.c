@@ -84,9 +84,6 @@ static struct {
     char qpath[256], qheader[256], qremain[128], qtotal[128], qused[128], qunit[16];
     char cred_a[256], cred_b[256];   /* AK and SK, or new-api's access token and user id; empty: the saved one kept */
     bool qcred_set;
-    int64_t qseq;         /* the test in flight, 0 none */
-    char qresult[400];
-    int qtone;
 } P;
 
 /* the quota's sources: by the address, off, one of the known APIs, a mapping of its own (qparse.c's names) */
@@ -219,8 +216,6 @@ void ui_provider_open(const char *id) {
     memset(P.cred_a, 0, sizeof P.cred_a);
     memset(P.cred_b, 0, sizeof P.cred_b);
     P.qcred_set = false;
-    P.qseq = 0;
-    P.qresult[0] = 0;
     P.form_top = true;
     rows_clear();
     const ui_agent *a = id ? model_agent(id) : NULL;
@@ -319,47 +314,7 @@ static void label(cui_ctx *ui, const char *text) { kit_text(ui, text, .small = t
 static bool test_presets;   /* self test: the preset menu opens */
 void ui_provider_test_presets(void) { test_presets = true; }
 
-/* the quota (batch 13): its source, a mapping's fields, another credential (Volcengine's AK/SK, new-api's user), "Test":
- * the form as it is asked once (CMD_QUOTA_TEST), nothing saved */
-static void quota_test(void) {
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    if (P.id[0]) yyjson_mut_obj_add_strcpy(d, o, "id", P.id);
-    yyjson_mut_obj_add_strcpy(d, o, "url", P.url);
-    if (P.key[0]) yyjson_mut_obj_add_strcpy(d, o, "key", P.key);
-    quota_to(d, o);
-    yyjson_mut_doc_set_root(d, o);
-    char *json = yyjson_mut_write(d, 0, NULL);
-    yyjson_mut_doc_free(d);
-    static int64_t seq;
-    P.qseq = ++seq;
-    yc_snprintf(P.qresult, sizeof P.qresult, "%s", TR(provider_quota_testing));
-    P.qtone = KIT_TONE_DIM;
-    ui_cmd(CMD_QUOTA_TEST, 0, 0, json, NULL, 0, (int)P.qseq);
-    if (json) { memset(json, 0, strlen(json)); free(json); }
-}
-
-void ui_provider_quota_answer(int64_t seq, bool ok, const char *s1, const char *s2) {
-    if (seq != P.qseq) return;   /* (an older test's) */
-    P.qseq = 0;
-    if (ok) {
-        char sum[300];
-        ui_quota_summary_of(s1, s1 ? strlen(s1) : 0, sum, sizeof sum);
-        if (sum[0]) TRF(P.qresult, sizeof P.qresult, provider_quota_ok, TS("text", sum));
-        else yc_snprintf(P.qresult, sizeof P.qresult, "%s", TR(provider_quota_nothing));
-        P.qtone = KIT_TONE_ADDED;
-        return;
-    }
-    const char *k = s1 ? s1 : "";
-    const char *t = s2 ? s2 : "";
-    if (!strcmp(k, "auth")) TRF(P.qresult, sizeof P.qresult, usage_quota_auth, TS("text", t));
-    else if (!strcmp(k, "unsupported")) TRF(P.qresult, sizeof P.qresult, usage_quota_unsupported);
-    else if (!strcmp(k, "need_cred")) TRF(P.qresult, sizeof P.qresult, usage_quota_need_cred, TS("text", t));
-    else if (!strcmp(k, "shape")) TRF(P.qresult, sizeof P.qresult, usage_quota_shape, TS("text", t));
-    else TRF(P.qresult, sizeof P.qresult, usage_quota_failed, TS("text", t));
-    P.qtone = KIT_TONE_WARNING;
-}
-
+/* the quota (batch 13): its source, a mapping's fields, another credential (Volcengine's AK/SK, new-api's user) */
 static void quota_input(cui_ctx *ui, const char *id, const char *title, char *buf, size_t cap, bool secret, const char *placeholder) {
     cui_column(ui, .width = CUI_FILL, .gap = 4) {
         label(ui, title);
@@ -393,25 +348,12 @@ static void quota_fields(cui_ctx *ui) {
         quota_input(ui, "provider-cred-a", volc ? TR(provider_quota_ak) : TR(provider_quota_token), P.cred_a, sizeof P.cred_a, true, kept);
         quota_input(ui, "provider-cred-b", volc ? TR(provider_quota_sk) : TR(provider_quota_user), P.cred_b, sizeof P.cred_b, volc, kept);
     }
-    if (P.qsrc != QSRC_OFF) cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
-        if (kit_button(ui, "provider-quota-test", TR(provider_quota_test), KIT_BUTTON_NEUTRAL, P.url[0] && !P.qseq)) quota_test();
-        if (P.qresult[0]) kit_text(ui, P.qresult, .small = true, .tone = P.qtone, .fill = true);
-    }
 }
 
 void ui_provider_test_quota(int source, const char *cred_a, const char *cred_b) {
     if (source >= 0 && source < NQSRC) P.qsrc = source;
     yc_snprintf(P.cred_a, sizeof P.cred_a, "%s", cred_a ? cred_a : "");
     yc_snprintf(P.cred_b, sizeof P.cred_b, "%s", cred_b ? cred_b : "");
-}
-
-int ui_provider_test_quota_run(char *out, size_t cap) {
-    static bool asked;
-    if (!asked) { asked = true; quota_test(); return 0; }
-    if (P.qseq) return 0;
-    asked = false;
-    yc_snprintf(out, cap, "%s", P.qresult);
-    return P.qtone == KIT_TONE_ADDED ? 1 : 2;
 }
 
 /* the connection, a form: which CLI, the preset, name, URL, key, Codex's wire API */
