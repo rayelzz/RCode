@@ -276,7 +276,7 @@ enum {
     CMD_PROJECT_MOVE,      /* batch 14 D1: project, ver the project it goes before (0 the end): the projects' order (EV_PROJECT i3) */
     CMD_PROJECT_ICON,      /* batch 14 D6: project, s1 a picture's whole path to show for it, "-" its initials, NULL found in its folder
                               again (RK_PROJECT_ICON); "=text" (12-10) a name of the person's in place of its initials, at most
-                              YC_TILE_LABEL characters (EV_PROJECT s3) */
+                              YC_TILE_LABEL characters (EV_PROJECT s3)。若有 blob，是已裁剪的方形 PNG，s1 留空。 */
     CMD_TRANSLATE,         /* docs/design/agent/translation.md: thread, seq an agent's reply (IT_TEXT), s1 the language to translate into
                               ("zh-CN"), i1 YC_TRANSLATE_START (a kept one with the same text used, else translated) or YC_TRANSLATE_STOP;
                               RK_TRANSLATION shows it, RK_TRANSLATIONS lists the kept ones. i1 YC_TRANSLATE_SEND_*: a message

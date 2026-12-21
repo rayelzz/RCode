@@ -509,7 +509,7 @@ int64_t ui_term_root(void) {
     return model_current_root();
 }
 
-bool ui_project_dialog_open(void) { return D.remove_open || D.label_open; }
+bool ui_project_dialog_open(void) { return D.remove_open || D.label_open || ui_tile_photo_open(); }
 
 void ui_confirm_remove_project(int64_t project) {
     D.remove_project = project;
@@ -669,6 +669,7 @@ void ui_dialogs(cui_ctx *ui) {
             }
         }
     }
+    ui_tile_photo_dialog(ui);
     kit_dialog(ui, TR(dock_label_title), &D.label_open, .width = 360, .description = TR(dock_label_desc)) {
         int f = kit_input(ui, "tile-label", D.label_buf, sizeof D.label_buf, .framed = true, .autofocus = true);
         int chars = utf8_chars(D.label_buf);

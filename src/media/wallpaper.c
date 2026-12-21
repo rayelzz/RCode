@@ -48,7 +48,8 @@ struct yc_wall_job {
 static void prepare(void *arg) {
     yc_wall_job *job = arg;
     yc_wall_image *image = &job->image;
-    char *file = local_file(job->dark);
+    bool preview = job->action == YC_WALL_PREVIEW;
+    char *file = preview ? NULL : local_file(job->dark);
     size_t n = 0;
     char *data = job->action == YC_WALL_RESET ? NULL :
         yc_read_file(job->source ? job->source : file, max_bytes, &n);
@@ -56,7 +57,26 @@ static void prepare(void *arg) {
         image->pixels = yc_wallpaper_pixels(data, n, false, &image->w, &image->h);
         image->custom = image->pixels != NULL;
     }
-    if (!image->pixels && job->action != YC_WALL_CHOOSE) {
+    if (preview && image->pixels) {
+        /* 裁剪只需一份有上限的预览，原图不写入数据目录。 */
+        uint32_t w, h;
+        uint8_t *small = yc_image_shrink(image->pixels, image->w, image->h, 2048, &w, &h);
+        if (small) {
+            free(image->pixels);
+            image->pixels = small;
+            image->w = (int)w;
+            image->h = (int)h;
+        }
+#ifdef __APPLE__
+        /* NSBitmapImageRep 输出预乘色，纹理和 PNG 编码器都需要直通透明度。 */
+        for (int i = 0; i < image->w * image->h; i++) {
+            uint8_t *p = image->pixels + 4 * i;
+            if (p[3] && p[3] < 255)
+                for (int c = 0; c < 3; c++) p[c] = (uint8_t)((p[c] * 255 + p[3] / 2) / p[3]);
+        }
+#endif
+    }
+    if (!preview && !image->pixels && job->action != YC_WALL_CHOOSE) {
         image->pixels = yc_wallpaper_pixels(job->dark ? yc_wall_dark : yc_wall_light,
             job->dark ? yc_wall_dark_size : yc_wall_light_size, true, &image->w, &image->h);
     }

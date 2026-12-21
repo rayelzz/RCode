@@ -125,11 +125,7 @@ static int tile_menu(cui_ctx *ui, const ui_project *mp, bool header) {
     kit_menu_separator(ui);
     if (kit_menu_item(ui, TR(dock_label_set), .icon = CUI_ICON_PENCIL)) { ui_start_tile_label(mp->id); picked = TILE_PICK_DIALOG; }   /* 12-10: its name */
     if (kit_menu_item(ui, TR(dock_picture_choose), .icon = CUI_ICON_IMAGE)) {   /* D6: its picture */
-        char path[4096];
-        if (cui_app_file_dialog(NULL, &(cui_file_dialog_opts){ .kind = CUI_FILE_OPEN, .title = TR(dock_picture_choose),
-                                                               .filter_name = TR(dock_picture_kinds), .filter = "png;jpg;jpeg;gif;bmp;webp" }, path, sizeof path))
-            ui_cmd(CMD_PROJECT_ICON, mp->id, 0, path, NULL, 0, 0);
-        picked = TILE_PICK_ITEM;
+        picked = ui_tile_photo_pick(ui, mp->id) ? TILE_PICK_DIALOG : TILE_PICK_ITEM;
     }
     if (kit_menu_item(ui, TR(dock_picture_initials), .icon = CUI_ICON_TYPE)) { ui_cmd(CMD_PROJECT_ICON, mp->id, 0, "-", NULL, 0, 0); picked = TILE_PICK_ITEM; }
     if (kit_menu_item(ui, TR(dock_picture_folder), .icon = CUI_ICON_FOLDER_OPEN)) { ui_cmd(CMD_PROJECT_ICON, mp->id, 0, NULL, NULL, 0, 0); picked = TILE_PICK_ITEM; }

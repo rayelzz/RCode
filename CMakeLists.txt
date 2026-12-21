@@ -190,7 +190,7 @@ if(APPLE AND RCODE_C99_TOOLS AND CMAKE_BUILD_TYPE STREQUAL "Release")
     add_custom_target(rcode_messages DEPENDS "${YC_MESSAGES}")
 endif()
 set(YC_UI
-    src/media/wallpaper.c src/ui/views/wallpaper.c ${CMAKE_CURRENT_BINARY_DIR}/wall_light.c ${CMAKE_CURRENT_BINARY_DIR}/wall_dark.c
+    src/media/wallpaper.c src/ui/views/wallpaper.c src/ui/views/tile_photo.c ${CMAKE_CURRENT_BINARY_DIR}/wall_light.c ${CMAKE_CURRENT_BINARY_DIR}/wall_dark.c
     ${CMAKE_CURRENT_BINARY_DIR}/logo_png.c
     src/ui/views/workbench.c src/ui/look/bench_style.c src/ui/editor/outline.c
     src/ui/views/thread_agents.c
@@ -260,6 +260,8 @@ target_include_directories(ycode PRIVATE src third_party/wuffs third_party/cui/t
 target_compile_definitions(ycode PRIVATE YCODE_VERSION_TEXT="${YCODE_VERSION_FULL}")
 target_link_libraries(ycode PRIVATE cui::cui uv_a yyjson ycode_sqlite ycode_zstd ycode_monocypher ghostty_vt)
 if(APPLE)
+    # 紧凑的 Objective-C 调用桩为图片裁剪留出空间，保持桌面应用在 6 MB 以内。
+    target_link_options(ycode PRIVATE "$<$<CONFIG:Release>:-Wl,-objc_stubs_small>")
     if(RCODE_C99_TOOLS)
         target_compile_definitions(ycode PRIVATE RCODE_C99_TOOLS)
         target_sources(ycode PRIVATE src/ui/views/toolpanel.c src/ui/views/tool_permissions.c src/ui/views/tool_library.c src/ui/views/tool_translate.c src/ui/views/tool_movie.c src/ui/views/tool_capture.c src/ui/views/tool_annotations.c src/media/scroll.c src/media/scroll/ScrollMatching.c src/os/tools_mac.m src/os/tool_selection_mac.m src/os/tool_permissions_mac.m src/os/tool_markup_mac.m src/os/tool_freeze_mac.m src/os/tool_ocr_mac.m src/os/tool_whisper_mac.m src/os/tool_documents_mac.m src/os/tool_scroll_mac.m src/os/tool_region_mac.m src/os/tool_record_mac.m src/os/tool_player_mac.m src/os/tool_mic_mac.m src/os/tool_socket_mac.m)

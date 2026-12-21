@@ -603,6 +603,10 @@ double ui_chat_first_shown(int64_t key, double now);
 float ui_ask_body_most(const ui_thread *t);                   /* ⌘0: the threads panel */
 void ui_toggle_terminal(int64_t root);
 void ui_confirm_remove_project(int64_t project);
+bool ui_tile_photo_pick(cui_ctx *ui, int64_t project);
+bool ui_tile_photo_open(void);
+void ui_tile_photo_dialog(cui_ctx *ui);
+void ui_tile_photo_release(cui_ctx *ui);
 bool ui_project_dialog_open(void);   /* actions.c: a project's removal or a tile's name asked (the bottom Dock stays) */
 void ui_confirm_revert(ui_thread *t, int turn);   /* back to just after `turn` */
 void ui_start_rename(ui_thread *t);

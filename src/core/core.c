@@ -20,6 +20,7 @@
 #include "core/usage/usage.h"
 #include "core/sched.h"
 #include "core/store.h"
+#include "media/image.h"
 #include "proto/wire.h"
 #include "os/proc.h"
 #include <stdio.h>
@@ -2099,6 +2100,20 @@ static void handle(yc_msg *m) {
     case CMD_UPDATE: yc_update_cmd(m->i1); break;
     case CMD_PROJECT_ICON: {   /* batch 14 D6: its picture chosen, its initials chosen, or found in its folder again; 12-10: a name */
         yc_project *p = yc_project_get(m->project);
+        /* 只保存方形小图。沿用项目的原有图标字段，替换失败时保留上次的选择。 */
+        if (p && m->blob) {
+            if (m->s1 || m->nblob > (128u << 10) || !yc_image_known((const uint8_t *)m->blob, m->nblob)) break;
+            char *dir = yc_printf("%s/icons", CORE.data_dir);
+            m->s1 = yc_printf("%s/%lld.png", dir, (long long)p->id);
+            bool saved = yc_mkdirs(dir) && yc_write_atomic(m->s1, m->blob, m->nblob);
+            free(dir);
+            if (!saved) {
+                char *why = yc_t("core-save-failed", m->s1, NULL);
+                yc_toast(why, 2);
+                free(why);
+                break;
+            }
+        }
         bool named = m->s1 && m->s1[0] == '=';
         if (!p || (m->s1 && strcmp(m->s1, "-") && !named && !yc_path_absolute(m->s1))) break;
         if (named && !tile_label_ok(m->s1 + 1)) break;

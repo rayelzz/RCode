@@ -333,6 +333,7 @@ int main(int argc, char **argv) {
     if (yc_link_state() != YC_LINK_LOCAL && !M.core_bye)
         yc_core_send(yc_msg_new(!remote && (M.quit_all || !yc_tray_available()) ? CMD_QUIT : CMD_BYE));
     ui_wallpaper_release(cui_app_ui(app));
+    ui_tile_photo_release(cui_app_ui(app));
     ui_bench_text_release(cui_app_ui(app));
     cui_app_destroy(app);
     ui_fonts_release();
