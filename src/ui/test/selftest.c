@@ -12235,21 +12235,20 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
             if (phase == 12) { if (yc_now() - at < 1.2) break; shot("providers-dialog"); phase = 21; break; }
             if (phase == 21) { ui_provider_test_add_dialog("fake-new"); at = yc_now(); phase = 22; break; }   /* + : one model by its id */
             if (phase == 22) { if (yc_now() - at < 0.6) break; shot("providers-add"); ui_provider_test_add_dialog(NULL); phase = 23; break; }
-            if (phase == 23) {   /* batch 13: its quota as new-api's (the token's and the user's wallet, another credential), "Test" */
+            if (phase == 23) {   /* batch 13: its quota as new-api's (the token's and the user's wallet, another credential) */
                 ui_provider_test_quota(10, "user-token", "7");
+                ui_provider_test_save();
                 at = yc_now(); phase = 24; break;
             }
             if (phase == 24) {
-                char res[400];
-                int r = ui_provider_test_quota_run(res, sizeof res);
-                if (STILL_WAITING(r == 0, at, 30)) break;
-                quota = r == 1 && res[0];
-                if (!quota) fprintf(stderr, "selftest: providers quota: %d [%s]\n", r, res);
+                const char *sum = fa ? ui_quota_summary(fa->id) : "";
+                if (STILL_WAITING(!sum[0], at, 30)) break;
+                quota = sum[0] != 0;
+                if (!quota) fprintf(stderr, "selftest: providers quota: [%s]\n", sum);
                 at = yc_now(); phase = 25; break;
             }
             if (phase == 25) { if (yc_now() - at < 0.6) break; shot("providers-quota"); phase = 13; break; }
             if (phase == 13) {   /* closed, the two removed, the threads gone */
-                ui_provider_test_save();   /* (unchanged) */
                 ui_settings_test_close();
                 if (fa) ui_cmd(CMD_AGENT_ACCOUNT, 0, 0, fa->id, NULL, 0, 0);
                 if (fc) ui_cmd(CMD_AGENT_ACCOUNT, 0, 0, fc->id, NULL, 0, 0);

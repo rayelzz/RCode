@@ -1976,7 +1976,7 @@ void model_apply(yc_msg *m) {
         break;
     }
     case EV_SKILL_STAGED: ui_skill_staged(m); break;   /* J31: to confirm (views/skillsview.c) */
-    case EV_QUOTA_TEST: ui_provider_quota_answer(m->seq, m->i1 != 0, m->s1, m->s2); break;   /* batch 13: the dialog's "Test" (providerview.c) */
+    case EV_QUOTA_TEST: break;   /* the dialog no longer asks; a remote client may still */
     case EV_PROVIDER_MODELS:   /* the provider dialog's request answered (settingsview.c) */
         M.provider_models.seq = m->seq;
         M.provider_models.ok = m->i1 != 0;

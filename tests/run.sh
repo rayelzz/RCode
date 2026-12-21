@@ -1703,7 +1703,7 @@ out=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/dat
       YCODE_SELFTEST_FILE=README.md YCODE_SELFTEST_PROVIDERS=1 YCODE_TEST_API_PORT="$(cat "$WORK/api-port")" YCODE_TEST_KEY=test-key "$BIN" 2>&1)
 kill "$api_pid" 2>/dev/null; wait "$api_pid" 2>/dev/null
 if grep -q "selftest: providers listed=1 saved=1 ran=1 kept=1 refused=1 codex=1 quota=1" <<<"$out" && grep -q "selftest: passed" <<<"$out" && ! grep -q Sanitizer <<<"$out"
-then echo "ok    providers: a key, the models listed and ticked, Claude Code and Codex on it, its quota tested"
+then echo "ok    providers: a key, the models listed and ticked, Claude Code and Codex on it, its quota shown"
 else echo "FAIL  providers: a key, the models listed and ticked, Claude Code and Codex on it"; grep "selftest: providers\|Sanitizer\|ERROR\|timeout at step" <<<"$out" | head -5; keep_out $LINENO; fail=1; fi
 # workbench panel while the window is made narrower and wider and the page's divider dragged: maximize and close
 # always inside the card (the page grew to its content's width and pushed the panel off)

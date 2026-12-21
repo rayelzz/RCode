@@ -392,9 +392,7 @@ void ui_provider_open(const char *id);          /* views/providerview.c: its dia
 void ui_provider_dialog(cui_ctx *ui);
 void ui_provider_import_preview(const char *names, const char *fingerprint);
 bool ui_provider_import_apply(void);
-void ui_provider_quota_answer(int64_t seq, bool ok, const char *s1, const char *s2);   /* EV_QUOTA_TEST: the dialog's "Test" answered */
 void ui_provider_test_quota(int source, const char *cred_a, const char *cred_b);         /* self test: the quota's source and credential */
-int ui_provider_test_quota_run(char *out, size_t cap);   /* the dialog's "Test" pressed, then until answered: 0 waiting, 1 answered (out: what it shows), 2 failed */
 void ui_accounts_page(cui_ctx *ui);            /* the settings' Accounts page: a card for each provider */
 void ui_permissions_page(cui_ctx *ui);         /* the settings' Permissions page (permsview.c) */
 bool ui_permissions_test_state(int *full, int *screen, int *access, char *owner, size_t cap);   /* self test: what it holds */
@@ -1113,7 +1111,7 @@ void ui_usage_test_cli(int *answered, int *errors);   /* self test: CLI accounts
 void ui_quota_money(double amount, const char *currency, char *out, size_t cap);   /* "¥86.20", "$12.50", "3.20 EUR" */
 void ui_quota_window_name(const char *name, char *out, size_t cap);   /* "5h" → "5-hour window", "week Gemini" → "Weekly · Gemini" */
 const char *ui_quota_summary(const char *agent);
-void ui_quota_summary_of(const char *json, size_t n, char *out, size_t cap);   /* the same from a quota JSON (the dialog's test) */   /* a profile's quota in a few words (RK_QUOTA), "" none: the provider cards */
+void ui_quota_summary_of(const char *json, size_t n, char *out, size_t cap);   /* the same from a quota JSON */   /* a profile's quota in a few words (RK_QUOTA), "" none: the provider cards */
 int ui_storage_test(int *loose);
 int ui_editor_test_rename(void);                         /* editor/complete.c: F2, the uses selected */
 void ui_editor_test_one_caret(void);
