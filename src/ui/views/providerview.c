@@ -16,6 +16,8 @@
 typedef struct { const char *name, *anthropic, *openai; bool chat_only; } preset;
 static const preset PRESETS[] = {
     { NULL, NULL, NULL, false },   /* custom / relay */
+    { "Anthropic", "https://api.anthropic.com", NULL, false },
+    { "OpenAI", NULL, "https://api.openai.com/v1", false },
     { "DeepSeek", "https://api.deepseek.com/anthropic", "https://api.deepseek.com", false },
     { "Kimi (moonshot.cn)", "https://api.moonshot.cn/anthropic", "https://api.moonshot.cn/v1", false },
     { "Kimi (moonshot.ai)", "https://api.moonshot.ai/anthropic", "https://api.moonshot.ai/v1", false },
@@ -380,7 +382,17 @@ static void connection_fields(cui_ctx *ui) {
                 if (P.cli==2) service_pick(0);
                 else if (previous==2) {
                     P.name[0]=P.url[0]=P.provider[0]=0; memset(P.key,0,sizeof P.key);
-                } else if (P.preset) apply_preset(P.preset,false);
+                } else if (P.preset) {
+                    const preset *p = &PRESETS[P.preset];
+                    const char *url = P.cli ? p->openai : p->anthropic;
+                    if (url) apply_preset(P.preset, false);
+                    else {   /* Anthropic has no Codex endpoint, OpenAI none for Claude Code */
+                        if (p->name && !strcmp(P.name, p->name)) P.name[0] = 0;
+                        P.preset = 0;
+                        P.provider[0] = P.url[0] = 0;
+                        P.wire = 0;
+                    }
+                }
             }
         }
     }
