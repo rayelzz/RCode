@@ -11,7 +11,8 @@
 
 #define PICK_ROW 34.0f
 #define PICK_HEAD 44.0f
-#define PICK_RAIL 45.0f
+#define PICK_RAIL 78.0f
+#define PICK_RAIL_BTN 50.0f
 #define PICK_EFFORT 192.0f
 #define PICK_FONT (UI_FONT + 1.0f)
 #define FAVORITES "composer.favoriteModels"
@@ -303,6 +304,7 @@ void ui_composer_test_open_models(const char *query) {
 
 typedef struct {
     char brand[32];
+    char title[80];
     const char *icon;
     bool active, current, hovered;
 } provider_paint;
@@ -319,8 +321,9 @@ static void paint_provider(cui_ctx *ui, cui_rect r, void *data) {
     const yc_palette *p = ui_pal();
     if (b->active || b->hovered) kit_glass_band(ui,r,11,b->active ? p->selected : p->hover,b->active);
     cui_color ink = ui_c(p->text);
-    if (b->icon) cui_draw_icon(ui,b->icon,r,19,ink);
-    else ui_picker_provider_icon(ui, b->brand, r.x+(r.w-20)/2, r.y+r.h/2, 20, ink);
+    if (b->icon) cui_draw_icon(ui,b->icon,(cui_rect){r.x,r.y,r.w,22},19,ink);
+    else ui_picker_provider_icon(ui, b->brand, r.x+(r.w-20)/2, r.y+12, 20, ink);
+    if (b->title[0]) label(ui,(cui_rect){r.x+2,r.y+24,r.w-4,22},b->title,UI_FONT_SMALL,b->active ? ink : ui_c(p->text_muted));
     if (b->current) cui_draw_rect(ui,(cui_rect){r.x+r.w-3,r.y+8,3,r.h-16},CUI_CORNERS(1.5f),ui_c(p->git[YC_GIT_ADDED]));
 }
 
@@ -336,7 +339,8 @@ static const char *provider_button(cui_ctx *ui, picker_state *s, const char *id,
     }
     provider_paint b = {.icon=icon, .active=!strcmp(id,s->filter), .current=current, .hovered=ui_hovering(ui,"provider")};
     if (!icon) yc_snprintf(b.brand,sizeof b.brand,"%s",ui_picker_brand(id,NULL));
-    cui_canvas_result hit = ui_painted(ui,"provider",CUI_PX(36),CUI_PX(36),paint_provider,&b,sizeof b);
+    yc_snprintf(b.title,sizeof b.title,"%s",title ? title : "");
+    cui_canvas_result hit = ui_painted(ui,"provider",CUI_FILL,CUI_PX(PICK_RAIL_BTN),paint_provider,&b,sizeof b);
     if (hit.hovered) cui_set_cursor(ui,CUI_CURSOR_HAND);
     kit_tooltip(ui,title,UI_K_NONE);
     cui_pop_id(ui);
@@ -629,7 +633,7 @@ void ui_model_picker(cui_ctx *ui, ui_thread *t, ui_config *model, ui_config *lev
         }
     }
     cui_vec2 screen = cui_viewport_size(ui);
-    float width = fminf(screen.x-20,level ? 556 : 364);
+    float width = fminf(screen.x-20,level ? 590 : 398);
     /* 按整行确定高度，打开时避免只露出下一行的半个图标。 */
     float room = fmaxf(anchor.y,screen.y-anchor.y-anchor.h)-20;
     float rows = floorf((room-PICK_HEAD-14)/PICK_ROW);

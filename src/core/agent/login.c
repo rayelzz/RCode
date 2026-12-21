@@ -114,10 +114,19 @@ static void run_after(void *u, bool ran) {
         else {
             if (!a->rpc) clear_fields(a);   /* a login under way keeps its link */
             bool in = yyjson_get_bool(yyjson_obj_get(r, "loggedIn"));
+            const char *email = yc_jstr(r, "email");
+            const char *plan = yc_jstr(r, "subscriptionType") ? yc_jstr(r, "subscriptionType") : yc_jstr(r, "planTier");
+            const char *method = yc_jstr(r, "authMethod");
+            const char *keysrc = yc_jstr(r, "apiKeySource");
+            /* a process-level API key can make Claude say loggedIn with no account: that is not a subscription login */
+            if (in && !email && !plan && keysrc && *keysrc) {
+                in = false;
+                method = "apiKey";
+            }
             a->state = a->rpc ? YC_AUTH_WAITING : in ? YC_AUTH_IN : YC_AUTH_OUT;
-            yc_replace(&a->email, yc_jstr(r, "email"));
-            yc_replace(&a->plan, yc_jstr(r, "subscriptionType") ? yc_jstr(r, "subscriptionType") : yc_jstr(r, "planTier"));
-            yc_replace(&a->method, yc_jstr(r, "authMethod"));
+            yc_replace(&a->email, email);
+            yc_replace(&a->plan, plan);
+            yc_replace(&a->method, method);
             yc_replace(&a->expires, yc_jstr(r, "loginExpiresAt"));
             emit(a);
         }

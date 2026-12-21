@@ -1581,6 +1581,7 @@ enum {
     TR_provider_url_codex,
     TR_provider_wire,
     TR_provider_wire_chat,
+    TR_provider_wire_chat_only,
     TR_provider_wire_responses,
     TR_quick_back,
     TR_quick_extract,

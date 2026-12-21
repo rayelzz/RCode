@@ -77,6 +77,7 @@ static struct {
     int filter;           /* the list: 0 all, 1 only the ticked ones */
     int tab;              /* a narrow window's: 0 the connection, 1 the models */
     bool add_open;        /* the little dialog that adds a model by its id */
+    bool form_top;        /* next paint: the connection form starts at its top */
     char add_name[160];
     /* batch 13: how its quota is asked (agents.json's "quota", "quota_cred"; docs/usage.md) */
     int qsrc;             /* QSRC_* index */
@@ -188,12 +189,20 @@ static int picked(void) {
     return n;
 }
 
+/* a URL without its trailing slashes, for comparing a preset's endpoint with the one typed */
+static void url_norm(const char *url, char *out, size_t cap) {
+    size_t n = url ? strlen(url) : 0;
+    while (n && url[n - 1] == '/') n--;
+    yc_snprintf(out, cap, "%.*s", (int)n, url ? url : "");
+}
+
 /* the preset's endpoint for the CLI chosen, into the URL; its name when the name is empty or another preset's */
 static void apply_preset(int k, bool name_too) {
     const preset *p = &PRESETS[k];
     const char *url = P.cli ? p->openai : p->anthropic;
     if (url) yc_snprintf(P.url, sizeof P.url, "%s", url);
-    if (P.cli) P.wire = p->chat_only;
+    if (P.cli) P.wire = 0;   /* Codex 0.172 and later speak Responses; Chat Completions stays only on an old profile */
+    yc_snprintf(P.provider, sizeof P.provider, "%s", p->name ? p->name : "");
     bool was_preset = !P.name[0];
     for (int i = 1; i < NPRESETS && !was_preset; i++) was_preset = !strcmp(P.name, PRESETS[i].name);
     if (name_too && p->name && was_preset) yc_snprintf(P.name, sizeof P.name, "%s", p->name);
@@ -212,6 +221,7 @@ void ui_provider_open(const char *id) {
     P.qcred_set = false;
     P.qseq = 0;
     P.qresult[0] = 0;
+    P.form_top = true;
     rows_clear();
     const ui_agent *a = id ? model_agent(id) : NULL;
     if (a) {   /* its fields as they are; the key stays in the core (left empty, it is kept) */
@@ -228,7 +238,10 @@ void ui_provider_open(const char *id) {
         P.qcred_set = a->quota_cred_set;
         for (int k = 1; k < NPRESETS; k++) {
             const char *u = P.cli ? PRESETS[k].openai : PRESETS[k].anthropic;
-            if (u && !strcmp(u, P.url)) P.preset = k;
+            char want[512], have[512];
+            url_norm(u, want, sizeof want);
+            url_norm(P.url, have, sizeof have);
+            if (u && !strcmp(want, have)) P.preset = k;
         }
         rows_from_json(a->models, true);
         for (int i=0;i<SERVICE_COUNT;i++) if (a->wire && !strcmp(a->wire,services[i].wire)) {
@@ -279,7 +292,7 @@ static void save(void) {
     if (P.cli==2) yyjson_mut_obj_add_str(d, o, "wire",services[P.service].wire);
     else if (P.cli) yyjson_mut_obj_add_str(d, o, "wire", P.wire ? "chat" : "responses");
     if (P.models_url[0]) yyjson_mut_obj_add_strcpy(d, o, "models_url", P.models_url);
-    const char *provider = P.preset ? PRESETS[P.preset].name : P.provider;
+    const char *provider = P.preset ? PRESETS[P.preset].name : NULL;   /* Custom / relay: no preset name, grouped by host */
     if (provider && *provider) yyjson_mut_obj_add_strcpy(d, o, "provider", provider);
     yyjson_mut_val *ms = yyjson_mut_arr(d);
     for (int i = 0; i < P.nrows; i++) {
@@ -449,6 +462,7 @@ static void connection_fields(cui_ctx *ui) {
                 if (kit_menu_item(ui, k ? PRESETS[k].name : TR(provider_preset_custom), .checked = k == P.preset, .disabled = !usable) && k != P.preset) {
                     P.preset = k;
                     if (k) apply_preset(k, true);
+                    else P.provider[0] = 0;
                 }
                 cui_pop_id(ui);
             }
@@ -479,6 +493,9 @@ static void connection_fields(cui_ctx *ui) {
         label(ui, TR(provider_wire));
         const char *wires[2] = { TR(provider_wire_responses), TR(provider_wire_chat) };
         kit_segmented(ui, "provider-wire", wires, 2, &P.wire);
+        if (P.wire) kit_text(ui, TR(core_codex_wire_chat), .small = true, .tone = KIT_TONE_ERROR, .fill = true);
+        else if (P.preset && PRESETS[P.preset].chat_only)
+            kit_text(ui, TR(provider_wire_chat_only), .small = true, .tone = KIT_TONE_WARNING, .fill = true);
     }
     quota_fields(ui);
 }
@@ -570,7 +587,6 @@ static void add_model_dialog(cui_ctx *ui) {
 
 #define WIDE_AT 980.0f        /* the window this wide or more: the form at the left, the models beside it */
 #define DIALOG_CHROME 250.0f  /* the dialog's title, description, footer and margins around its body */
-#define BODY_MIN 380.0f       /* the body's height: the room the window leaves, within these */
 #define BODY_MAX 560.0f
 
 static struct {
@@ -645,11 +661,21 @@ void ui_provider_dialog(cui_ctx *ui) {
     cui_vec2 vp = cui_viewport_size(ui);
     bool wide = vp.x >= WIDE_AT;
     float body = vp.y - DIALOG_CHROME;
-    body = body < BODY_MIN ? BODY_MIN : body > BODY_MAX ? BODY_MAX : body;
+    if (body < 220) body = 220;
+    if (body > BODY_MAX) body = BODY_MAX;
     float width = vp.x - 96 < 940 ? vp.x - 96 : 940;
     kit_dialog(ui, P.id[0] ? TR(provider_title_edit) : TR(provider_title_add), &P.open, .width = wide ? width : 600, .description = TR(provider_desc)) {
+        if (P.form_top) {   /* ids here sit in the dialog: a jump before kit_dialog would miss these scrolls */
+            cui_scroll_jump(ui, "kit-dialog-body", 0);
+            cui_scroll_jump(ui, "provider-form", 0);
+            P.form_top = false;
+        }
         if (wide) cui_row(ui, .width = CUI_FILL, .height = CUI_PX(body), .gap = 24, .align = CUI_ALIGN_START) {   /* one size, whatever it lists */
-            cui_column(ui, .width = CUI_PX(300), .gap = 14) { connection_fields(ui); }
+            cui_column(ui, .width = CUI_PX(300), .height = CUI_FILL, .gap = 0) {
+                cui_scroll(ui, .id = "provider-form", .width = CUI_FILL, .height = CUI_FILL) {
+                    cui_column(ui, .width = CUI_FILL, .gap = 14) { connection_fields(ui); }
+                }
+            }
             models_panel(ui, 0);
         } else {   /* narrow: the form and the models each a tab of the same height, neither scrolled under the other */
             static char models_l[48];
@@ -657,13 +683,15 @@ void ui_provider_dialog(cui_ctx *ui) {
             const char *tabs[2] = { TR(provider_tab_connection), models_l };
             kit_segmented(ui, "provider-tab", tabs, 2, &P.tab);
             cui_column(ui, .width = CUI_FILL, .height = CUI_PX(body - 40), .gap = 14) {
-                if (P.tab == 0) connection_fields(ui);
-                else models_panel(ui, 0);
+                if (P.tab == 0) cui_scroll(ui, .id = "provider-form", .width = CUI_FILL, .height = CUI_FILL) {
+                    cui_column(ui, .width = CUI_FILL, .gap = 14) { connection_fields(ui); }
+                } else models_panel(ui, 0);
             }
         }
         kit_dialog_footer(ui) {
             if (kit_button(ui, "provider-cancel", TR(common_cancel), KIT_BUTTON_GHOST, true)) P.open = false;
-            bool ok = P.name[0] && P.url[0] && (P.cli==2 ? P.service_model[0] && (P.key[0] || P.key_hint[0]) : picked()>0);
+            bool chat = P.cli == 1 && P.wire;   /* Codex 0.172 refuses wire_api = chat before a turn starts */
+            bool ok = P.name[0] && P.url[0] && !chat && (P.cli==2 ? P.service_model[0] && (P.key[0] || P.key_hint[0]) : picked()>0);
             if (kit_button(ui, "provider-save", TR(provider_save), KIT_BUTTON_PRIMARY, ok) && ok) {
                 save();
                 P.open = false;
@@ -676,22 +704,25 @@ void ui_provider_dialog(cui_ctx *ui) {
 
 /* ---- the Accounts page: a card for each provider ---- */
 
-/* a URL's host ("api.deepseek.com"), into out */
+/* a URL's host and port ("api.deepseek.com", "127.0.0.1:4000"), into out */
 static void host_of(const char *url, char *out, size_t cap) {
     const char *h = url ? strstr(url, "://") : NULL;
     h = h ? h + 3 : url ? url : "";
-    size_t n = strcspn(h, "/:?#");
+    size_t n = strcspn(h, "/?#");
     yc_snprintf(out, cap, "%.*s", (int)n, h);
 }
 
-/* the preset whose endpoint has a's host, 0 none */
+/* the preset whose Anthropic or OpenAI endpoint is this URL, 0 none: the host alone is not enough
+ * (LiteLLM, LM Studio and a Custom / relay on 127.0.0.1 share it) */
 static int preset_of_url(const char *url) {
-    char h[200], ph[200];
-    host_of(url, h, sizeof h);
-    for (int k = 1; k < NPRESETS && h[0]; k++)
+    char u[512], p[512];
+    url_norm(url, u, sizeof u);
+    for (int k = 1; k < NPRESETS && u[0]; k++)
         for (int c = 0; c < 2; c++) {
-            host_of(c ? PRESETS[k].openai : PRESETS[k].anthropic, ph, sizeof ph);
-            if (ph[0] && !strcmp(h, ph)) return k;
+            const char *e = c ? PRESETS[k].openai : PRESETS[k].anthropic;
+            if (!e) continue;
+            url_norm(e, p, sizeof p);
+            if (p[0] && !strcmp(u, p)) return k;
         }
     return 0;
 }
@@ -831,7 +862,8 @@ static void account_row(cui_ctx *ui, const ui_agent *a, bool codex) {
     int st = s ? s->state : YC_AUTH_UNKNOWN;
     char desc[700], who[300] = "";
     if (st == YC_AUTH_IN) {
-        const char *method = s->method && !strcmp(s->method, "apiKey") ? TR(accounts_api_key_method) : NULL;
+        const char *method = s->method && (!strcmp(s->method, "apiKey") || !strcmp(s->method, "api_key")) ? TR(accounts_api_key_method)
+                           : s->method && *s->method ? s->method : NULL;
         yc_snprintf(who, sizeof who, "%s%s%s%s%s", s->email ? s->email : method ? method : "", s->plan && (s->email || method) ? " \xc2\xb7 " : "",
                  s->plan ? s->plan : "", method && s->email ? " \xc2\xb7 " : "", method && s->email ? method : "");
     }
