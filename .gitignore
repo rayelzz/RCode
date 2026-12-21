@@ -208,5 +208,7 @@ id_ed25519*
 !/changelog/
 !/changelog/0.1.0.zh.md
 !/changelog/0.1.0.en.md
+!/changelog/0.1.1.zh.md
+!/changelog/0.1.1.en.md
 !/tests/windows/test-workbench.ps1
 !/tests/windows/test-webview.ps1
