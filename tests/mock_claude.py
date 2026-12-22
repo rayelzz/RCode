@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A scripted stand-in for Claude Code's stream-json control protocol (the flags drv_claude.c passes are
 taken and ignored), so the Claude driver is tested without a model. Shapes follow Claude Code 2.1.319
-as captured on 2026-11-27 (research/ycode-对话页优化设计.html 11).
+as captured on 2026-11-27 (research/rcode-对话页优化设计.html 11).
 
 A message with "subagent" in it: an Agent tool call whose sub-agent reads a file and runs a command
 (its messages carry parent_tool_use_id), then hands its report back. Any other message: a short answer."""
@@ -11,7 +11,7 @@ for _s in (sys.stdin, sys.stdout, sys.stderr):   # Windows: the console code pag
 
 SESSION = "mock-claude-" + uuid.uuid4().hex[:8]
 import os
-if os.environ.get("YCODE_TEXT_RUN"):   # a text job (core/agent/textjob.c: a translation): its flags kept, the text in <text> streamed
+if os.environ.get("RCODE_TEXT_RUN"):   # a text job (core/agent/textjob.c: a translation): its flags kept, the text in <text> streamed
     # back as "[lang] text" in pieces; MOCK-FAIL in it: an error result; MOCK-SLOW: slow pieces (to be stopped)
     if os.environ.get("RCODE_DATA_DIR"):
         with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-text"), "a", encoding="utf-8") as f:
@@ -75,7 +75,7 @@ def set_name(title):   # as 2.1.319: session_title_changed after each rename
     with open(name_file(), "w", encoding="utf-8") as f: f.write(title)
     send({"type": "system", "subtype": "session_title_changed", "title": title, "session_id": SESSION})
 EFFORT_ARG = next((a[len("--effort="):] for a in sys.argv if a.startswith("--effort=")), "-")
-if os.environ.get("RCODE_DATA_DIR") and os.environ.get("YCODE_PROBE_RUN"):   # the catalog's probe (catalog.c): counted apart, and
+if os.environ.get("RCODE_DATA_DIR") and os.environ.get("RCODE_PROBE_RUN"):   # the catalog's probe (catalog.c): counted apart, and
     # it must not read the person's settings (their hooks would run): --setting-sources= with nothing
     with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-probes"), "a") as f:
         f.write("probe settings=" + next((a[len("--setting-sources="):] or "none" for a in sys.argv if a.startswith("--setting-sources=")), "-") + "\n")
@@ -85,7 +85,7 @@ elif os.environ.get("RCODE_DATA_DIR"):   # each start: the hibernation test coun
                 " home=" + os.environ.get("CLAUDE_CONFIG_DIR", "-") + " model=" + MODEL_ARG +
                 " token=" + ("1" if os.environ.get("MOCK_TOKEN") else "0") + " host=" + ("1" if os.environ.get("CLAUDECODE") else "0") +
                 " url=" + os.environ.get("ANTHROPIC_BASE_URL", "-") +   # a provider's (its key compared, never written)
-                " key=" + ("1" if os.environ.get("ANTHROPIC_AUTH_TOKEN") and os.environ.get("ANTHROPIC_AUTH_TOKEN") == os.environ.get("YCODE_TEST_KEY") else "0") +
+                " key=" + ("1" if os.environ.get("ANTHROPIC_AUTH_TOKEN") and os.environ.get("ANTHROPIC_AUTH_TOKEN") == os.environ.get("RCODE_TEST_KEY") else "0") +
                 " haiku=" + os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL", "-") + " effort=" + EFFORT_ARG +
                 " mode=" + next((a[len("--permission-mode="):] for a in sys.argv if a.startswith("--permission-mode=")), "-") + "\n")   # J59
 MODELS = [
@@ -129,17 +129,17 @@ def tool_result(tool_id, text, parent=None):
 
 NAMED = []   # the last message that named roles (J10)
 
-def mcp_servers():   # every --mcp-config file's servers (ycode's own, its library's: batch 8 step 5)
+def mcp_servers():   # every --mcp-config file's servers (rcode's own, its library's: batch 8 step 5)
     out = {}
     for i, a in enumerate(sys.argv):
         if a == "--mcp-config" and i + 1 < len(sys.argv):
             with open(sys.argv[i + 1]) as f: out.update(json.load(f).get("mcpServers", {}))
     return out
 
-def mcp_config():   # ycode's MCP service as drv_claude passes it: --mcp-config <file>
-    return mcp_servers().get("ycode")
+def mcp_config():   # rcode's MCP service as drv_claude passes it: --mcp-config <file>
+    return mcp_servers().get("rcode_threads")
 
-def memory_ops(text):   # bot memory (docs/design/bot/memory.md): MEMORY.md written, ycode's memory tools called, in order
+def memory_ops(text):   # bot memory (docs/design/bot/memory.md): MEMORY.md written, rcode's memory tools called, in order
     import urllib.request
     ops = json.loads(text.split("memory ops:", 1)[1].strip().splitlines()[0])
     cfg = mcp_config()
@@ -218,7 +218,7 @@ def pick_models():   # start_thread's model and effort: the roster names them, a
     dflt = "Started thread" in call("start_thread", {"task": "child: default", "agent": "mock-claude", "worktree": False})
     return "pickmodel: listed=%d badmodel=%d badeffort=%d asked=%d dflt=%d" % (listed, bad_model, bad_effort, asked, dflt)
 
-def use_ycode_tools(go=False):   # what an agent does with them: a child thread on a task, waited for, read (as a real one would over MCP)
+def use_rcode_tools(go=False):   # what an agent does with them: a child thread on a task, waited for, read (as a real one would over MCP)
     # go: started and not waited for (G41: its report comes as a message)
     import urllib.request, urllib.error
     cfg = mcp_config()
@@ -248,8 +248,8 @@ def use_ycode_tools(go=False):   # what an agent does with them: a child thread 
     if go == "named":   # batch 8 J10, J14: the person named a role: it is started with it (the task in the person's words)
         m2 = re.search(r"\(role ([A-Za-z0-9-]+):", NAMED[0]) if NAMED else None
         roster = "(role " in str(init)
-        if m2:   # J11: asked first as Claude Code asks (can_use_tool): ycode answers it by the person's setting (its answer not waited for here)
-            send({"type": "control_request", "request_id": "perm-start", "request": {"subtype": "can_use_tool", "tool_name": "mcp__ycode__start_thread",
+        if m2:   # J11: asked first as Claude Code asks (can_use_tool): rcode answers it by the person's setting (its answer not waited for here)
+            send({"type": "control_request", "request_id": "perm-start", "request": {"subtype": "can_use_tool", "tool_name": "mcp__rcode_threads__start_thread",
                   "input": {"task": "implement it as the person asked", "role": m2.group(1)}}})
             time.sleep(0.5)
         got = call("start_thread", {"task": "implement it as the person asked", "role": m2.group(1)}) if m2 else ""
@@ -258,7 +258,7 @@ def use_ycode_tools(go=False):   # what an agent does with them: a child thread 
     if go: return "mcp: started=%d" % child
     if go is None:   # batch 8 J15-J17 ("drive it"): the child sent more (it waits on a permission: queued), a thread it does not drive refused
         tu = "toolu_st_" + uuid.uuid4().hex[:6]   # the call as Claude Code shows it: a tool use, its result (J19's card from it)
-        assistant([{"type": "tool_use", "id": tu, "name": "mcp__ycode__start_thread", "input": {"task": "child task: write the file", "agent": "mock"}}])
+        assistant([{"type": "tool_use", "id": tu, "name": "mcp__rcode_threads__start_thread", "input": {"task": "child task: write the file", "agent": "mock"}}])
         tool_result(tu, started)
         sent = call("send_to_thread", {"thread_id": child, "message": "quick more, please"}) if child else ""
         mine = re.search(r"(\d+)\t[^\n]*\(this thread\)", call("list_threads", {}))
@@ -274,7 +274,7 @@ def use_ycode_tools(go=False):   # what an agent does with them: a child thread 
     return "mcp: unauth=%d tools=%d listed=%d child=%d waited=%d read=%d" % (
         unauth, tools, listed, child, "finished its turn" in waited, "child task" in read)
 
-def ycode_call(name, args, timeout=120):   # one of ycode's MCP tools, its answer's text
+def rcode_call(name, args, timeout=120):   # one of rcode's MCP tools, its answer's text
     import urllib.request
     cfg = mcp_config()
     if not cfg: return "mcp: none"
@@ -284,7 +284,7 @@ def ycode_call(name, args, timeout=120):   # one of ycode's MCP tools, its answe
     with urllib.request.urlopen(urllib.request.Request(cfg["url"], data=body, headers=headers, method="POST"), timeout=timeout) as r:
         return json.loads(r.read() or b"{}").get("result", {}).get("content", [{}])[0].get("text", "")
 
-def ycode_tools():
+def rcode_tools():
     import urllib.request
     cfg = mcp_config()
     if not cfg: return []
@@ -296,15 +296,15 @@ def ycode_tools():
 
 def tell_child():   # batch 12 J57, J58: a child tells its driver along the way, asks it and waits, leaves a commit and a change
     import subprocess
-    listed = "tell_driver" in ycode_tools()
+    listed = "tell_driver" in rcode_tools()
     with open("told-a.txt", "w") as f: f.write("a\n")
     subprocess.run(["git", "add", "told-a.txt"], capture_output=True)
     subprocess.run(["git", "commit", "-qm", "told a"], capture_output=True)
     with open("told-b.txt", "w") as f: f.write("b\n")   # not committed
-    told = "Passed on" in ycode_call("tell_driver", {"message": "halfway: the file is written"})
-    answer = ycode_call("tell_driver", {"message": "Which colour should it be?", "wait": True}, timeout=700)
-    third = "Passed on" in ycode_call("tell_driver", {"message": "nearly done"})
-    refused = "3 times" in ycode_call("tell_driver", {"message": "one more"})
+    told = "Passed on" in rcode_call("tell_driver", {"message": "halfway: the file is written"})
+    answer = rcode_call("tell_driver", {"message": "Which colour should it be?", "wait": True}, timeout=700)
+    third = "Passed on" in rcode_call("tell_driver", {"message": "nearly done"})
+    refused = "3 times" in rcode_call("tell_driver", {"message": "one more"})
     time.sleep(1.5)   # (its driver's turn ends first: this report comes soon after, held a little, J58)
     return "child: listed=%d told=%d answer=%d third=%d refused=%d" % (listed, told, "Blue" in answer, third, refused)
 
@@ -313,25 +313,25 @@ def tell_driver_answer(text):   # J57: the driver: a wait on the asking child re
     m = re.search(r"thread_id (\d+), reply_to (\d+)", text)
     if not m: return "ask: none"
     child, q = int(m.group(1)), int(m.group(2))
-    ring = "waiting for you" in ycode_call("wait_thread", {"thread_id": child, "timeout_seconds": 5})
-    other = "Started thread" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "worktree": False})
-    queued = "queued" in ycode_call("send_to_thread", {"thread_id": child, "message": "quick, not the answer"})
-    bad = "no question" in ycode_call("send_to_thread", {"thread_id": child, "message": "x", "reply_to": q + 100})
-    answered = "Answered" in ycode_call("send_to_thread", {"thread_id": child, "message": "Blue.", "reply_to": q})
+    ring = "waiting for you" in rcode_call("wait_thread", {"thread_id": child, "timeout_seconds": 5})
+    other = "Started thread" in rcode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "worktree": False})
+    queued = "queued" in rcode_call("send_to_thread", {"thread_id": child, "message": "quick, not the answer"})
+    bad = "no question" in rcode_call("send_to_thread", {"thread_id": child, "message": "x", "reply_to": q + 100})
+    answered = "Answered" in rcode_call("send_to_thread", {"thread_id": child, "message": "Blue.", "reply_to": q})
     return "ask: ring=%d other=%d queued=%d bad=%d answered=%d" % (ring, other, queued, bad, answered)
 
 def cross_project(text):   # batch 12 J55: a bot's home works in another project (its name the message's last word)
     name = text.split()[-1]
     if text.startswith("cross try"):
-        tool = "list_projects" in ycode_tools()
-        refused = "No such project you may work in" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
+        tool = "list_projects" in rcode_tools()
+        refused = "No such project you may work in" in rcode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
         return "cross1: tool=%d refused=%d" % (tool, refused)
     if text.startswith("cross go"):
-        listed = name in ycode_call("list_projects", {})
-        started = "Started thread" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
-        threads = "child: nothing" in ycode_call("list_threads", {"project": name})
+        listed = name in rcode_call("list_projects", {})
+        started = "Started thread" in rcode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
+        threads = "child: nothing" in rcode_call("list_threads", {"project": name})
         return "cross2: listed=%d started=%d threads=%d" % (listed, started, threads)
-    again = "No such project you may work in" in ycode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
+    again = "No such project you may work in" in rcode_call("start_thread", {"task": "child: nothing", "agent": "mock-claude", "project": name, "worktree": False})
     return "cross3: again=%d" % again
 
 # MOCK_CLAUDE_SCRIPTS names a JSON file of [{"match": text, "steps": [...]}].
@@ -493,7 +493,7 @@ def turn(text):
     elif text.startswith("child: tell driver"):   # J57, J58: the child
         say(tell_child())
     elif "tell driver test" in text:   # J57: the driver starts it (in a worktree: J58's commits counted)
-        got = ycode_call("start_thread", {"task": "child: tell driver", "agent": "mock-claude"})
+        got = rcode_call("start_thread", {"task": "child: tell driver", "agent": "mock-claude"})
         say("tell: started=%d" % ("Started thread" in got))
     elif text.startswith("/context"):   # a local command: its answer whole, nothing streamed (as 2.1.319)
         assistant([{"type": "text", "text": "## Context Usage\n\n**Tokens:** 25.3k / 200k (13%)"}])
@@ -523,7 +523,7 @@ def turn(text):
               "summary": "README is a title; src has main.c", "usage": {"total_tokens": 100, "tool_uses": 2, "duration_ms": 900}})
         say("The sub-agent looked around." + ("".join("\n\nLine %d of a long answer: the card above scrolls out of view." % k for k in range(60)) if "long" in text else ""))
     elif "bgagent" in text:   # G11: a sub-agent left in the background: the turn ends first; 2.5 s later it ends, and the
-        # CLI goes on by itself (2.1.319, research/ycode-对话页优化设计.html 11: system init, its reply, a result; no user message)
+        # CLI goes on by itself (2.1.319, research/rcode-对话页优化设计.html 11: system init, its reply, a result; no user message)
         agent = "toolu_bga_" + uuid.uuid4().hex[:6]
         assistant([{"type": "tool_use", "id": agent, "name": "Agent", "input": {"description": "write the docs", "prompt": "Write the docs.",
                     "subagent_type": "general-purpose", "run_in_background": True}}])
@@ -573,15 +573,15 @@ def turn(text):
             send({"type": "system", "subtype": "task_notification", "task_id": "bg1", "tool_use_id": bash, "status": st, "summary": "done"})
             send({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
         threading.Thread(target=ended, daemon=True).start()
-    elif "A report from ycode" in text and KEEP_DISPATCHING:   # J51 (RUNCAP): every report answered with another child
+    elif "A report from rcode" in text and KEEP_DISPATCHING:   # J51 (RUNCAP): every report answered with another child
         say(slow_child(task="quick again"))
-    elif "A report from ycode" in text:   # G41: a thread it started ended
+    elif "A report from rcode" in text:   # G41: a thread it started ended
         say("Got the report.")
     elif "keep dispatching" in text:   # J51 (RUNCAP): a child now, and one more for each report after
         KEEP_DISPATCHING.append(1)
         say(slow_child(task="quick first"))
     elif "start one and go" in text:   # G41: a thread started, not waited for ("slowly": the turn goes on 2 s after, G46)
-        r = use_ycode_tools(go=True)
+        r = use_rcode_tools(go=True)
         if "slowly" in text: time.sleep(2)
         say(r)
     elif "list skill settings" in text:   # batch 8 J32, J33: --settings' skillOverrides, --plugin-dir's skills
@@ -597,18 +597,18 @@ def turn(text):
         srv = mcp_servers()
         parts = []
         for name in sorted(srv):
-            if name == "ycode": continue
+            if name == "rcode_threads": continue
             env = srv[name].get("env", {})
             parts.append("%s(%s)" % (name, "expanded" if env and all("${" not in v for v in env.values()) else "raw" if env else "noenv"))
         say("mcp servers: " + " ".join(parts) + (" strict" if "--strict-mcp-config" in sys.argv else ""))
-    elif "[ycode: tidy your memory]" in text:   # M4: the lines with "fact" in them (not the owner's) merged into one
+    elif "[rcode: tidy your memory]" in text:   # M4: the lines with "fact" in them (not the owner's) merged into one
         import re
         nums = [int(m.group(1)) for m in re.finditer(r"^(\d+)\. .*fact", text, re.M)]
         say(json.dumps({"drop": nums, "add": ["Fact: merged fact"]}))
     elif "memory ops:" in text:
         say(memory_ops(text))
-    elif "use ycode tools" in text:   # ycode's MCP service, for real over HTTP
-        say(use_ycode_tools())
+    elif "use rcode tools" in text:   # rcode's MCP service, for real over HTTP
+        say(use_rcode_tools())
     elif "start slow child" in text:   # J50
         say(slow_child())
     elif "report cards" in text:   # J60 ("report cards 8": that many children)
@@ -617,10 +617,10 @@ def turn(text):
     elif "pick models" in text:   # start_thread's model and effort
         say(pick_models())
     elif "drive it" in text:   # batch 8: a child driven (send_to_thread)
-        say(use_ycode_tools(go=None))
-    elif "[ycode: the person named" in text:   # batch 8 J10: a role named: dispatched to it
+        say(use_rcode_tools(go=None))
+    elif "[rcode: the person named" in text:   # batch 8 J10: a role named: dispatched to it
         NAMED[:] = [text]
-        say(use_ycode_tools(go="named"))
+        say(use_rcode_tools(go="named"))
     elif text.startswith("echo: "):   # the reply is what follows (the translation test's replies: MOCK-SLOW, MOCK-FAIL in them)
         say(text[len("echo: "):])
     else:
@@ -644,6 +644,7 @@ for line in sys.stdin:
         req, rid = msg.get("request", {}), msg.get("request_id")
         sub = req.get("subtype")
         if sub == "initialize":   # its commands as 2.1.319 lists them: the group in the description's last "(...)"
+            assert not set(req.get("sdkMcpServers", [])).intersection(mcp_servers()), "内置页面服务与会话工具同名"
             control_answer(rid, {"models": MODELS, "current_permission_mode": "default", "commands": [
                 {"name": "compact", "description": "Clear conversation history but keep a summary in context", "argumentHint": "<optional custom summarization instructions>", "builtin": True},
                 {"name": "context", "description": "Visualize current context usage", "argumentHint": "", "builtin": True},
@@ -651,7 +652,7 @@ for line in sys.stdin:
                 # J30: as 2.1.319 says skills: one in the folders here (user), one only claude.ai has
                 {"name": "pdf", "description": "Read and write PDF files (user)", "argumentHint": "", "builtin": False},
                 {"name": "synced-skill", "description": "A skill kept on claude.ai (claude.ai sync)", "argumentHint": "", "builtin": False}]})
-        elif sub == "get_usage":   # batch 13 step 4: ycode's plan question (its child, YCODE_QUOTA_RUN): answered as 2.1.319 does
+        elif sub == "get_usage":   # batch 13 step 4: rcode's plan question (its child, RCODE_QUOTA_RUN): answered as 2.1.319 does
             if os.environ.get("MOCK_CLI_QUOTA") != "1":   # (only in the quota test: elsewhere the sessions' own reports stay)
                 send({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "get_usage is not supported in this context"}})
             else:
@@ -664,7 +665,7 @@ for line in sys.stdin:
                         "spend": {"enabled": False}}})
         elif sub == "get_settings":
             control_answer(rid, {"effective": {}, "applied": {"model": DEFAULT_MODEL, "effort": effort}})
-        elif sub == "rename_session":   # ycode's rename: kept, said back; what came written down for the test
+        elif sub == "rename_session":   # rcode's rename: kept, said back; what came written down for the test
             if os.environ.get("RCODE_DATA_DIR"):
                 with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-claude-renames"), "a", encoding="utf-8") as f: f.write(req.get("title", "") + "\n")
             set_name(req.get("title", ""))

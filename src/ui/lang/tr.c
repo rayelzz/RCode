@@ -58,6 +58,8 @@ int yc_tr_match(const char *tag) {
 
 int yc_tr_find(const char *name) {
     if (!name) return -1;
+    if (!strcmp(name, "cmd-group-ycode")) return TR_cmd_group_rcode;
+    if (!strcmp(name, "mcp-in-ycode")) return TR_mcp_in_rcode;
     int lo = 0, hi = TR_COUNT - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2, c = strcmp(yc_tr_names[mid], name);

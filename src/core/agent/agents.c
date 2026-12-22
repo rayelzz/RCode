@@ -1,4 +1,4 @@
-/* The agents ycode can drive: built in entries for known CLIs, then the
+/* The agents rcode can drive: built in entries for known CLIs, then the
  * user's own from <data dir>/agents.json:
  *
  *   [{"id": "mine", "name": "My agent", "command": "/path/to/agent", "args": ["--acp"],
@@ -6,7 +6,7 @@
  *                                not on PATH, another version of it: {"command": "~/bin/codex-beta",
  *                                "args": ["app-server"], "driver": "codex"})
  *
- * or profiles of another (research/ycode-多账号与多供应商设计.html 2): an account, a provider,
+ * or profiles of another (research/rcode-多账号与多供应商设计.html 2): an account, a provider,
  *
  *   {"id": "claude-ds", "name": "Claude · DeepSeek", "base": "claude-code", "home": "~/.claude-ds",
  *    "env": {"ANTHROPIC_BASE_URL": "https://…", "ANTHROPIC_AUTH_TOKEN": "${DEEPSEEK_API_KEY}"},
@@ -14,7 +14,7 @@
  *
  * `base` gives the command, arguments (its own `args` after them), driver and mark; `home` the config
  * folder the CLI keeps its login and sessions in; `env` variables, `${NAME}` taken from the login
- * shell's environment when it starts (keys stay out of ycode's files and messages); `models` replace
+ * shell's environment when it starts (keys stay out of rcode's files and messages); `models` replace
  * the ones the agent reports. Only installed commands are offered; nothing is downloaded or bundled. */
 #include "core/core_internal.h"
 #include "os/env.h"
@@ -29,7 +29,7 @@
 
 typedef struct { const char *id, *name, *cmd, *args[4]; const yc_driver *driver; } builtin;
 
-/* each CLI once, by its own driver where ycode has one (Claude Code's and Codex's: no ACP adapter of them listed) */
+/* each CLI once, by its own driver where rcode has one (Claude Code's and Codex's: no ACP adapter of them listed) */
 static const builtin BUILTINS[] = {
     { "claude-code", "Claude Code", "claude", { NULL }, &YC_DRIVER_CLAUDE },
     { "codex-cli", "Codex", "codex", { "app-server" }, &YC_DRIVER_CODEX },
@@ -235,9 +235,9 @@ const yc_agent *yc_agent_find(const char *id) {
     return NULL;
 }
 
-/* ---- a profile's environment (research/ycode-多账号与多供应商设计.html 2) ---- */
+/* ---- a profile's environment (research/rcode-多账号与多供应商设计.html 2) ---- */
 
-/* A Claude Code session that started ycode (its terminal) exports these: an agent started with them takes itself
+/* A Claude Code session that started rcode (its terminal) exports these: an agent started with them takes itself
  * for part of that session (its id, messaging socket, effort). t3code's ClaudeHome.ts has the list. */
 static const char *const HOST_SESSION[] = {
     "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED",
@@ -289,7 +289,7 @@ char **yc_agent_env(const yc_agent *a, char **extra, char **err) {
                 set[ns++] = yc_printf("ANTHROPIC_SMALL_FAST_MODEL=%s", model);
             }
             free(model);
-        } else if (a->driver == &YC_DRIVER_CODEX) set[ns++] = yc_printf("YCODE_PROVIDER_KEY=%s", key);
+        } else if (a->driver == &YC_DRIVER_CODEX) set[ns++] = yc_printf("RCODE_PROVIDER_KEY=%s", key);
         free(key);
     }
     for (int k = 0; k < YC_AGENT_ENV && a->env[k]; k++) {
@@ -346,16 +346,16 @@ static char *toml_str(const char *s) {
 }
 
 /* A provider for Codex: a model provider of its own on the command line (its config.toml untouched), the key in
- * YCODE_PROVIDER_KEY (yc_agent_env), not in the arguments. Returns how many it put in out (malloc'd each). */
+ * RCODE_PROVIDER_KEY (yc_agent_env), not in the arguments. Returns how many it put in out (malloc'd each). */
 int yc_agent_codex_args(const yc_agent *a, char **out, int max) {
     if (!a || !a->url || a->driver != &YC_DRIVER_CODEX || max < 10) return 0;
     char *name = toml_str(a->name), *url = toml_str(a->url), *wire = toml_str(a->wire && !strcmp(a->wire, "chat") ? "chat" : "responses");
     int n = 0;
-    out[n++] = yc_strdup("-c"); out[n++] = yc_strdup("model_provider=\"ycode\"");
-    out[n++] = yc_strdup("-c"); out[n++] = yc_printf("model_providers.ycode.name=%s", name);
-    out[n++] = yc_strdup("-c"); out[n++] = yc_printf("model_providers.ycode.base_url=%s", url);
-    out[n++] = yc_strdup("-c"); out[n++] = yc_strdup("model_providers.ycode.env_key=\"YCODE_PROVIDER_KEY\"");
-    out[n++] = yc_strdup("-c"); out[n++] = yc_printf("model_providers.ycode.wire_api=%s", wire);
+    out[n++] = yc_strdup("-c"); out[n++] = yc_strdup("model_provider=\"rcode\"");
+    out[n++] = yc_strdup("-c"); out[n++] = yc_printf("model_providers.rcode.name=%s", name);
+    out[n++] = yc_strdup("-c"); out[n++] = yc_printf("model_providers.rcode.base_url=%s", url);
+    out[n++] = yc_strdup("-c"); out[n++] = yc_strdup("model_providers.rcode.env_key=\"RCODE_PROVIDER_KEY\"");
+    out[n++] = yc_strdup("-c"); out[n++] = yc_printf("model_providers.rcode.wire_api=%s", wire);
     free(name); free(url); free(wire);
     return n;
 }
@@ -371,7 +371,7 @@ static char *missing_var(const char *const *env) {   /* NAME=value each, NULL en
 }
 
 /* Where its CLI keeps sessions, the real path (links undone): two agents with the same one continue each
- * other's sessions (research/ycode-多账号与多供应商设计.html 3). An ACP agent's is its own. */
+ * other's sessions (research/rcode-多账号与多供应商设计.html 3). An ACP agent's is its own. */
 const char *yc_agent_continuation(const yc_agent *a) {
     yc_agent *w = (yc_agent *)a;   /* computed once: the folder is not looked at again */
     if (w->continuation) return w->continuation;
@@ -546,7 +546,7 @@ void yc_argv_free(char **argv) {
 
 /* ---- the options each agent reported last (RK_AGENTOPTS) ----
  * A draft has no session, so nothing reports its agent's mode, model or level: what a session of that
- * agent reported last stands for them (research/ycode-对话页优化设计.html 2.2). Kept in memory and in
+ * agent reported last stands for them (research/rcode-对话页优化设计.html 2.2). Kept in memory and in
  * the store (ui_state "agent_options", {agent: [options]}), written when it changes (a small write). */
 #define AGENT_OPTS 32          /* agents remembered; past it, the oldest written goes */
 #define AGENT_OPTS_MAX (256 * 1024)   /* one agent's options as JSON; a longer report is not kept */
@@ -652,11 +652,11 @@ char *yc_res_agentopts_now(yc_rkey key, size_t *n, char **err) {
     return own;   /* NULL: not reported yet, invalidated when it is */
 }
 
-/* ---- a profile's models (research/ycode-多账号与多供应商设计.html 2) ---- */
+/* ---- a profile's models (research/rcode-多账号与多供应商设计.html 2) ---- */
 
 /* A provider profile's thinking levels for a model, as a configOption from models.dev (malloc'd JSON); NULL when the
- * profile is not one ycode can place there, or models.dev has no levels for the model. The agent's own report is
- * what ycode shows when it has one: this is for a model the agent does not know (docs/agents-accounts.md). */
+ * profile is not one rcode can place there, or models.dev has no levels for the model. The agent's own report is
+ * what rcode shows when it has one: this is for a model the agent does not know (docs/agents-accounts.md). */
 static char *meta_thought(const yc_agent *a, const char *model) {
     const yc_meta_provider *p = NULL;
     yc_meta *m = yc_meta_agent(a, &p);

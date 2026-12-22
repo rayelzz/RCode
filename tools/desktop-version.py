@@ -24,13 +24,13 @@ def main():
     args = ap.parse_args()
     path = Path('CMakeLists.txt')
     text = path.read_text(encoding='utf-8')
-    project = re.search(r'(?m)^project\(ycode VERSION ([0-9.]+) LANGUAGES C\)', text)
+    project = re.search(r'(?m)^project\(rcode VERSION ([0-9.]+) LANGUAGES C\)', text)
     baseline = version(project[1])
     if args.prepare:
         if version(args.version) < baseline:
             raise SystemExit('拒绝构建早于源码基线的版本')
         text = text[:project.start(1)] + args.version + text[project.end(1):]
-        path.write_text(re.sub(r'(?m)^set\(YCODE_PRERELEASE ".*"\)$', 'set(YCODE_PRERELEASE "")', text), encoding='utf-8', newline='\n')
+        path.write_text(re.sub(r'(?m)^set\(RCODE_PRERELEASE ".*"\)$', 'set(RCODE_PRERELEASE "")', text), encoding='utf-8', newline='\n')
         return
     last = version(json.loads(args.from_feed.read_text(encoding='utf-8'))['version'])
     # 空清单表示该渠道尚未发布，首发沿用源码版本。

@@ -1,4 +1,4 @@
-/* The file checks (syntax/lint.c): each rule on small cases, and the gate: no error on code known to be right (ycode's
+/* The file checks (syntax/lint.c): each rule on small cases, and the gate: no error on code known to be right (rcode's
  * src/, sqlite3.c, Winc's sources, the lexer's samples). A language that cannot pass it leaves the list of those the
  * bracket rule trusts; the rule is not made laxer. */
 #include "unit.h"
@@ -57,7 +57,7 @@ static void step5(void) {   /* lint step 5: references by relative paths; anchor
     CHECK(n == 1 && !strcmp(p[0].arg, "#c") && p[0].line == 3);
     /* the core's look on disk */
     char dir[1024];
-    if (!unit_tmpdir(dir, sizeof dir, "ycode-refs")) { CHECK(false); return; }
+    if (!unit_tmpdir(dir, sizeof dir, "rcode-refs")) { CHECK(false); return; }
     put_file(dir, "src/a.h", "");
     put_file(dir, "src/a.ts", "");
     put_file(dir, "src/lib/index.ts", "");
@@ -80,7 +80,7 @@ static void step5(void) {   /* lint step 5: references by relative paths; anchor
 }
 
 static long doc_refs_bad;
-static void doc_refs_dir(const char *root, const char *rel, int depth) {   /* ycode's docs: no link to nowhere */
+static void doc_refs_dir(const char *root, const char *rel, int depth) {   /* rcode's docs: no link to nowhere */
     if (depth > 6) return;
     char *dir = yc_printf("%s/%s", root, rel);
     uv_fs_t req;
@@ -176,20 +176,20 @@ static void gate_file(const char *path) {
     char *text = yc_read_file(path, YC_LINT_MAX_BYTES, &n);
     if (!text) return;
     yc_problem p[16];
-    bool hints = getenv("YCODE_LINT_HINTS") != NULL;   /* (to look at the hints on known code: printed, not judged) */
+    bool hints = getenv("RCODE_LINT_HINTS") != NULL;   /* (to look at the hints on known code: printed, not judged) */
     int k = yc_lint_ex(text, n, l, path, p, 16, hints ? YC_LINT_HINTS : 0);
     files_seen++;
     for (int i = 0; i < k; i++)
         if ((p[i].level == YC_PROB_WARNING && p[i].rule != YC_RULE_TOOL) || p[i].level == YC_PROB_HINT) {
             bool own = strstr(path, "/src/") && !strstr(path, "/sources/") && !strstr(path, "third_party");
-            if (p[i].level == YC_PROB_WARNING && own) warnings_seen++;   /* ycode's own code: no warning either */
+            if (p[i].level == YC_PROB_WARNING && own) warnings_seen++;   /* rcode's own code: no warning either */
             else hints_seen++;
-            if (getenv("YCODE_LINT_GATE") || hints || (own && p[i].level == YC_PROB_WARNING))
+            if (getenv("RCODE_LINT_GATE") || hints || (own && p[i].level == YC_PROB_WARNING))
                 fprintf(stderr, "  lint %s: %s:%u:%u rule %d [%s] (%s)\n", p[i].level == YC_PROB_HINT ? "hint" : "warning", path, p[i].line + 1, p[i].col + 1, p[i].rule, p[i].arg, l->id);
         }
     for (int i = 0; i < k; i++)
         if (p[i].level == YC_PROB_ERROR) {
-            if (errors_seen < 40 || getenv("YCODE_LINT_GATE")) fprintf(stderr, "  lint gate: %s:%u:%u rule %d [%s] (%s)\n", path, p[i].line + 1, p[i].col + 1, p[i].rule, p[i].arg, l->id);
+            if (errors_seen < 40 || getenv("RCODE_LINT_GATE")) fprintf(stderr, "  lint gate: %s:%u:%u rule %d [%s] (%s)\n", path, p[i].line + 1, p[i].col + 1, p[i].rule, p[i].arg, l->id);
             errors_seen++;
         }
     free(text);
@@ -213,7 +213,7 @@ static void gate_dir(const char *dir, int depth) {
 void test_lint(void) {
     step4();
     step5();
-    doc_refs_dir(YCODE_SOURCE_DIR, "docs", 0);
+    doc_refs_dir(RCODE_SOURCE_DIR, "docs", 0);
     fprintf(stderr, "  lint docs: %ld links to nowhere\n", doc_refs_bad);
     CHECK(doc_refs_bad == 0);
     yc_problem p[16];
@@ -244,8 +244,8 @@ void test_lint(void) {
 
     /* the gate: code known to be right, no error */
     char dir[1100];
-    snprintf(dir, sizeof dir, "%s/src", YCODE_SOURCE_DIR); gate_dir(dir, 0);
-    snprintf(dir, sizeof dir, "%s/third_party/sqlite/sqlite3.c", YCODE_SOURCE_DIR);
+    snprintf(dir, sizeof dir, "%s/src", RCODE_SOURCE_DIR); gate_dir(dir, 0);
+    snprintf(dir, sizeof dir, "%s/third_party/sqlite/sqlite3.c", RCODE_SOURCE_DIR);
     {   /* (over the size limit: its first 2 MB, cut at a function's end is not known: the whole file is checked in parts below) */
         size_t len = 0;
         char *all = yc_read_file(dir, 64u << 20, &len);
@@ -268,14 +268,14 @@ void test_lint(void) {
             free(all);
         }
     }
-    snprintf(dir, sizeof dir, "%s/sources/Winc/crates", YCODE_SOURCE_DIR); gate_dir(dir, 0);
-    snprintf(dir, sizeof dir, "%s/tests/unit/data/syntax/samples", YCODE_SOURCE_DIR); gate_dir(dir, 0);
-    /* the other projects in sources/ (t3code's TypeScript, Swift, ...): a sample of them each run, all with YCODE_LINT_GATE=all */
-    sources_cap = getenv("YCODE_LINT_GATE") && !strcmp(getenv("YCODE_LINT_GATE"), "all") ? -1 : 1500;
+    snprintf(dir, sizeof dir, "%s/sources/Winc/crates", RCODE_SOURCE_DIR); gate_dir(dir, 0);
+    snprintf(dir, sizeof dir, "%s/tests/unit/data/syntax/samples", RCODE_SOURCE_DIR); gate_dir(dir, 0);
+    /* the other projects in sources/ (t3code's TypeScript, Swift, ...): a sample of them each run, all with RCODE_LINT_GATE=all */
+    sources_cap = getenv("RCODE_LINT_GATE") && !strcmp(getenv("RCODE_LINT_GATE"), "all") ? -1 : 1500;
     const char *others[] = { "t3code", "cindy", "orca", "libnpf" };
-    for (int i = 0; i < 4; i++) { snprintf(dir, sizeof dir, "%s/sources/%s", YCODE_SOURCE_DIR, others[i]); gate_dir(dir, 0); }
-    fprintf(stderr, "  lint gate: %ld files, %ld errors, %ld warnings in ycode's code, %ld other warnings and hints\n", files_seen, errors_seen, warnings_seen, hints_seen);
-    char winc[1024];   /* (without sources/, as on a machine the tree was copied to: ycode's own files only) */
-    snprintf(winc, sizeof winc, "%s/sources/Winc", YCODE_SOURCE_DIR);
+    for (int i = 0; i < 4; i++) { snprintf(dir, sizeof dir, "%s/sources/%s", RCODE_SOURCE_DIR, others[i]); gate_dir(dir, 0); }
+    fprintf(stderr, "  lint gate: %ld files, %ld errors, %ld warnings in rcode's code, %ld other warnings and hints\n", files_seen, errors_seen, warnings_seen, hints_seen);
+    char winc[1024];   /* (without sources/, as on a machine the tree was copied to: rcode's own files only) */
+    snprintf(winc, sizeof winc, "%s/sources/Winc", RCODE_SOURCE_DIR);
     CHECK(files_seen > (yc_file_exists(winc) ? 500 : 250) && errors_seen == 0 && warnings_seen == 0);
 }

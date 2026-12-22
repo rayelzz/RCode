@@ -1,4 +1,4 @@
-/* The trash in tests (trash.h): YCODE_TRASH_DIR's folder instead of the user's own. Every platform's yc_trash asks it first. */
+/* The trash in tests (trash.h): RCODE_TRASH_DIR's folder instead of the user's own. Every platform's yc_trash asks it first. */
 #include "os/trash.h"
 #include "base/util.h"
 #include <stdio.h>
@@ -8,9 +8,9 @@
 /* (12-05: only the file tree's delete looked at the variable; a bot's folder, a worktree's, a skill's went to the user's trash
  * from the self tests.) */
 int yc_trash_test(const char *path, char *err, size_t cap, int *r) {
-    const char *dir = getenv("YCODE_TRASH_DIR");
+    const char *dir = getenv("RCODE_TRASH_DIR");
     char fallback[4096];
-    if ((!dir || !*dir) && getenv("YCODE_SELFTEST") && getenv("RCODE_DATA_DIR")) {   /* a self test that did not say: its data folder's, */
+    if ((!dir || !*dir) && getenv("RCODE_SELFTEST") && getenv("RCODE_DATA_DIR")) {   /* a self test that did not say: its data folder's, */
         yc_snprintf(fallback, sizeof fallback, "%s/test-trash", getenv("RCODE_DATA_DIR"));   /* never the user's own */
         yc_mkdirs(fallback);
         dir = fallback;

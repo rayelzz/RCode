@@ -27,7 +27,7 @@
 #define YC_USAGE_RESCAN 600.0          /* seconds between looks for changed files while the page is open */
 #define YC_USAGE_SERIES 400            /* buckets a query gives at most */
 #define YC_USAGE_RANK 2000             /* rows of a ranking at most; past it "more" */
-#define YC_USAGE_SESSIONS 20000        /* ycode's threads' sessions given to a batch (which profile ran one) */
+#define YC_USAGE_SESSIONS 20000        /* rcode's threads' sessions given to a batch (which profile ran one) */
 
 /* ---- the database (udb.c; on the pool, one connection per task) ---- */
 typedef struct yc_udb yc_udb;

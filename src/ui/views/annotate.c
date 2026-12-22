@@ -1,4 +1,4 @@
-/* Review notes on a diff (research/ycode-竞品差距与借鉴.html 5.1, after Orca's "Annotate AI Diff"): pick a
+/* Review notes on a diff (research/rcode-竞品差距与借鉴.html 5.1, after Orca's "Annotate AI Diff"): pick a
  * change in the diff tab, write what should change there; the notes gather over the diff, a click goes back
  * to one, and "Send to the agent" puts them all in one message (the file and lines, the code, the note), so
  * the agent revises once, not once a note. Queued like any message when it is working. The notes are the

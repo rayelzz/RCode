@@ -1,4 +1,4 @@
-/* The in-app update, the window's side (core/update/update.c does the work; research/ycode-发布与更新设计.html 5):
+/* The in-app update, the window's side (core/update/update.c does the work; research/rcode-发布与更新设计.html 5):
  * RK_UPDATE, used every frame at background priority (the indicator does not depend on a view being open), decoded
  * once a version. A new version found asks once in a dialog (download, later, skip this version); a download done asks
  * once whether to restart now (else it goes in when RCode quits). The settings' About page shows where it is, with a

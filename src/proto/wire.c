@@ -98,7 +98,7 @@ yc_msg *yc_wire_roundtrip(yc_msg *m) {
     char *bytes = yc_wire_encode(m, &n);
     yc_msg *back = NULL;
     if (!bytes || yc_wire_decode(bytes, n, &back, &used) != 1 || used != n) {
-        fprintf(stderr, "ycode: message kind %d does not survive the wire\n", m->kind);
+        fprintf(stderr, "rcode: message kind %d does not survive the wire\n", m->kind);
         abort();
     }
     free(bytes);
@@ -109,7 +109,7 @@ yc_msg *yc_wire_roundtrip(yc_msg *m) {
 
 bool yc_wire_on(void) {
     static int on = -1;
-    if (on < 0) on = getenv("YCODE_WIRE") && *getenv("YCODE_WIRE") && strcmp(getenv("YCODE_WIRE"), "0");
+    if (on < 0) on = getenv("RCODE_WIRE") && *getenv("RCODE_WIRE") && strcmp(getenv("RCODE_WIRE"), "0");
     return on == 1;
 }
 

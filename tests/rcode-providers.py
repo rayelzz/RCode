@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="rcode-ask-", dir="/tmp") as tmp, Thread
     (plugin / "rcode-plugin.json").write_text(json.dumps({
         "schema": 1, "id": "acme/ask", "version": "1.0.0", "name": "Ask", "license": "MIT", "contributes": {"commands": [{"id": "ask", "title": "Ask"}]},
         "program": {"command": sys.executable, "args": ["-I", "${pluginDir}/main.py"], "uses": ["ai"]}}))
-    env = dict(HOME=tmp, PATH="/usr/bin:/bin", TERM="xterm", SHELL="/bin/sh", YCODE_NO_TRAY="1", YCODE_PROBE="off", YCODE_SELFTEST=tmp)
+    env = dict(HOME=tmp, PATH="/usr/bin:/bin", TERM="xterm", SHELL="/bin/sh", RCODE_NO_TRAY="1", RCODE_PROBE="off", RCODE_SELFTEST=tmp)
     with open(root / "log", "wb") as log, core(data, env, stdout=log, stderr=log) as client:
         client.send(str(plugin), kind="CMD_PLUGIN", i1=ADD, i2=1)      # 文件夹就地使用
         token, about = client.receive("EV_PLUGIN_STAGED")[0][:2]

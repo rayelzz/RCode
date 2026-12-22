@@ -46,7 +46,7 @@ static int ui_dock_projects(const ui_project **list, int cap) {
 
 /* letters that tell it apart (PREF_DOCK_TILES plain, gradient): when another project's name starts with the same word
  * ("sx-api", "sx-web"), the next word's first two ("Ap", "We"); else two words' first letters ("agent-platform": "AP");
- * else its first letter and the next ("ycode": "Yc") */
+ * else its first letter and the next ("rcode": "Yc") */
 static void initials_apart(const ui_project *p, char out[8]) {
     const char *name = p->name ? p->name : "";
     const char *w[3];

@@ -24,7 +24,7 @@ enum { YC_RULE_BRACKET = 1, YC_RULE_UNCLOSED, YC_RULE_CONFLICT, YC_RULE_JSON, YC
 
 /* a problem: 0-based line, byte column and length in that line; arg: the rule's detail (the bracket, a TODO's text,
  * the parser's message), NUL ended */
-typedef struct { uint32_t line, col, len; uint8_t level, rule; char arg[160]; char source[16]; } yc_problem;   /* source: a tool's name, "" ycode */
+typedef struct { uint32_t line, col, len; uint8_t level, rule; char arg[160]; char source[16]; } yc_problem;   /* source: a tool's name, "" rcode */
 
 /* the problems of text (n bytes) in lang (NULL: only the rules for any text), name its file's name (JSON with
  * comments: tsconfig.json, *.jsonc, run.json), at most cap into out; returns how many */

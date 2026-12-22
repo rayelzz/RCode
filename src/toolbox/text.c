@@ -67,7 +67,7 @@ static void local_ask(job *j,const char *system,const char *prompt) {
     r->serial=j->local=++serial;
     r->body=yyjson_mut_write(d,0,NULL);
     yyjson_mut_doc_free(d);
-    const char *test=getenv("YCODE_SELFTEST") ? getenv("RCODE_TOOLS_OLLAMA") : NULL;
+    const char *test=getenv("RCODE_SELFTEST") ? getenv("RCODE_TOOLS_OLLAMA") : NULL;
     r->url=yc_printf("%s/v1/chat/completions",test ? test : OLLAMA);
     r->cfg=yc_printf("%s/curl-%u-tool%llu.cfg",TB.dir,(unsigned)yc_self_pid(),(unsigned long long)r->serial);
     if (!r->body) { local_after(r,false); return; }

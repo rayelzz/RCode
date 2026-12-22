@@ -1,5 +1,5 @@
-/* The settings window's Accounts page (research/ycode-多账号与多供应商设计.html 7): a card for each provider, the
- * subscriptions the CLIs log in to (Claude Code's, Codex's) and the APIs; and, for an API, the dialog (research/ycode-多账号与多供应商设计.html 7): the list, and the dialog
+/* The settings window's Accounts page (research/rcode-多账号与多供应商设计.html 7): a card for each provider, the
+ * subscriptions the CLIs log in to (Claude Code's, Codex's) and the APIs; and, for an API, the dialog (research/rcode-多账号与多供应商设计.html 7): the list, and the dialog
  * that adds or changes one: which CLI runs it (Claude Code speaks Anthropic's Messages API, Codex OpenAI's), a preset
  * that fills the URL (endpoints from Cindy's model registry) or a relay's own, the key, the models the API lists
  * (CMD_PROVIDER_MODELS) ticked, any by its id. Saved whole into agents.json by the core (CMD_AGENT_ACCOUNT, i1 2). */

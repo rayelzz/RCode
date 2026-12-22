@@ -86,7 +86,7 @@ jobs:
       - name: Run Windows x64 unit tests
         shell: pwsh
         run: |
-          build-dev/windows-x64-msvc/ycode_unit.exe
+          build-dev/windows-x64-msvc/rcode_unit.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Exercise Windows helper, local pipes and SSH fixtures
         shell: pwsh

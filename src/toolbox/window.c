@@ -38,17 +38,17 @@ static void look_received(const char *json) {
     yyjson_doc_free(d);
 }
 static void look_frame(cui_ctx *ui) {
-    if (theme_shown==theme || getenv("YCODE_SELFTEST")) return;
+    if (theme_shown==theme || getenv("RCODE_SELFTEST")) return;
     theme_shown=theme;
     cui_app_follow_system_theme(NULL,theme==2);
     if (theme<2) cui_set_theme(ui,theme ? CUI_THEME_DARK : CUI_THEME_LIGHT);
 }
 
-/* 自测的截图（YCODE_SHOT_DIR） */
+/* 自测的截图（RCODE_SHOT_DIR） */
 static char shot_name[40];
 void tool_shot(const char *name) { yc_snprintf(shot_name,sizeof shot_name,"%s",name); }
 static void save_shot(cui_ctx *ui,cui_app *app) {
-    const char *dir=getenv("YCODE_SHOT_DIR");
+    const char *dir=getenv("RCODE_SHOT_DIR");
     const cui_draw_data *dd=cui_get_draw_data(ui);
     unsigned char *px=*shot_name && dir && *dir ? malloc((size_t)dd->width_px*(size_t)dd->height_px*4) : NULL;
     if (px && cui_app_screenshot(app,px,dd->width_px,dd->height_px)) {
@@ -341,7 +341,7 @@ static void apply(cui_app *app,const yc_msg *m) {
             tool_card_open(app,value,m->s3,m->i1,m->i2,m->i3,beside);
             return;
         }
-        if (!getenv("YCODE_SELFTEST")) {
+        if (!getenv("RCODE_SELFTEST")) {
             if (tool_is("clipboard")) TP.canInsert=yc_tools_shelf(cui_app_native_window(app),TP.exclude);
             else if (tool_is("voice")) {
                 if (!TP.recording && !TP.waiting) TP.canInsert=yc_tools_remember(TP.exclude);
@@ -368,7 +368,7 @@ static void apply(cui_app *app,const yc_msg *m) {
                 yc_core_send(tool_cmd("status",NULL,NULL));
                 return;
             }
-            TP.autoVoice=!getenv("YCODE_SELFTEST") && !strcmp(value,"voice");
+            TP.autoVoice=!getenv("RCODE_SELFTEST") && !strcmp(value,"voice");
             TP.intoDraft=m->project>0;
             TP.hold=!strcmp(value,"voiceHold");
             yc_core_send(tool_cmd("status",NULL,NULL));
@@ -404,7 +404,7 @@ static void apply(cui_app *app,const yc_msg *m) {
         TP.waiting=false;
         if (!strcmp(m->s3,"copy")) {
             /* 隔离窗口自测也可能触发回车复制，不能写入系统剪贴板。 */
-            if (!getenv("YCODE_SELFTEST") && !yc_tools_copy_image(value)) { tool_notice(TR(desk_write_error)); return; }
+            if (!getenv("RCODE_SELFTEST") && !yc_tools_copy_image(value)) { tool_notice(TR(desk_write_error)); return; }
             tool_notice(TR(common_copied));
         }
         else if (!strcmp(m->s3,"draft")) tool_draft(NULL,value);
@@ -432,7 +432,7 @@ static void apply(cui_app *app,const yc_msg *m) {
         TP.waiting=TP.pending[0]=TP.failed[0]=false;
         bool translation=tool_is("translate") && !strcmp(TP.lastAction,"translate");
         yc_snprintf(TP.answer,sizeof TP.answer,"%s",translation ? translation_body(value) : value);
-        if (translation && TP.autoCopy && !getenv("YCODE_SELFTEST"))
+        if (translation && TP.autoCopy && !getenv("RCODE_SELFTEST"))
             yc_tools_copy(TP.answer);
         if (tool_is("voice")) {
             char *converted=yc_tools_convert(TP.answer,TP.script);
@@ -452,7 +452,7 @@ static void apply(cui_app *app,const yc_msg *m) {
         tool_notice(value);
     } else if (!strcmp(op,"exported")) {
         TP.waiting=false;
-        if (!getenv("YCODE_SELFTEST")) yc_tools_reveal(value);
+        if (!getenv("RCODE_SELFTEST")) yc_tools_reveal(value);
     } else if (!strcmp(op,"saved")) {
         if (!strcmp(value,"importMarkdown")) {
             yc_snprintf(TP.notice,sizeof TP.notice,yc_tr_locale()==YC_TR_ZH_CN ? "已导入 %d 篇，跳过 %d 篇" : "Imported %d, skipped %d",m->i1,m->i2);
@@ -621,22 +621,22 @@ int tb_window(const char *name) {
     }
     bool overlay=tool_is("translate"), notes=tool_is("notes"), clips=tool_is("clipboard");
     bool books=notes || clips || tool_is("history");
-    const char *probe=getenv("YCODE_SELFTEST") ? getenv("RCODE_PANEL_PROBE") : NULL;
+    const char *probe=getenv("RCODE_SELFTEST") ? getenv("RCODE_PANEL_PROBE") : NULL;
     bool actions=probe && !strncmp(probe,"capture",7);
     unsigned shot_at=tool_is("capture") ? (actions ? 126 : 46) : 5;
     unsigned frames=0;
     cui_app *app=cui_app_create(&(cui_app_desc){.title=yc_host_name(),.width=notes ? 1320 : clips ? 1220 : tool_is("capture") ? 990 : tool_is("record") ? 755 : tool_is("voice") ? 530 : overlay ? 390 : 700,
         .height=notes ? 800 : clips ? 356 : tool_is("capture") ? 680 : overlay ? 140 : tool_is("record") ? 81 : tool_is("voice") ? 410 : 540,
         .custom_titlebar=!tool_is("history"),.titlebar_height=48,.titlebar_buttons_left=18,
-        .min_width=notes ? 910 : tool_is("capture") ? 795 : tool_is("voice") ? 455 : tool_is("record") ? 690 : overlay ? 1 : 580,.min_height=notes ? 530 : tool_is("record") ? 78 : overlay ? 1 : 280,.nonactivating_panel=overlay || tool_is("capture") || tool_is("voice") || clips,.hidden=overlay || tool_is("capture") || clips || getenv("YCODE_SELFTEST")!=NULL,
-        .theme=getenv("YCODE_SELFTEST") && getenv("YCODE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT,.follow_system_theme=!getenv("YCODE_SELFTEST"),.renderer=CUI_RENDERER_GPU,.app_id=yc_host_id()});
+        .min_width=notes ? 910 : tool_is("capture") ? 795 : tool_is("voice") ? 455 : tool_is("record") ? 690 : overlay ? 1 : 580,.min_height=notes ? 530 : tool_is("record") ? 78 : overlay ? 1 : 280,.nonactivating_panel=overlay || tool_is("capture") || tool_is("voice") || clips,.hidden=overlay || tool_is("capture") || clips || getenv("RCODE_SELFTEST")!=NULL,
+        .theme=getenv("RCODE_SELFTEST") && getenv("RCODE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT,.follow_system_theme=!getenv("RCODE_SELFTEST"),.renderer=CUI_RENDERER_GPU,.app_id=yc_host_id()});
     if (!app) { link->stop(); return 1; }
     yc_host_icon();
     cui_ctx *ui=cui_app_ui(app);
     ui_look_install(ui);
     ui_fonts_install(ui);
     yc_wake_init(cui_app_native_window(app));
-    if ((overlay || clips) && !getenv("YCODE_SELFTEST"))
+    if ((overlay || clips) && !getenv("RCODE_SELFTEST"))
         yc_tools_dismiss_outside(cui_app_native_window(app),dismiss_card);
     if (books) tool_list();
     for (;;) {

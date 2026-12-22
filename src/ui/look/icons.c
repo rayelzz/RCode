@@ -3,7 +3,7 @@
  * Translated from Winc (https://github.com/DEEIX-AI/Winc), crates/winc-render/src/draw/canvas.rs,
  * crates/winc-render/src/cache.rs, crates/winc-app/src/icons.rs and icons/settings.rs,
  * Apache-2.0. Modified: C, masks kept as CUI textures and tinted when drawn;
- * the sessions icon is ycode's own, in the same style. */
+ * the sessions icon is rcode's own, in the same style. */
 #include "ui/look/icons.h"
 #include "ui/look/brandicons.h"
 #include "ui/ui_internal.h"
@@ -255,7 +255,7 @@ void ui_icon_reply_language(cui_ctx *ui, float cx, float cy, float size, cui_col
     ui_stroke(ui, s, sizeof s / sizeof *s, 2 * u, c);
 }
 
-/* the sessions view (ycode's): a speech bubble with two lines of text, the size of the files icon */
+/* the sessions view (rcode's): a speech bubble with two lines of text, the size of the files icon */
 void ui_icon_sessions(cui_ctx *ui, float cx, float cy, float k, cui_color c) {
     yc_stroke s[12];
     float x = cx - 6.5f * k, y = cy - 6.0f * k, w = 13.0f * k, h = 10.0f * k, r = 3.0f * k;
@@ -458,13 +458,13 @@ void ui_icon_eye(cui_ctx *ui, float cx, float cy, cui_color c) {
     ui_stroke(ui, s, 3, YC_STROKE_W, c);
 }
 
-/* ">_", 12 x 10: the terminal (ycode's own, in the strokes of the others) */
+/* ">_", 12 x 10: the terminal (rcode's own, in the strokes of the others) */
 void ui_icon_terminal(cui_ctx *ui, float cx, float cy, cui_color c) {
     ui_icon_chevron(ui, cx - 3, cy - 1, 7, 0, c);
     cui_draw_rect(ui, (cui_rect){ cx + 0.5f, cy + 3, 5, 1.3f }, CUI_CORNERS(0.6f), c);
 }
 
-/* a funnel, 12 x 11 (ycode's own, in the strokes of the others): the session view's filter */
+/* a funnel, 12 x 11 (rcode's own, in the strokes of the others): the session view's filter */
 void ui_icon_filter(cui_ctx *ui, float cx, float cy, cui_color c) {
     yc_stroke s[5] = { LINE(cx - 6, cy - 5, cx + 6, cy - 5), LINE(cx - 6, cy - 5, cx - 1.5f, cy), LINE(cx + 6, cy - 5, cx + 1.5f, cy),
                        LINE(cx - 1.5f, cy, cx - 1.5f, cy + 5.5f), LINE(cx + 1.5f, cy, cx + 1.5f, cy + 4) };

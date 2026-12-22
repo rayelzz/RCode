@@ -25,18 +25,18 @@ case $ARCH in
     *) echo "unknown arch $ARCH" >&2; exit 2 ;;
 esac
 [ "$(uname -s)" = Linux ] || DOCKER=1
-if [ -z "${YCODE_IN_DOCKER:-}" ] && [ $DOCKER = 1 ]; then
+if [ -z "${RCODE_IN_DOCKER:-}" ] && [ $DOCKER = 1 ]; then
     command -v docker >/dev/null 2>&1 || { echo "needs docker (or run it on Linux)" >&2; exit 1; }
     IMAGE=rcode-linux-build:$ARCH
     docker build --platform "$PLATFORM" -t "$IMAGE" "$ROOT/packaging/linux"
-    exec docker run --rm --platform "$PLATFORM" -e YCODE_IN_DOCKER=1 -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    exec docker run --rm --platform "$PLATFORM" -e RCODE_IN_DOCKER=1 -u "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$ROOT:/src" -w /src "$IMAGE" sh tools/package-linux.sh --arch "$ARCH"
 fi
 B="$ROOT/build-linux-$ARCH"
 cmake -S "$ROOT" -B "$B" -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build "$B" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" --target ycode ycode_unit
+cmake --build "$B" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" --target rcode rcode_unit
 # T7: the unit tests on this system first (the only place the Linux code runs): a failure stops the packaging
-unit=$("$B/ycode_unit" 2>&1); echo "$unit" | tail -1
+unit=$("$B/rcode_unit" 2>&1); echo "$unit" | tail -1
 echo "$unit" | tail -1 | grep -q " 0 failed" || { echo "$unit" | grep FAIL | head -20; echo "unit tests failed: no packages" >&2; exit 1; }
 GENS="DEB;TGZ"
 if command -v rpmbuild >/dev/null 2>&1; then GENS="DEB;RPM;TGZ"; else echo "no rpmbuild: skipping the .rpm" >&2; fi

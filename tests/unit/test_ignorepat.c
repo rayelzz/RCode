@@ -77,7 +77,7 @@ void test_wtname(void) {
     CHECK(!strcmp(b, "me/fix-it-9"));
     yc_wt_branch_name("../x", "fix it", 9, b, sizeof b);   /* one git refuses: the default */
     CHECK(!strcmp(b, "rcode/fix-it-9"));
-    CHECK(yc_wt_prefix_ok("") && yc_wt_prefix_ok("ycode/") && yc_wt_prefix_ok("feat/agent-") && yc_wt_prefix_ok("a.b_c/"));
+    CHECK(yc_wt_prefix_ok("") && yc_wt_prefix_ok("rcode/") && yc_wt_prefix_ok("feat/agent-") && yc_wt_prefix_ok("a.b_c/"));
     CHECK(!yc_wt_prefix_ok("-x") && !yc_wt_prefix_ok("/x") && !yc_wt_prefix_ok(".x") && !yc_wt_prefix_ok("a..b") && !yc_wt_prefix_ok("a//b")
           && !yc_wt_prefix_ok("a b") && !yc_wt_prefix_ok("a@{") && !yc_wt_prefix_ok("x.lock") && !yc_wt_prefix_ok("0123456789012345678901234567890123456789x"));
 }

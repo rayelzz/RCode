@@ -12,7 +12,7 @@ const bench=process.env.RCODE_TEST_NETWORK?require('./remote-network.cjs'):null;
 const design=!!process.env.RCODE_TEST_DESIGN;
 const project=path.join(dir,design?'RCode':'project'),data=path.join(dir,'data');
 const otherProject=design?path.join(dir,'订单服务'):null;
-const fixture={HOME:dir,TMPDIR:dir,PATH:'/usr/bin:/bin',SHELL:'/bin/sh',GIT_CONFIG_GLOBAL:'/dev/null',YCODE_NO_TRAY:'1',RCODE_DATA_DIR:data,LANG:'en_US.UTF-8'};
+const fixture={HOME:dir,TMPDIR:dir,PATH:'/usr/bin:/bin',SHELL:'/bin/sh',GIT_CONFIG_GLOBAL:'/dev/null',RCODE_NO_TRAY:'1',RCODE_DATA_DIR:data,LANG:'en_US.UTF-8'};
 const executable=path.join(kit,'rcode-remote');
 // 可选第三个参数传入 RCode.app，验证直接复用本机工作台后台。
 function startHost(){

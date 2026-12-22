@@ -1,4 +1,4 @@
-/* Who an event goes to (research/ycode-core拆分设计.html 4): one core, several clients (windows, later remote
+/* Who an event goes to (research/rcode-core拆分设计.html 4): one core, several clients (windows, later remote
  * ones). Each event kind has an audience; the core's yc_emit sends a message whose `to` is 0 by its kind's,
  * and one whose `to` is set to those clients only. A new EV_* must be entered in route.c's table (an
  * unentered kind asserts in debug builds and goes to everyone in release ones). */

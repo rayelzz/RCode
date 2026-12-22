@@ -58,13 +58,13 @@ void test_media(void) {
 #endif
     for (int i = 0; i < 2; i++) {   /* the wallpapers built in are the .svg.zst: the same picture as the .svg they come from */
         const char *name = i ? "dark" : "light";
-        char *plain = yc_printf("%s/packaging/icons/wallpapers/%s.svg", YCODE_SOURCE_DIR, name), *small = yc_printf("%s.zst", plain);
+        char *plain = yc_printf("%s/packaging/icons/wallpapers/%s.svg", RCODE_SOURCE_DIR, name), *small = yc_printf("%s.zst", plain);
         size_t pn = 0, sn = 0;
         char *p = yc_read_file(plain, 1 << 20, &pn), *z = yc_read_file(small, 1 << 20, &sn), *back = malloc(pn + 1);
         CHECK(p && z && back && ZSTD_decompress(back, pn + 1, z, sn) == pn && !memcmp(back, p, pn));
         free(p); free(z); free(back); free(plain); free(small);
     }
-    char *path = yc_printf("%s/tests/unit/data/images/t.png", YCODE_SOURCE_DIR);
+    char *path = yc_printf("%s/tests/unit/data/images/t.png", RCODE_SOURCE_DIR);
     size_t n = 0;
     char *png = yc_read_file(path, 1 << 20, &n);
     free(path);
@@ -78,7 +78,7 @@ void test_media(void) {
     px = NULL;
     CHECK(!yc_decode_image((const uint8_t *)png, n / 2, &a, &w, &h, &px, &len) && !px);   /* cut in half: refused, nothing left over */
     free(png);
-    path = yc_printf("%s/tests/unit/data/images/r16.jpg", YCODE_SOURCE_DIR);
+    path = yc_printf("%s/tests/unit/data/images/r16.jpg", RCODE_SOURCE_DIR);
     char *jpg = yc_read_file(path, 1 << 20, &n);
     free(path);
     px = NULL;

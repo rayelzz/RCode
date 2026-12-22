@@ -243,7 +243,7 @@ void ui_fork_consume(ui_thread *t, ui_thread *x) {
 
 void ui_composer_sent(ui_thread *t) { ui_winter_sent(t); detach_all(t); unquote_all(t); }   /* the draft's message went (actions.c's first message too) */
 
-/* ---- pasted pictures and files (research/ycode-对话页优化设计.html 10) ----
+/* ---- pasted pictures and files (research/rcode-对话页优化设计.html 10) ----
  * Paste in the text (CUI_COMPOSER_PASTE): files copied in a file manager are attached by path, as
  * dropped ones; a picture's PNG goes to the core (the UI writes no file, R1), which keeps it in the
  * data folder and answers with its path (EV_ATTACHED), attached then to the composer that asked:
@@ -863,7 +863,7 @@ static bool test_back_update;  /* (WTUPDATE): "update to its base" */
 void ui_composer_test_back(int what) { if (what == YC_WT_APPLY) test_back_apply = true; else test_back_update = true; }
 
 /* a thread in a worktree: its branch (the path on hover), a menu: the folder shown, its path, another thread there; for
- * one ycode made, its work brought back (step 5): applied to the project's folder, updated to its base, a merge's
+ * one rcode made, its work brought back (step 5): applied to the project's folder, updated to its base, a merge's
  * conflicts handed to the agent or taken back */
 static void worktree_chip(cui_ctx *ui, ui_thread *t) {
     char label[160];
@@ -933,10 +933,10 @@ static void composer_tools(cui_ctx *ui, void *user) {
     cui_box_end(ui);
 }
 
-/* ---- "/" commands (research/ycode-对话页优化设计.html 12) ----
+/* ---- "/" commands (research/rcode-对话页优化设计.html 12) ----
  * Typed at the start of the draft: the agent's commands (EV_COMMANDS; with no session, its agent's last
- * list, RK_AGENTOPTS "cmds:<agent>") and ycode's own, filtered as it types; ↑↓ pick, Return fills in
- * "/name " (or sends it once it is whole), Esc closes. ycode's own are done here; the rest go to the agent
+ * list, RK_AGENTOPTS "cmds:<agent>") and rcode's own, filtered as it types; ↑↓ pick, Return fills in
+ * "/name " (or sends it once it is whole), Esc closes. rcode's own are done here; the rest go to the agent
  * as the message's text (Claude Code and ACP agents read "/name args" so; the Codex driver turns /compact
  * and a skill's name into their requests). */
 
@@ -951,7 +951,7 @@ static void cached_commands(ui_thread *t) {
     if (r && r->state == RS_READY && r->blob && r->ver != t->cmds_ver) { model_commands(t, r->blob); t->cmds_ver = r->ver; }
 }
 
-/* ycode's own: what they need (a model to pick, a thread to rename) */
+/* rcode's own: what they need (a model to pick, a thread to rename) */
 enum { OWN_MODEL, OWN_EFFORT, OWN_FAST, OWN_RENAME, OWN_CLEAR, OWN_SIDE, OWN_BTW, OWN_COUNT };
 static const char *const OWN_NAMES[OWN_COUNT] = { "model", "effort", "fast", "rename", "clear", "side", "btw" };
 
@@ -1010,10 +1010,10 @@ static void slash_collect(ui_thread *t, const char *q) {
         slash_entry e;
         if (i < OWN_COUNT) {
             if (!own_offered(t, i)) continue;
-            e = (slash_entry){ OWN_NAMES[i], own_description(t, i), i == OWN_RENAME ? "<name>" : "", UI_CMD_YCODE };
+            e = (slash_entry){ OWN_NAMES[i], own_description(t, i), i == OWN_RENAME ? "<name>" : "", UI_CMD_RCODE };
         } else {
             const ui_command *c = &t->cmds[i - OWN_COUNT];
-            bool own = !strcasecmp(c->name, "side") || !strcasecmp(c->name, "btw");   /* ycode does it: the agent's of that name not listed */
+            bool own = !strcasecmp(c->name, "side") || !strcasecmp(c->name, "btw");   /* rcode does it: the agent's of that name not listed */
             for (int k = 0; k < OWN_COUNT && !own; k++) own = own_offered(t, k) && !strcmp(c->name, OWN_NAMES[k]);
             if (own) continue;
             e = (slash_entry){ c->name, c->description ? yc_tr_core_rot(c->description) : "", c->hint ? c->hint : "", c->group };
@@ -1076,7 +1076,7 @@ static void slash_menu(cui_ctx *ui, ui_thread *t) {
     if (cui_key_pressed(ui, CUI_KEY_UP)) { SL.hl = (SL.hl + SL.n - 1) % SL.n; SL.moved = true; }
     if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { yc_snprintf(SL.dismissed, sizeof SL.dismissed, "%s", ui_draft(t)); SL.n = 0; float_list(ui, "slash-float", false); return; }
     if (SL.hl >= SL.n) SL.hl = SL.n - 1;
-    static const int group_ids[UI_CMD_GROUPS] = { TR_cmd_group_ycode, TR_cmd_group_builtin, TR_cmd_group_project, TR_cmd_group_user,
+    static const int group_ids[UI_CMD_GROUPS] = { TR_cmd_group_rcode, TR_cmd_group_builtin, TR_cmd_group_project, TR_cmd_group_user,
                                                   TR_cmd_group_skill, TR_cmd_group_plugin, TR_cmd_group_other };
     int rows = SL.n < SLASH_ROWS ? SL.n : SLASH_ROWS;
     if (SL.moved) {   /* the picked one in view */
@@ -1379,7 +1379,7 @@ static void follow_up(ui_thread *t, bool other) {
     t->at_bottom = true;
 }
 
-bool ui_composer_test_command(ui_thread *t, const char *text) {   /* self test: text typed and sent, one of ycode's own */
+bool ui_composer_test_command(ui_thread *t, const char *text) {   /* self test: text typed and sent, one of rcode's own */
     yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "%s", text);
     return own_command(t);
 }
@@ -1427,7 +1427,7 @@ void ui_composer(cui_ctx *ui, ui_thread *t) {
     const char *draft = ui_draft(t);
     const ui_agent *ag = t->agent ? model_agent(t->agent) : NULL;
     bool cannot_send_on = !ui_pref(PREF_AGENT_TOOLS) || (ag && ag->driver && !strcmp(ag->driver, "acp")) || t->origin;   /* (as core.c's J12) */
-    if (cannot_send_on && strchr(draft, '@')) {   /* J12: named, and its agent cannot send the work on: ycode will, said before it is sent */
+    if (cannot_send_on && strchr(draft, '@')) {   /* J12: named, and its agent cannot send the work on: rcode will, said before it is sent */
         char *named = ui_named_in(draft);
         if (named) {
             char first[64];

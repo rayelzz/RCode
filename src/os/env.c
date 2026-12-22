@@ -73,7 +73,7 @@ static void discard_pending_env(void) {
 
 /* Runs the login shell and reads its environment between two markers, so whatever an interactive
  * rc file prints does not get in the way. In a process group of its own, at most ENV_TIMEOUT_MS
- * (YCODE_ENV_TIMEOUT overrides, for tests): a profile that waits for input or hangs is killed, and
+ * (RCODE_ENV_TIMEOUT overrides, for tests): a profile that waits for input or hangs is killed, and
  * the environment the app was started with is used (with common install folders on PATH). */
 #define ENV_TIMEOUT_MS 5000
 
@@ -81,7 +81,7 @@ static bool capture_login_env(void) {
     const char *shell = getenv("SHELL");
     if (!shell || !*shell) shell = "/bin/zsh";
     int timeout = ENV_TIMEOUT_MS;
-    if (getenv("YCODE_ENV_TIMEOUT")) timeout = atoi(getenv("YCODE_ENV_TIMEOUT"));
+    if (getenv("RCODE_ENV_TIMEOUT")) timeout = atoi(getenv("RCODE_ENV_TIMEOUT"));
     int fds[2];
     if (pipe(fds) != 0) return false;
     posix_spawn_file_actions_t fa;
@@ -95,7 +95,7 @@ static bool capture_login_env(void) {
     posix_spawnattr_init(&at);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);   /* its own group: a timeout kills what it started too */
     posix_spawnattr_setpgroup(&at, 0);
-    char script[] = "printf '__YCODE_ENV_BEGIN__'; env -0; printf '__YCODE_ENV_END__'";
+    char script[] = "printf '__RCODE_ENV_BEGIN__'; env -0; printf '__RCODE_ENV_END__'";
     char *argv[] = { (char *)shell, "-i", "-l", "-c", script, NULL };
     pid_t pid;
     int rc = posix_spawn(&pid, shell, &fa, &at, argv, environ);
@@ -132,12 +132,12 @@ static bool capture_login_env(void) {
         usleep(10000);
     }
     if (timed_out) {
-        fprintf(stderr, "ycode: the login shell (%s) did not answer in %d ms; using the environment ycode was started with\n", shell, timeout);
+        fprintf(stderr, "rcode: the login shell (%s) did not answer in %d ms; using the environment rcode was started with\n", shell, timeout);
         yc_buf_free(&b);
         return false;
     }
     if (!b.p) return false;
-    const char *begin_m = "__YCODE_ENV_BEGIN__", *end_m = "__YCODE_ENV_END__";
+    const char *begin_m = "__RCODE_ENV_BEGIN__", *end_m = "__RCODE_ENV_END__";
     char *s = NULL;
     for (size_t i = 0; i + strlen(begin_m) <= b.len; i++)
         if (!memcmp(b.p + i, begin_m, strlen(begin_m))) { s = b.p + i + strlen(begin_m); break; }
@@ -355,7 +355,7 @@ char *yc_env_which(const char *cmd) {
     if (batch_file(cmd)) return NULL;   /* (yc_env_command reads an npm one instead) */
 #endif
     if (strchr(cmd, '/') || strchr(cmd, '\\')) return yc_file_exists(cmd) ? yc_strdup(cmd) : NULL;
-    const char *first = getenv("YCODE_TEST_BIN");   /* tests: their stand-ins (tests/fake_git.sh) before the PATH's */
+    const char *first = getenv("RCODE_TEST_BIN");   /* tests: their stand-ins (tests/fake_git.sh) before the PATH's */
     if (first && *first) {
         char *full = yc_printf("%s/%s", first, cmd);
         if (yc_file_exists(full)) return full;

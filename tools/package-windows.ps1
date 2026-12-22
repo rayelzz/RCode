@@ -13,8 +13,8 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Channel = if ($env:RCODE_CHANNEL) { $env:RCODE_CHANNEL } else { "dev" }
 if ($Channel -cnotin @("dev", "release")) { throw "RCODE_CHANNEL must be dev or release" }
 $B = Join-Path $Root "build-$Channel\windows-x64-msvc"
-$NumVersion = (Select-String -Path (Join-Path $Root "CMakeLists.txt") -Pattern '^project\(ycode VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-$Pre = (Select-String -Path (Join-Path $Root "CMakeLists.txt") -Pattern '^set\(YCODE_PRERELEASE "([0-9A-Za-z.-]*)"\)').Matches[0].Groups[1].Value
+$NumVersion = (Select-String -Path (Join-Path $Root "CMakeLists.txt") -Pattern '^project\(rcode VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$Pre = (Select-String -Path (Join-Path $Root "CMakeLists.txt") -Pattern '^set\(RCODE_PRERELEASE "([0-9A-Za-z.-]*)"\)').Matches[0].Groups[1].Value
 $Version = if ($Pre) { "$NumVersion-$Pre" } else { $NumVersion }   # as tools/version.sh says it
 
 
@@ -28,18 +28,18 @@ $cfg = @("-S", $Root, "-B", $B, "-DRCODE_CHANNEL=$Channel", "-DRCODE_FETCH_WEBVI
 if ($Generator) { $cfg += @("-G", $Generator) }
 if (-not $Generator -or $Generator -like "Visual Studio*") { $cfg += @("-A", "x64") } else { $cfg += "-DCMAKE_BUILD_TYPE=Release" }
 Run "cmake" $cfg
-$targets = @("ycode")
-if ($BuildTests) { $targets += "ycode_unit" }
+$targets = @("rcode")
+if ($BuildTests) { $targets += "rcode_unit" }
 Run "cmake" (@("--build", $B, "--config", "Release", "--parallel", "--target") + $targets)
 $Identity = Join-Path $B "rcode-windows-identity.nsh"
 $Stem = (Select-String -Path $Identity -Pattern '^!define PRODUCT_STEM "([^"]+)"').Matches[0].Groups[1].Value
 if ("${Stem}:$Channel" -cnotin @("rcode-dev:dev", "rcode:release")) { throw "Unexpected staged product identity" }
 $Base = "$Stem-$Version-windows-x64"
 
-# ---- stage: exactly what the package holds (the ycode component of packaging\packaging.cmake) ----
+# ---- stage: exactly what the package holds (the rcode component of packaging\packaging.cmake) ----
 $Stage = Join-Path $B "stage"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-Run "cmake" @("--install", $B, "--config", "Release", "--component", "ycode", "--prefix", $Stage)
+Run "cmake" @("--install", $B, "--config", "Release", "--component", "rcode", "--prefix", $Stage)
 
 $Sign = $null
 if ($env:RCODE_SIGN_CERT) {

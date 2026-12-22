@@ -1,7 +1,7 @@
-/* The marks of the agents ycode drives and of the model makers its menus name (third_party/lobe-icons, MIT),
+/* The marks of the agents rcode drives and of the model makers its menus name (third_party/lobe-icons, MIT),
  * as polygons: brandicons_table.c is generated from the SVGs by tools/gen-brand-icons.py (do not edit it),
  * brandfill.c fills them into a coverage mask (no CUI there, so the unit tests use it), icons.c draws the mask
- * tinted, cached as a texture. They name the agent the person installed; ycode's own mark is not one of them. */
+ * tinted, cached as a texture. They name the agent the person installed; rcode's own mark is not one of them. */
 #ifndef YC_BRANDICONS_H
 #define YC_BRANDICONS_H
 #include <stdbool.h>

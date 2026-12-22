@@ -68,7 +68,7 @@ static ui_pref_def defs[PREF_COUNT] = {   /* 启动时根据测试环境和版�
     [PREF_NOTIFY] = { "chat.notifications", PREF_SWITCH, 1, 0, 1, NULL },   /* (F11: now "a turn finished") */
     [PREF_NOTIFY_FAILED] = { "chat.notifyFailed", PREF_SWITCH, 1, 0, 1, NULL },
     [PREF_NOTIFY_WAITING] = { "chat.notifyWaiting", PREF_SWITCH, 1, 0, 1, NULL },
-    [PREF_AGENT_TOOLS] = { "agents.ycodeTools", PREF_SWITCH, 1, 0, 1, NULL },   /* the core reads it when it starts an agent */
+    [PREF_AGENT_TOOLS] = { "agents.rcodeTools", PREF_SWITCH, 1, 0, 1, NULL },   /* the core reads it when it starts an agent */
     [PREF_NAMED_NO_ASK] = { "agents.namedNoAsk", PREF_SWITCH, 1, 0, 1, NULL },   /* the core reads it (J11) */
     [PREF_STARTED_AT_ONCE] = { "agents.startedAtOnce", PREF_NUMBER, 6, 1, 32, NULL },   /* the core reads it (G46) */
     [PREF_UNATTENDED_ASK] = { "agents.unattendedAsk", PREF_NUMBER, 30, 1, 1440, NULL },   /* the core reads it (J52) */
@@ -127,7 +127,7 @@ static void init(void) {
     static bool done;
     if (done) return;
     done = true;
-    if (getenv("YCODE_SELFTEST") || getenv("YCODE_BENCH")) {
+    if (getenv("RCODE_SELFTEST") || getenv("RCODE_BENCH")) {
         defs[PREF_TERM_PLACE].dflt = 0;   /* 终端面板验收场景 */
         defs[PREF_BOTS].dflt = 1;         /* and the bots' scenes for bots on (as the core's default there) */
     }
@@ -148,12 +148,12 @@ void ui_zoom_step(int d) {
 }
 
 /* the language the setting means: the system's for auto (English in a self test, so its text does
- * not depend on the machine; YCODE_LANG overrides) */
+ * not depend on the machine; RCODE_LANG overrides) */
 void ui_language_apply(void) {
     int v = S.value[PREF_LANGUAGE], locale = YC_TR_EN_US;
     if (ui_langs_base() >= 0) { yc_tr_set_locale(ui_langs_base()); return; }   /* a plugin's language: the built-in one under it */
     if (v > 0) locale = yc_tr_match(languages[v]);
-    else if (getenv("YCODE_LANG")) locale = yc_tr_match(getenv("YCODE_LANG"));
+    else if (getenv("RCODE_LANG")) locale = yc_tr_match(getenv("RCODE_LANG"));
     else if (!selftest_enabled()) {
         char tag[64];
         yc_os_language(tag, sizeof tag);
@@ -383,7 +383,7 @@ void ui_settings_frame(cui_ctx *ui) {
             for (int j = 0; j < t->nitems; j++) t->items[j].height = 0;
         }
     }
-    /* The theme as set: a self test keeps the one it starts with (YCODE_DARK) until a step sets one,
+    /* The theme as set: a self test keeps the one it starts with (RCODE_DARK) until a step sets one,
      * and the system's at start is what the window opened with already. */
     int theme = S.value[PREF_THEME];
     if (S.applied[PREF_THEME] != theme) {

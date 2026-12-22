@@ -19,8 +19,8 @@
 #include <string.h>
 #include <yyjson.h>
 
-#ifndef YCODE_VERSION_TEXT
-#define YCODE_VERSION_TEXT "0.0.0-dev"
+#ifndef RCODE_VERSION_TEXT
+#define RCODE_VERSION_TEXT "0.0.0-dev"
 #endif
 
 #define UPD_FIRST_MS (10 * 1000)
@@ -74,7 +74,7 @@ static void invalidate(void) { yc_res_invalidate((yc_rkey){ RK_UPDATE, 0, 0, NUL
 static void set_error(const char *id, const char *detail) {
     yc_replace(&U.error_id, id);
     yc_replace(&U.error, detail);
-    if (detail) fprintf(stderr, "ycode update: %s\n", detail);
+    if (detail) fprintf(stderr, "rcode update: %s\n", detail);
 }
 
 /* ---- how this copy is updated ---- */
@@ -107,7 +107,7 @@ static bool in_rollout(int rollout) {
     return (int)(v % 100) < rollout;
 }
 
-static char *user_agent(void) { return yc_printf("rcode/%s (%s)", YCODE_VERSION_TEXT, UPD_PLATFORM); }
+static char *user_agent(void) { return yc_printf("rcode/%s (%s)", RCODE_VERSION_TEXT, UPD_PLATFORM); }
 
 /* ---- RK_UPDATE ----
  * {state (idle, checking, latest, available, downloading, ready, failed), current, channel, how ("" this copy updates
@@ -118,7 +118,7 @@ char *yc_res_update_now(yc_rkey key, size_t *n, char **err) {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *o = yyjson_mut_obj(d);
     yyjson_mut_obj_add_str(d, o, "state", STATE_NAMES[U.state]);
-    yyjson_mut_obj_add_str(d, o, "current", YCODE_VERSION_TEXT);
+    yyjson_mut_obj_add_str(d, o, "current", RCODE_VERSION_TEXT);
     yyjson_mut_obj_add_strcpy(d, o, "channel", RCODE_FEED_CHANNEL);
     yyjson_mut_obj_add_strcpy(d, o, "how", how());
     yyjson_mut_obj_add_int(d, o, "checked_at", U.checked_at);
@@ -169,7 +169,7 @@ typedef struct {
 static char *get(const char *url, const char *ua, size_t max, size_t *n, char **why) {
     char t[16];
     yc_snprintf(t, sizeof t, "%d", UPD_GET_SECONDS);
-    const char *ca = getenv("YCODE_UPDATE_CACERT");   /* (tests: a local server's own certificate; the signature still decides) */
+    const char *ca = getenv("RCODE_UPDATE_CACERT");   /* (tests: a local server's own certificate; the signature still decides) */
     char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", t, "-A", (char *)ua, (char *)url,
                      ca && *ca ? "--cacert" : NULL, (char *)ca, NULL };
     char *out = NULL;
@@ -233,7 +233,7 @@ static void check_work(void *u) {
             continue;
         }
         j->ok = true;
-        j->newer = yc_version_cmp_text(j->m.version, YCODE_VERSION_TEXT) > 0;
+        j->newer = yc_version_cmp_text(j->m.version, RCODE_VERSION_TEXT) > 0;
     }
 }
 
@@ -257,7 +257,7 @@ static void check_after(void *u, bool ran) {
             bool skipped = false;
             char skip[YC_VERSION_MAX + 1];
             if (!asked && yc_setting_str("update.skip", skip, sizeof skip) && !strcmp(skip, j->m.version)) skipped = true;
-            if (j->m.min_from[0] && yc_version_cmp_text(YCODE_VERSION_TEXT, j->m.min_from) < 0 && j->m.has_file)
+            if (j->m.min_from[0] && yc_version_cmp_text(RCODE_VERSION_TEXT, j->m.min_from) < 0 && j->m.has_file)
                 strcpy(j->m.file.kind, "notify");   /* too far apart to go in one step: the download page */
             if (!skipped) {
                 U.m = j->m;
@@ -287,8 +287,8 @@ static void check_start(bool asked) {
     /* 无界面主机由配套组件管理。 */
     return;
 #endif
-    if (getenv("YCODE_SELFTEST")) {
-        if (!getenv("YCODE_SELFTEST_UPDATE")) return;
+    if (getenv("RCODE_SELFTEST")) {
+        if (!getenv("RCODE_SELFTEST_UPDATE")) return;
 #ifndef RCODE_RELEASE
         url=getenv("RCODE_DEV_UPDATE_URL");
         pub=getenv("RCODE_DEV_UPDATE_PUBKEY");
@@ -303,7 +303,7 @@ static void check_start(bool asked) {
     if (U.state==UPD_READY) return;
     if (U.checking || U.downloading) { if (asked) U.asked = true; return; }
     if (!asked && !yc_setting_bool("update.check", true)) return;
-    if (getenv("YCODE_UPDATE") && !strcmp(getenv("YCODE_UPDATE"), "off")) return;   /* switched off by whoever runs it */
+    if (getenv("RCODE_UPDATE") && !strcmp(getenv("RCODE_UPDATE"), "off")) return;   /* switched off by whoever runs it */
     check_job *j = calloc(1, sizeof *j);
     if (!j) abort();
     j->ua = user_agent();
@@ -363,7 +363,7 @@ static void dl_work(void *u) {
 #endif
     if (!yc_mkdirs(vdir)) { j->why = yc_printf("%s: cannot be made", vdir); j->why_id = YC_T("core-update-disk"); free(vdir); return; }
     bool zip = !strcmp(j->kind, "app-zip");
-    char *final = yc_printf("%s/%s", vdir, zip ? "ycode.zip" : "ycode-setup.exe"), *part = yc_printf("%s.part", final);
+    char *final = yc_printf("%s/%s", vdir, zip ? "rcode.zip" : "rcode-setup.exe"), *part = yc_printf("%s.part", final);
 #ifdef _WIN32
     if (!yc_windows_channel_path(final) || !yc_windows_channel_path(part)) {
         j->why_id=YC_T("core-update-disk"); free(part); free(final); free(vdir); return;
@@ -374,7 +374,7 @@ static void dl_work(void *u) {
     yc_snprintf(t, sizeof t, "%d", UPD_DOWNLOAD_SECONDS - 60);
     char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--max-time", t,
                      "--max-filesize", limit, "-A", j->ua, "-o", part, j->url,
-                     getenv("YCODE_UPDATE_CACERT") && *getenv("YCODE_UPDATE_CACERT") ? "--cacert" : NULL, getenv("YCODE_UPDATE_CACERT"), NULL };
+                     getenv("RCODE_UPDATE_CACERT") && *getenv("RCODE_UPDATE_CACERT") ? "--cacert" : NULL, getenv("RCODE_UPDATE_CACERT"), NULL };
     int rc = yc_run(NULL, argv, NULL, NULL, 0);
     if (rc != 0) { j->why = yc_printf("%s: curl %d", j->url, rc); j->why_id = YC_T("core-update-unreachable"); goto out; }
     if (!file_sha256(part, j->size, j->sha)) { j->why = yc_printf("%s: not the file the manifest names", j->url); j->why_id = YC_T("core-update-bad-download"); goto out; }
@@ -448,7 +448,7 @@ void yc_update_start(void) {
     U.installer_dir = yc_printf("%s/update", CORE.data_dir);
     uv_timer_init(&CORE.loop, &U.timer);
     uv_unref((uv_handle_t *)&U.timer);   /* it does not keep the core running */
-    const char *first = getenv("YCODE_UPDATE_FIRST_MS");   /* (tests: sooner) */
+    const char *first = getenv("RCODE_UPDATE_FIRST_MS");   /* (tests: sooner) */
     uv_timer_start(&U.timer, on_timer, first && *first ? (uint64_t)atoll(first) : UPD_FIRST_MS, 0);
 }
 
@@ -469,7 +469,7 @@ void yc_update_cmd(int op) {
 /* the core's last act (core.c, after its loop ended): a checked package put in place, unless the program on disk is no
  * longer the one that downloaded it (someone installed another meanwhile) */
 void yc_update_at_exit(void) {
-    if (U.state != UPD_READY || !U.package || getenv("YCODE_UPDATE_NO_APPLY")) return;
+    if (U.state != UPD_READY || !U.package || getenv("RCODE_UPDATE_NO_APPLY")) return;
 #ifdef _WIN32
     if (!yc_windows_installed() || !yc_windows_channel_path(U.package) ||
         !file_sha256(U.package,U.m.file.size,U.m.file.sha256)) {
@@ -480,9 +480,9 @@ void yc_update_at_exit(void) {
     char *now = yc_build_id_now();
     bool replaced = now && strcmp(now, yc_build_id());
     free(now);
-    if (replaced) { fprintf(stderr, "ycode update: the program changed meanwhile: %s not put in place\n", U.m.version); return; }
+    if (replaced) { fprintf(stderr, "rcode update: the program changed meanwhile: %s not put in place\n", U.m.version); return; }
     char *why = NULL;
-    if (!yc_selfupdate_launch(CORE.data_dir, U.package, U.relaunch, &why)) fprintf(stderr, "ycode update: %s\n", why ? why : "not started");
-    else fprintf(stderr, "ycode update: %s goes in place%s\n", U.m.version, U.relaunch ? ", then starts again" : "");
+    if (!yc_selfupdate_launch(CORE.data_dir, U.package, U.relaunch, &why)) fprintf(stderr, "rcode update: %s\n", why ? why : "not started");
+    else fprintf(stderr, "rcode update: %s goes in place%s\n", U.m.version, U.relaunch ? ", then starts again" : "");
     free(why);
 }

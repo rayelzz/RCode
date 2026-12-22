@@ -535,7 +535,7 @@ bool ed_suggest_key(cui_ctx *ui, int key, int mods) {   /* while the list shows:
 void ed_suggest_frame(cui_ctx *ui) {
     if (!same_doc()) { bool was = S.shown; reset(); if (was) hide(ui); }
     static int test_focus = -1;
-    if (test_focus < 0) test_focus = getenv("YCODE_SELFTEST_FOCUS") != NULL;
+    if (test_focus < 0) test_focus = getenv("RCODE_SELFTEST_FOCUS") != NULL;
     cui_vec2 m = cui_mouse_pos(ui);
     bool on_panel = S.shown && m.x >= S.panel.x && m.x < S.panel.x + S.panel.w && m.y >= S.panel.y && m.y < S.panel.y + S.panel.h;
     bool focused = D.focused || test_focus || on_panel;

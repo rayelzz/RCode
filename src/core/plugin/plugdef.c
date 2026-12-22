@@ -1,5 +1,6 @@
 /* plugdef.h: a plugin's description and the marketplace's index, read strictly: anything out of shape is refused whole
  * (a description) or left out (an entry of the index), never guessed at. */
+#include "core/mcp/names.h"
 #include "core/plugin/plugdef.h"
 #include "proto/msg.h"
 #include <stdio.h>
@@ -166,7 +167,7 @@ static bool servers(yyjson_val *list, yc_plug *out, yyjson_mut_doc *d, yyjson_mu
         free(text);
         if (!ok) return false;
         out->nmcp++;
-        if (!strcmp(s->name, "ycode") || !strcmp(s->name, "rcode")) return false;   /* RCode's own service's */
+        if (yc_mcp_builtin_name(s->name)) return false;   /* RCode's own service's */
         s->enabled = true;
         s->from_claude = false;
         if (s->transport == YC_MCP_HTTP && !server_url_ok(s->url)) return false;

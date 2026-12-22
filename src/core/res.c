@@ -148,7 +148,7 @@ static yc_hist first_answer;   /* V3: a subscription (new, or fresh) to its answ
 #define TRACE_FIRST 0.2
 static int trace = -1, trace_left = YC_TRACE_LINES;
 
-/* the subscribers waiting were answered: how long it took, and said when slow (YCODE_TRACE_RES) */
+/* the subscribers waiting were answered: how long it took, and said when slow (RCODE_TRACE_RES) */
 static void answered(entry *e, const char *how) {
     if (!e->asked_at) return;
     double took = yc_now() - e->asked_at;
@@ -312,7 +312,7 @@ static void retry_later(entry *e) {
 
 /* the data is in: RES_SAME when it is what the subscriber holds, else the data (a new version when it
  * changed; the same version again for a subscriber that does not hold it, its copy dropped) */
-/* Each subscriber on its own (research/ycode-core拆分设计.html 6.1): one that holds this version gets RES_SAME if it
+/* Each subscriber on its own (research/rcode-core拆分设计.html 6.1): one that holds this version gets RES_SAME if it
  * waits for an answer (else nothing), the others the data, in one message to all of them (encoded once). */
 /* hash: the blob's (hash_of), 0 not yet (computed here: in-memory data, small) */
 static void publish(entry *e, char *blob, size_t n, char *err, uint64_t hash, char *copy) {
@@ -604,7 +604,7 @@ void yc_res_sub(int client, yc_rkey key, int prio, uint64_t have, bool fresh) {
     if (key.kind == RK_ITEMS) { e->asked_at = 0; yc_items_sub(key.id, have, client); return; }   /* (state.c answers it: the UI times it) */
     /* V6: a kept result. It stands, without computing, when nothing can have changed it unseen: watched all along (still
      * subscribed by another, or lingering), not dirty, not failed, a kind that has a watch (a branch list, a log: changed
-     * by git outside ycode unseen), and on Linux only the kinds whose own folder is watched (no recursive watch there) */
+     * by git outside rcode unseen), and on Linux only the kinds whose own folder is watched (no recursive watch there) */
     if (e->kept && e->ver && !fresh) {
         bool watched = was || lingered || (e->clients & ~bit);
         bool trusted = watched && !e->dirty && !e->failed && !e->busy && p->watch != WATCH_NONE && p->watch != WATCH_SKILLS &&

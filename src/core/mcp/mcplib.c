@@ -1,4 +1,4 @@
-/* mcplib.h: ycode's MCP library and Claude's own servers, read and written. Values longer than YC_MCP_VALUE_MAX,
+/* mcplib.h: rcode's MCP library and Claude's own servers, read and written. Values longer than YC_MCP_VALUE_MAX,
  * embedded NULs, names that are not a key's: refused, not cut. */
 #include "core/mcp/mcplib.h"
 #include "base/util.h"
@@ -35,7 +35,7 @@ static bool str_ok(yyjson_val *v) {
     return yyjson_is_str(v) && yyjson_get_len(v) <= YC_MCP_VALUE_MAX && !memchr(yyjson_get_str(v), 0, yyjson_get_len(v));
 }
 
-/* a server from an object of either shape (ycode's, Claude's): false and *why when it breaks a rule */
+/* a server from an object of either shape (rcode's, Claude's): false and *why when it breaks a rule */
 static bool server_of(yyjson_val *o, const char *name, yc_mcp_server *s, const char **why) {
     memset(s, 0, sizeof *s);
     if (!yc_mcp_name_ok(name)) { *why = "core-mcp-bad-name"; return false; }

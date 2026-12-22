@@ -1,5 +1,5 @@
-/* YCODE_SELFTEST=<project dir> drives a real agent conversation through the UI
- * and writes screenshots to YCODE_SHOT_DIR, then quits. Use with RCODE_DATA_DIR. */
+/* RCODE_SELFTEST=<project dir> drives a real agent conversation through the UI
+ * and writes screenshots to RCODE_SHOT_DIR, then quits. Use with RCODE_DATA_DIR. */
 #ifndef YC_SELFTEST_H
 #define YC_SELFTEST_H
 #include <cui/cui.h>
@@ -16,5 +16,5 @@ int ui_test_conversation_fork(cui_ctx *ui, const char *scenario);
 void selftest_after(cui_ctx *ui, cui_app *app);   /* after the frame is presented */
 void selftest_raised(const char *args);            /* main.c: EV_RAISE came (a second launch), with its arguments */
 char *selftest_pick_allow(const char *options_json);   /* a permission request's option that allows once (malloc'd) */
-void selftest_shot(const char *name);              /* a screenshot after this frame, to YCODE_SHOT_DIR/<name>.png */
+void selftest_shot(const char *name);              /* a screenshot after this frame, to RCODE_SHOT_DIR/<name>.png */
 #endif

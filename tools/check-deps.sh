@@ -43,7 +43,7 @@ while IFS= read -r hit; do
     case $hit in src/ui/*|src/toolbox/*) ;; *) echo "check-deps: $hit: CUI is for src/ui and src/toolbox only"; status=1 ;; esac
 done < <(grep -rn '#include <cui/' src)
 
-# the tray (ui/tray/, run in the resident process `ycode --core` beside the core: batch 11): base, proto, os and ui/lang;
+# the tray (ui/tray/, run in the resident process `rcode --core` beside the core: batch 11): base, proto, os and ui/lang;
 # never CUI or the window's code (docs/design/product/tray-resident.md)
 while IFS= read -r hit; do
     case $hit in
@@ -56,7 +56,7 @@ done < <(grep -rn '#include ["<]' src/ui/tray | grep -v '#include <[a-z]*\.h>\|#
 R1_EXCEPTIONS=(
     src/ui/look/fonts.c      # the system's font files, not the project's
     src/ui/look/fontlist.c   # the system's and the user's font folders, scanned for the font settings: not the project's
-    src/ui/tray/tray.c       # the self test's menu file and its click file (YCODE_TRAY_TEST), in the data folder's place
+    src/ui/tray/tray.c       # the self test's menu file and its click file (RCODE_TRAY_TEST), in the data folder's place
     src/ui/link_socket.c     # the core process's token in the data folder (run/core.token): the link's own, not the project's
     src/ui/editor/park.c     # files over 1 MB, read or mapped by the editor (remote: a range resource, design 18.2)
     src/ui/test/selftest.c   # self tests

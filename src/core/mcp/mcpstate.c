@@ -1,10 +1,11 @@
-/* ycode's MCP library in the core (batch 8 step 5, docs/design/roles/mcp.md J40, J41, J44, J46): <data dir>/mcp.json
+/* rcode's MCP library in the core (batch 8 step 5, docs/design/roles/mcp.md J40, J41, J44, J46): <data dir>/mcp.json
  * read at start (a hand-broken one keeps the last good library, said), written on the IO lane (0600, a temporary
  * file renamed). CMD_MCP: SET (blob a server's JSON; a value "•••" keeps the stored one: the window never has the
  * secrets), DELETE, ENABLE, IMPORT (one of Claude's own, from its file, on the IO lane). RK_MCP: the library with its
  * values masked (made on the loop: small), Claude's own servers of each profile and the repository's .mcp.json (read on
  * the IO lane, a file at most MCP_CLAUDE_READ). Given to sessions: Claude a --mcp-config file of its own (0600), ACP
  * session/new's mcpServers; a role's whitelist (J44), at most YC_MCP_INJECT_MAX, ${VAR} from the login shell. */
+#include "core/mcp/names.h"
 #include "core/core_internal.h"
 #include "core/mcp/mcplib.h"
 #include "core/plugin/plugins.h"
@@ -30,7 +31,7 @@ void yc_mcp_test(const yc_mcp_server *srv);   /* mcptest.c */
  * mcpServer/startupStatus/updated): at most SEEN_MAX, the oldest replaced; RK_MCP again at most every SEEN_WAIT ms */
 #define SEEN_MAX 64
 #define SEEN_WAIT 300
-typedef struct { char name[64], status[64], error[200]; int64_t thread, at; } seen_t;   /* thread 0: ycode's own test (mcptest.c) */
+typedef struct { char name[64], status[64], error[200]; int64_t thread, at; } seen_t;   /* thread 0: rcode's own test (mcptest.c) */
 static seen_t seen[SEEN_MAX];
 static int nseen;
 static uv_timer_t seen_timer;
@@ -47,7 +48,7 @@ void yc_ev_mcp_status(yc_thread *t, const char *name, const char *status, const 
 }
 
 void yc_mcp_seen_set(const char *name, const char *status, const char *error, int64_t thread) {
-    if (!name || !*name || !status || !strcmp(name, "ycode") || strlen(name) >= sizeof seen[0].name) return;
+    if (!name || !*name || !status || yc_mcp_builtin_name(name) || strlen(name) >= sizeof seen[0].name) return;
     int at = -1, oldest = 0;
     for (int i = 0; i < nseen; i++) {
         if (!strcmp(seen[i].name, name)) { at = i; break; }
@@ -237,7 +238,7 @@ void yc_mcp_command(int op, const char *s1, const char *s2, const char *s3, int 
     }
 }
 
-/* ---- J43: a CLI's own servers off in ycode's sessions (CMD_MCP YC_MCP_OWN: s1 "claude" or "codex", s2 its name,
+/* ---- J43: a CLI's own servers off in rcode's sessions (CMD_MCP YC_MCP_OWN: s1 "claude" or "codex", s2 its name,
  * i2 1 on). Kept in mcp.json; the CLI's files are not written. Claude: its own servers as its .claude.json has them
  * (user scope and the project's), read on the IO lane into OWNC (per file and project, at start, after a change and
  * before Claude sessions); a session with any of them off gets --strict-mcp-config and the rest written into its
@@ -506,7 +507,7 @@ char *yc_res_mcp(const char *root, yc_rkey key, const char *extra, size_t *n, ch
             put_server(d, is_claude ? claude : repo, &all[i], t2 + 1);
             yyjson_mut_val *last = yyjson_mut_arr_get_last(is_claude ? claude : repo);
             yyjson_mut_obj_add_strcpy(d, last, "file", t1 + 1);
-            if (in_library(yyjson_mut_obj_get(o, "library"), &all[i])) yyjson_mut_obj_add_bool(d, last, "in_ycode", true);   /* J40 */
+            if (in_library(yyjson_mut_obj_get(o, "library"), &all[i])) yyjson_mut_obj_add_bool(d, last, "in_rcode", true);   /* J40 */
             if (is_claude) {   /* J43 */
                 char key[YC_MCP_NAME_MAX + 3];
                 yc_snprintf(key, sizeof key, "\x1f%s\x1f", all[i].name);
@@ -591,7 +592,7 @@ static void put_map_expanded(yyjson_mut_doc *d, yyjson_mut_val *o, const char *k
     yyjson_mut_obj_add_val(d, o, key, m);
 }
 
-/* Claude: a --mcp-config file of this session's library servers (0600, beside ycode's own), NULL none. *strict:
+/* Claude: a --mcp-config file of this session's library servers (0600, beside rcode's own), NULL none. *strict:
  * --strict-mcp-config wanted (a role with only its own servers, J44; one of Claude's own turned off, J43): Claude's
  * own that stay (not off, the role's list has them) written in too, as its .claude.json has them */
 char *yc_mcp_lib_claude_config(const yc_thread *t, bool *strict) {
@@ -615,7 +616,7 @@ char *yc_mcp_lib_claude_config(const yc_thread *t, bool *strict) {
     yyjson_mut_obj_add_val(d, root, "mcpServers", servers);
     for (int i = 0; own && *strict && i < own->n; i++) {   /* Claude's own that stay: as its file has them (it expands ${VAR} itself) */
         const yc_mcp_server *s = &own->s[i];
-        if (!strcmp(s->name, "rcode") || yc_mcp_own_off(YC_MCP_CLI_CLAUDE, s->name) || (yc_role_mcp_only(t) && !yc_role_mcp_listed(t, s->name))) continue;
+        if (yc_mcp_builtin_name(s->name) || yc_mcp_own_off(YC_MCP_CLI_CLAUDE, s->name) || (yc_role_mcp_only(t) && !yc_role_mcp_listed(t, s->name))) continue;
         bool dup = false;
         for (int x = 0; x < k && !dup; x++) dup = !strcmp(g[x]->name, s->name);
         if (dup) continue;
@@ -639,7 +640,7 @@ char *yc_mcp_lib_claude_config(const yc_thread *t, bool *strict) {
         yyjson_mut_obj_add(servers, yyjson_mut_strcpy(d, s->name), o);
     }
     for (int i = 0; i < k; i++) {
-        if (!strcmp(g[i]->name, "rcode")) continue;   /* Claude SDK 内置页面服务 */
+        if (yc_mcp_builtin_name(g[i]->name)) continue;
         yyjson_mut_val *o = yyjson_mut_obj(d);
         if (g[i]->transport == YC_MCP_HTTP) {
             yyjson_mut_obj_add_str(d, o, "type", "http");
@@ -664,7 +665,7 @@ char *yc_mcp_lib_claude_config(const yc_thread *t, bool *strict) {
     yc_mkdirs(dir);
     char *path = yc_printf("%s/lib-%lld.json", dir, (long long)t->id), *tmp = yc_printf("%s.tmp", path);
     free(dir);
-    FILE *f = text ? fopen(tmp, "wb") : NULL;   /* (small, beside ycode's own config, written the same way) */
+    FILE *f = text ? fopen(tmp, "wb") : NULL;   /* (small, beside rcode's own config, written the same way) */
     bool ok = f != NULL;
     if (f) {
 #ifndef _WIN32
@@ -687,7 +688,7 @@ void yc_mcp_lib_acp(const yc_thread *t, void *doc, void *servers, bool http) {
     int k = given(t, g, false);
     for (int i = 0; i < k; i++) {
         if (g[i]->transport == YC_MCP_HTTP && !http) continue;
-        if (http && !strcmp(g[i]->name, "ycode")) continue;   /* 避免覆盖会话内置服务 */
+        if (http && yc_mcp_builtin_name(g[i]->name)) continue;   /* 避免覆盖会话内置服务 */
         yyjson_mut_val *o = yyjson_mut_obj(d), *list = yyjson_mut_arr(d);
         yyjson_mut_obj_add_strcpy(d, o, "name", g[i]->name);
         char *const *items = g[i]->transport == YC_MCP_HTTP ? g[i]->headers : g[i]->env;

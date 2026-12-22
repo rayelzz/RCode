@@ -1,4 +1,4 @@
-/* A repository's pull requests and issues, by the person's own gh (its login; ycode holds no token): RK_FORGE's lists,
+/* A repository's pull requests and issues, by the person's own gh (its login; rcode holds no token): RK_FORGE's lists,
  * one page and a patch read on the network's lane, and CMD_FORGE's comment and merge. What gh prints becomes the
  * client's records in forgeparse.c.
  *

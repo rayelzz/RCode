@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A stand-in for a provider's API, for the provider test: GET /v1/models lists two models when the key is
-"test-key" (as Bearer or x-api-key), 401 otherwise; anything else 404 (so ycode's guesses at where the list is
+"test-key" (as Bearer or x-api-key), 401 otherwise; anything else 404 (so rcode's guesses at where the list is
 are tried in turn). Listens on 127.0.0.1, its port written to argv[1].
 
 Batch 13 (the quota test, QUOTA): the providers' quota APIs (docs/design/product/usage.md Q8), by the key:
@@ -16,7 +16,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if path == "/api/user/self":   # new-api's user: its access token and id, not the key
             ok = self.headers.get("Authorization", "") == "Bearer user-token" and self.headers.get("New-Api-User", "") == "7"
             return (200, {"success": True, "data": {"quota": 10000000, "used_quota": 2500000}}) if ok else (401, {"message": "no user"})
-        if path == "/" and "Action=" in self.path:   # Volcengine's control plane (YCODE_TEST_VOLC_URL): signed with the AK/SK
+        if path == "/" and "Action=" in self.path:   # Volcengine's control plane (RCODE_TEST_VOLC_URL): signed with the AK/SK
             auth = self.headers.get("Authorization", "")
             if not (auth.startswith("HMAC-SHA256 Credential=TESTAK/") and "SignedHeaders=content-type;host;x-content-sha256;x-date" in auth
                     and "Signature=" in auth and self.headers.get("X-Date")):

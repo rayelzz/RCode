@@ -1,4 +1,4 @@
-/* "Test connection" for a library server (batch 8 step 5, docs/agents-mcp.md): ycode as an MCP client, once. stdio:
+/* "Test connection" for a library server (batch 8 step 5, docs/agents-mcp.md): rcode as an MCP client, once. stdio:
  * the server started (its command as a session would get it: ${VAR} expanded, an npm .cmd read on Windows), initialize,
  * notifications/initialized, tools/list, each answer owed within MCP_TEST_SECONDS, then ended. HTTP: the same three
  * posts through curl on the NET lane (headers from a 0600 file: a token never in a command line), the answers read by
@@ -38,7 +38,7 @@ static yyjson_mut_doc *init_params(yyjson_mut_val **params) {
     yyjson_mut_val *p = yyjson_mut_obj(d), *ci = yyjson_mut_obj(d);
     yyjson_mut_obj_add_str(d, p, "protocolVersion", "2025-06-18");
     yyjson_mut_obj_add_val(d, p, "capabilities", yyjson_mut_obj(d));
-    yyjson_mut_obj_add_str(d, ci, "name", "ycode");
+    yyjson_mut_obj_add_str(d, ci, "name", "rcode");
     yyjson_mut_obj_add_str(d, ci, "version", "0");
     yyjson_mut_obj_add_val(d, p, "clientInfo", ci);
     *params = p;
@@ -163,7 +163,7 @@ static void http_work(void *u) {
     http_test *h = u;
     char *out = NULL;
     int rc = post(h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
-                     "\"clientInfo\":{\"name\":\"ycode\",\"version\":\"0\"}}}", NULL, &out);
+                     "\"clientInfo\":{\"name\":\"rcode\",\"version\":\"0\"}}}", NULL, &out);
     char session[256] = "";
     int tools = -1, got = -1;
     if (rc == 0 && out && http_status_why(out, h->why, sizeof h->why)) got = -1;

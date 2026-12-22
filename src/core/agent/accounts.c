@@ -1,10 +1,10 @@
-/* Accounts and providers added from the settings window (research/ycode-多账号与多供应商设计.html 2, 3): a profile of Claude Code
+/* Accounts and providers added from the settings window (research/rcode-多账号与多供应商设计.html 2, 3): a profile of Claude Code
  * or Codex with a config folder of its own, written into <data dir>/agents.json. The person logs in there themselves
- * (the window shows the command); ycode makes the folder and links its sessions folder to the one of the agent it is
+ * (the window shows the command); rcode makes the folder and links its sessions folder to the one of the agent it is
  * added from (the CLI's default, for the CLI itself), so a thread switched between accounts goes on in the same session (t3code's Codex "shadow home", for Claude the same).
  * Removing takes the entry out of agents.json and leaves the folder (its login is the person's).
  *
- * A provider (research/ycode-多账号与多供应商设计.html 7) is an entry the window writes whole: its API's URL, its key, its
+ * A provider (research/rcode-多账号与多供应商设计.html 7) is an entry the window writes whole: its API's URL, its key, its
  * models picked from the list the API gave. The key is kept in agents.json as written (the usual way of such apps: the
  * file is the person's, 0600); a change that leaves the key empty keeps the one there was.
  *

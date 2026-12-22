@@ -24,8 +24,8 @@
 #include <uv.h>
 #include <yyjson.h>
 
-#ifndef YCODE_VERSION_TEXT
-#define YCODE_VERSION_TEXT "0.0.0-dev"
+#ifndef RCODE_VERSION_TEXT
+#define RCODE_VERSION_TEXT "0.0.0-dev"
 #endif
 #ifdef __APPLE__
 #define CURL "/usr/bin/curl"
@@ -243,7 +243,7 @@ static bool fetch(job *j) {
         yc_snprintf(size, sizeof size, "%lld", (long long)j->size);
         const char *ca = yc_market_ca();
         char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--max-time", "120",
-                         "--max-filesize", size, "-A", "rcode/" YCODE_VERSION_TEXT, "-o", zip, j->where, ca ? "--cacert" : NULL, (char *)ca, NULL };
+                         "--max-filesize", size, "-A", "rcode/" RCODE_VERSION_TEXT, "-o", zip, j->where, ca ? "--cacert" : NULL, (char *)ca, NULL };
         if (yc_run(NULL, argv, NULL, NULL, 0) != 0) j->err = yc_strdup(YC_T("core-plugin-unreachable"));
         else if (!sha_ok(zip, j->size, j->sha256)) j->err = yc_strdup(YC_T("core-plugin-not-signed"));
         else if (!unzip(zip, out)) j->err = yc_strdup(YC_T("core-plugin-bad-zip"));
@@ -269,7 +269,7 @@ static bool fetch(job *j) {
 
 static bool new_enough(const char *needs) {   /* (a build between versions counts as the one it leads to) */
     char mine[YC_VERSION_MAX + 1];
-    yc_snprintf(mine, sizeof mine, "%.*s", (int)strcspn(YCODE_VERSION_TEXT, "-+"), YCODE_VERSION_TEXT);
+    yc_snprintf(mine, sizeof mine, "%.*s", (int)strcspn(RCODE_VERSION_TEXT, "-+"), RCODE_VERSION_TEXT);
     return !needs[0] || yc_version_cmp_text(mine, needs) >= 0;
 }
 
@@ -418,7 +418,7 @@ static void get_after(void *u, bool ran) {
     else if (j->update && old && yc_version_cmp_text(j->def.version, old->def.version) <= 0) { said = YC_T("core-plugin-latest"); tone = 0; }
     if (said) {
         if (!j->on_its_own) yc_toast(said, tone);
-        else fprintf(stderr, "ycode plugins: %s: %s\n", subject(j), said[0] == '\x01' ? said + 1 : said);
+        else fprintf(stderr, "rcode plugins: %s: %s\n", subject(j), said[0] == '\x01' ? said + 1 : said);
         if (j->id) yc_moved_failed(j->id);
         yc_plugin_rm_later(j->tmp);
         j->tmp = NULL;

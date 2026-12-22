@@ -249,7 +249,7 @@ static void main_content(cui_ctx *ui) {
     else if (tab && tab->kind == TAB_PANEL) ui_panel_tab(ui);
 }
 
-/* The link to a core process down or stuck (research/ycode-core拆分设计.html 11, 14): a strip at the top of the window,
+/* The link to a core process down or stuck (research/rcode-core拆分设计.html 11, 14): a strip at the top of the window,
  * over the page and taking no input; what is shown stays (it is not emptied, no skeletons): the data is old meanwhile.
  * Ending a core that does not answer is in the command palette. */
 typedef struct { char text[200]; bool error; } banner_paint;

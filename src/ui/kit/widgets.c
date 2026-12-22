@@ -1,4 +1,4 @@
-/* The kit's widgets (kit.h): CUI's widgets in ycode's look, so views never pick sizes or colors of
+/* The kit's widgets (kit.h): CUI's widgets in rcode's look, so views never pick sizes or colors of
  * their own. Text in the theme's tones at 13 and 12; menus in the menu look (look.c); Winc's check
  * box (crates/winc-app/src/icons/search.rs checkbox, view/git/commit.rs the amend row, Apache-2.0). */
 #include "ui/kit/kit.h"

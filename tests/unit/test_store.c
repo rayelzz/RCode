@@ -69,7 +69,7 @@ static void fts_hit(void *u, int64_t thread, int seq, const char *text) { (void)
 
 void test_store(void) {
     char path[1100], dir[1024];
-    if (!unit_tmpdir(dir, sizeof dir, "ycode-unit-store")) { CHECK(false); return; }
+    if (!unit_tmpdir(dir, sizeof dir, "rcode-unit-store")) { CHECK(false); return; }
     snprintf(path, sizeof path, "%s/state.db", dir);
     remove(path);
     /* a database at schema 10: what 11 and later add taken away, two threads in one worktree, one in another, one in none.
@@ -88,8 +88,8 @@ void test_store(void) {
               "DROP TABLE translations; DROP TABLE forks; DROP TABLE reply_points;"   /* 34, 35 */
               "PRAGMA user_version = 10;"
               "INSERT INTO projects(id, name, path) VALUES(1, 'p', '/p');"
-              "INSERT INTO threads(id, project_id, title, branch, worktree, created) VALUES(1, 1, 'a', 'ycode/thread-1', '/w/one', 1),"
-              " (2, 1, 'b', 'ycode/thread-1', '/w/one', 2), (3, 1, 'c', 'ycode/thread-3', '/w/three', 3), (4, 1, 'd', 'main', NULL, 4);"
+              "INSERT INTO threads(id, project_id, title, branch, worktree, created) VALUES(1, 1, 'a', 'rcode/thread-1', '/w/one', 1),"
+              " (2, 1, 'b', 'rcode/thread-1', '/w/one', 2), (3, 1, 'c', 'rcode/thread-3', '/w/three', 3), (4, 1, 'd', 'main', NULL, 4);"
               "UPDATE threads SET want_config = '{\"mode\":\"untrusted\"}' WHERE id = 3;"
               "INSERT INTO items(thread_id, seq, kind, text) VALUES(4, 1, 1, 'an old message about the worktrees'), (4, 2, 2, '修复登录页面的跳转问题'),"
               " (4, 3, 4, 'edit');");   /* F3: items of before the search: found once backfilled */
@@ -144,20 +144,25 @@ void test_store(void) {
     CHECK(yc_store_wt_get(one, &r) && r.path && !strcmp(r.path, "/w/one") && r.managed && r.state == YC_WT_READY && r.project == 1);
     yc_wt_row_free(&r);
     /* a new one: being made, then ready with its start; the same path again is the same row */
-    int64_t n = yc_store_wt_add(1, "/w/new", "ycode/t9", YC_WT_PREPARING);
+    int64_t n = yc_store_wt_add(1, "/w/new", "rcode/t9", YC_WT_PREPARING);
     CHECK(n > 0 && n != one && n != three);
     int64_t ids[4];
     CHECK(yc_store_wt_in_state(YC_WT_PREPARING, ids, 4) == 1 && ids[0] == n);
     yc_store_wt_set(n, YC_WT_READY, 0, "main", "0123456789012345678901234567890123456789");
     CHECK(yc_store_wt_get(n, &r) && r.state == YC_WT_READY && r.base_oid && !strcmp(r.base_ref, "main"));
     yc_wt_row_free(&r);
-    CHECK(yc_store_wt_add(1, "/w/new", "ycode/t9", YC_WT_PREPARING) == n);
+    CHECK(yc_store_wt_add(1, "/w/new", "rcode/t9", YC_WT_PREPARING) == n);
     CHECK(yc_store_wt_in_state(YC_WT_PREPARING, ids, 4) == 1);
     /* a thread's id is never given again, a deleted last one's included (its worktree's folder is named by it) */
     int64_t a = yc_store_add_thread(1, "x", "mock");
     yc_store_delete_thread(a);
     int64_t b = yc_store_add_thread(1, "y", "mock");
     CHECK(a > 4 && b == a + 1);
+    yc_store_put_checkpoint(b, 0, "refs/ycode/abc/checkpoints/6/0");
+    yc_store_put_checkpoint(b, 1, "refs/rcode/abc/checkpoints/6/1");
+    CHECK(yc_store_legacy_checkpoint(b, 0) && !yc_store_legacy_checkpoint(b, 1));
+    yc_store_put_checkpoint(b, 0, "refs/rcode/abc/checkpoints/6/0");
+    CHECK(!yc_store_legacy_checkpoint(b, 0));
     {   /* 重载时只有末条正常结束的回复算完成，后续未写完的回复不能沿用上轮结果。 */
         int64_t completed = 0;
         yc_store_put_item(&(yc_item_row){ .thread = b, .seq = 1, .kind = IT_TEXT, .status = YC_REPLY_FINAL, .text = "ok" });
@@ -183,16 +188,16 @@ void test_store(void) {
         CHECK(!there);
     }
     {   /* a project's id is never given again either: the last one removed (the purge takes its row) leaves its id behind */
-        int64_t p1 = yc_store_add_project("gone", "/tmp/ycode-unit-gone-project");
+        int64_t p1 = yc_store_add_project("gone", "/tmp/rcode-unit-gone-project");
         yc_store_delete_project(p1);
         int steps = 0;
         while (yc_store_purge_step() && steps < 100) steps++;
-        int64_t p2 = yc_store_add_project("next", "/tmp/ycode-unit-next-project");
+        int64_t p2 = yc_store_add_project("next", "/tmp/rcode-unit-next-project");
         CHECK(p1 > 0 && p2 == p1 + 1);
     }
     {   /* 12-10: a project removed from the list keeps its threads: not loaded while set aside, nor purged; its folder added
          * again brings it back with them (loaded alone, too). Deleted (a bot's): its threads with it */
-        int64_t pa = yc_store_add_project("aside", "/tmp/ycode-unit-aside");
+        int64_t pa = yc_store_add_project("aside", "/tmp/rcode-unit-aside");
         int64_t ta = yc_store_add_thread(pa, "kept", "mock");
         yc_store_add_thread(pa, "kept too", "mock");
         aside_project = pa;
@@ -201,8 +206,8 @@ void test_store(void) {
         aside_threads = 0;
         yc_store_load(&(yc_store_load_cb){ on_project_none, on_thread_aside }, NULL);
         CHECK(aside_threads == 0);
-        CHECK(yc_store_take_back_project("/tmp/ycode-unit-nothing") == 0);
-        CHECK(yc_store_take_back_project("/tmp/ycode-unit-aside") == pa);
+        CHECK(yc_store_take_back_project("/tmp/rcode-unit-nothing") == 0);
+        CHECK(yc_store_take_back_project("/tmp/rcode-unit-aside") == pa);
         aside_threads = 0;
         yc_store_load_project(pa, &(yc_store_load_cb){ on_project_none, on_thread_aside }, NULL);
         CHECK(aside_threads == 2);
@@ -211,7 +216,7 @@ void test_store(void) {
         aside_threads = 0;
         yc_store_load(&(yc_store_load_cb){ on_project_none, on_thread_aside }, NULL);
         CHECK(aside_threads == 0 && ta > 0);
-        CHECK(yc_store_take_back_project("/tmp/ycode-unit-aside") == 0);   /* (purged with its threads) */
+        CHECK(yc_store_take_back_project("/tmp/rcode-unit-aside") == 0);   /* (purged with its threads) */
     }
     /* F3: the search. The old items once backfilled (not before), any script; a new one at once; one written over: its new
      * words, not its old; a query under 3 characters finds nothing; a tool's text is not searched */
@@ -238,7 +243,7 @@ void test_store(void) {
     CHECK(yc_store_search("wo", 0, 0, 10, fts_hit, NULL) && fts_n == 0);
     CHECK(yc_store_search("say \"quoted\" OR x", 0, 0, 10, fts_hit, NULL));   /* quotes and words of FTS's own: a phrase still */
     {   /* 工作台先按项目查，再取前几条。短词不受三元索引限制，工具内容仍排除。 */
-        int64_t project = yc_store_add_project("scope", "/tmp/ycode-unit-search-scope");
+        int64_t project = yc_store_add_project("scope", "/tmp/rcode-unit-search-scope");
         int64_t thread = yc_store_add_thread(project, "search", "mock");
         yc_item_row other = { thread, 1, 1, 0, 0, "worktrees worktrees worktrees 登录", NULL, NULL, NULL, false };
         yc_store_put_item(&other);
@@ -253,9 +258,9 @@ void test_store(void) {
         yc_store_set_aside_project(project);
         CHECK(yc_store_search("登录", 0, project, 10, fts_hit, NULL) && fts_n == 0);
     }
-    {   /* worktree step 6: the auto clean's candidates: ready, made by ycode, not kept, idle before the time asked */
-        int64_t idle = yc_store_wt_add(1, "/w/idle", "ycode/idle", YC_WT_READY);
-        int64_t kept = yc_store_wt_add(1, "/w/kept", "ycode/kept", YC_WT_READY);
+    {   /* worktree step 6: the auto clean's candidates: ready, made by rcode, not kept, idle before the time asked */
+        int64_t idle = yc_store_wt_add(1, "/w/idle", "rcode/idle", YC_WT_READY);
+        int64_t kept = yc_store_wt_add(1, "/w/kept", "rcode/kept", YC_WT_READY);
         yc_store_wt_set_keep(kept, true);
         int64_t got[16];
         int k = yc_store_wt_idle((int64_t)time(NULL) + 10, got, 16);

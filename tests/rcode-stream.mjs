@@ -53,7 +53,7 @@ server.on("stream",(s,h)=>{
     })
 })
 server.listen(0,"127.0.0.1",()=>{
-    const child=spawn(process.argv[2],[String(server.address().port)],{stdio:"inherit",env:{...process.env,YCODE_SELFTEST:"stream"}})
+    const child=spawn(process.argv[2],[String(server.address().port)],{stdio:"inherit",env:{...process.env,RCODE_SELFTEST:"stream"}})
     const timer=setTimeout(()=>child.kill(),10000)
     child.on("exit",code=>{
         clearTimeout(timer)

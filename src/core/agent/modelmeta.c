@@ -2,16 +2,16 @@
  * its models, for each model whether it reasons and how its thinking is set (reasoning_options: levels, a toggle or
  * a token budget) and its token limits (limit.context / input / output).
  *
- * ycode asks it only for what the agent does not say. A third-party model is not in Codex's or Claude Code's own
+ * rcode asks it only for what the agent does not say. A third-party model is not in Codex's or Claude Code's own
  * list: codex 0.172's model/list answers with OpenAI's eleven models whatever model_provider is (checked
  * 2026-12-04), thread/start takes any model id but reports reasoningEffort null and warns that it uses fallback
  * metadata, so neither the thinking levels nor the context window of such a model are known to it. What the agent
- * reports is still what ycode shows; this is the next source, and the hardcoded guesses (272000, 200000) the last.
+ * reports is still what rcode shows; this is the next source, and the hardcoded guesses (272000, 200000) the last.
  *
  * This file is pure: the table, the lookups, the catalog and the cache's files (the unit tests and fuzz_modelmeta
  * call them alone). The table in use, the fetch and the options built from it are modelmeta_state.c's. The parsed
  * table is bounded: past YC_META_PROVIDERS_MAX / YC_META_MODELS_MAX the rest is left out and counted (dropped_*),
- * and only the fields ycode uses are kept. */
+ * and only the fields rcode uses are kept. */
 #include "core/core_internal.h"
 #include "core/agent/modelmeta.h"
 #include "os/memzone.h"
@@ -87,7 +87,7 @@ static void take_cost(yc_meta_model *x, yyjson_val *cost) {
 }
 
 /* a model's reasoning_options: the levels of an "effort" option (each once, in the file's order), else what kind of
- * setting it has (a toggle, a token budget). A type ycode does not know is left out: the field is new upstream. */
+ * setting it has (a toggle, a token budget). A type rcode does not know is left out: the field is new upstream. */
 static void take_options(yc_meta_model *x, yyjson_val *opts) {
     if (!yyjson_is_arr(opts)) return;
     size_t i, n, j, k;
@@ -117,7 +117,7 @@ static void take_options(yc_meta_model *x, yyjson_val *opts) {
     }
 }
 
-/* models.dev's answer into a table of what ycode uses; NULL when it is not one (not an object, no provider with
+/* models.dev's answer into a table of what rcode uses; NULL when it is not one (not an object, no provider with
  * models). The text is not kept: `len` bytes are read, however large the file */
 /* the parse's memory (several times the 8 MB file) from a zone, so it goes back to the system when done rather than
  * staying in the allocator's cache (os/memzone.h) */
@@ -144,7 +144,7 @@ yc_meta *yc_meta_parse(const char *json, size_t len) {
         if (!pid || !yyjson_is_obj(pv)) continue;
         yyjson_val *models = yyjson_obj_get(pv, "models");
         if (!yyjson_is_obj(models)) continue;   /* not a provider of models */
-        yc_meta_provider *p = NULL;   /* one ycode cannot name is not kept: every provider in the table has an id */
+        yc_meta_provider *p = NULL;   /* one rcode cannot name is not kept: every provider in the table has an id */
         if (m->nproviders < YC_META_PROVIDERS_MAX) {
             p = &m->providers[m->nproviders];
             memset(p, 0, sizeof *p);
@@ -229,7 +229,7 @@ static bool host_of(const char *u, char *out, size_t cap) {
 
 /* The provider a profile talks to: the one whose api is the profile's URL (trailing slashes aside), else the only
  * one with the same host, else the one named like the profile's preset. NULL when two fit or none does: a profile
- * ycode cannot place is told as unknown, never guessed. */
+ * rcode cannot place is told as unknown, never guessed. */
 const yc_meta_provider *yc_meta_provider_of(const yc_meta *m, const char *url, const char *preset) {
     if (!m) return NULL;
     char ph[256], h[256];
@@ -336,7 +336,7 @@ yc_meta_rates yc_meta_rates_at(const yc_meta_model *x, int64_t context) {
 }
 
 /* A model's thinking levels as models.dev lists them (none, minimal, low, medium, high, xhigh, max): how many are
- * put in out (at most max), 0 when it has none to offer (a toggle, a token budget, nothing said, or a model ycode
+ * put in out (at most max), 0 when it has none to offer (a toggle, a token budget, nothing said, or a model rcode
  * does not know). The names in the UI's language are the caller's (modelmeta_state.c). */
 int yc_meta_levels(const yc_meta *m, const yc_meta_provider *p, const char *model_id, const char **out, int max) {
     const yc_meta_model *x = yc_meta_model_of(m, p, model_id, NULL);
@@ -395,7 +395,7 @@ char *yc_meta_codex_catalog(const yc_meta *m, const yc_meta_provider *p, char *c
         yyjson_mut_obj_add_int(d, tp, "limit", YC_META_TRUNCATE);
         yyjson_mut_obj_add_val(d, o, "truncation_policy", tp);
         yyjson_mut_obj_add_val(d, o, "experimental_supported_tools", tools);
-        yyjson_mut_obj_add_str(d, o, "base_instructions", "");   /* required; ycode has none of Codex's to give */
+        yyjson_mut_obj_add_str(d, o, "base_instructions", "");   /* required; rcode has none of Codex's to give */
         if (x->context > 0) yyjson_mut_obj_add_int(d, o, "context_window", x->context);
         yyjson_mut_arr_append(arr, o);
         kept++;

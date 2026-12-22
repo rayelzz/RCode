@@ -131,7 +131,7 @@ static char *batch_file(const void *tag) {
     char dir[1024];
     size_t n = sizeof dir;
     if (uv_os_tmpdir(dir, &n) != 0) yc_snprintf(dir, sizeof dir, "/tmp");
-    return yc_printf("%s/ycode-batch-%ld-%p.txt", dir, (long)uv_os_getpid(), tag);
+    return yc_printf("%s/rcode-batch-%ld-%p.txt", dir, (long)uv_os_getpid(), tag);
 }
 
 /* the specs' lines ("rev:path"), each to git's stdin; false when one cannot be one (a path with a newline) */
@@ -616,8 +616,8 @@ char *yc_git_checkpoint(const char *repo, const char *ref, const char *index_pat
     if (keep && !yc_file_exists(index_path)) copy_git_index(repo, index_path);   /* its stat data from the start */
     char *idx = yc_printf("GIT_INDEX_FILE=%s", index_path);
     /* commits need an identity even when the user has none configured */
-    char *env[] = { idx, "GIT_AUTHOR_NAME=ycode", "GIT_AUTHOR_EMAIL=ycode@localhost", "GIT_COMMITTER_NAME=ycode",
-                    "GIT_COMMITTER_EMAIL=ycode@localhost", NULL };
+    char *env[] = { idx, "GIT_AUTHOR_NAME=rcode", "GIT_AUTHOR_EMAIL=rcode@localhost", "GIT_COMMITTER_NAME=rcode",
+                    "GIT_COMMITTER_EMAIL=rcode@localhost", NULL };
     char *out = NULL, *err = NULL;
     bool has_head = yc_git_ref_exists(repo, "HEAD");
     char *rt_head[] = { "git", "read-tree", "HEAD", NULL };
@@ -638,8 +638,8 @@ char *yc_git_checkpoint(const char *repo, const char *ref, const char *index_pat
     char *wt[] = { "git", "write-tree", NULL };
     if (yc_run(repo, wt, env, &out, 4096) != 0 || !out) { err = yc_t("core-git-step-failed", "write-tree", NULL); goto done; }
     char *tree = trim_line(out);
-    char *ct_head[] = { "git", "commit-tree", tree, "-p", "HEAD", "-m", "ycode checkpoint", NULL };
-    char *ct_root[] = { "git", "commit-tree", tree, "-m", "ycode checkpoint", NULL };
+    char *ct_head[] = { "git", "commit-tree", tree, "-p", "HEAD", "-m", "rcode checkpoint", NULL };
+    char *ct_root[] = { "git", "commit-tree", tree, "-m", "rcode checkpoint", NULL };
     char *commit = NULL;
     if (yc_run(repo, has_head ? ct_head : ct_root, env, &commit, 4096) != 0 || !commit) { free(commit); err = yc_t("core-git-step-failed", "commit-tree", NULL); goto done; }
     trim_line(commit);
@@ -801,7 +801,7 @@ char *yc_git_remote_start(const char *repo, char **oid, char **branch, char **no
 
 char *yc_git_carry(const char *wt, const char *snapshot) {
     char *out = NULL;
-    char *pick[] = { "git", "-c", "user.name=ycode", "-c", "user.email=ycode@localhost", "cherry-pick", "--no-commit", (char *)snapshot, NULL };
+    char *pick[] = { "git", "-c", "user.name=rcode", "-c", "user.email=rcode@localhost", "cherry-pick", "--no-commit", (char *)snapshot, NULL };
     int rc = yc_run_merged(wt, pick, &out, 64u << 10);
     if (rc != 0) {
         char *e = yc_t("core-worktree-carry-failed", out ? out : "", NULL);

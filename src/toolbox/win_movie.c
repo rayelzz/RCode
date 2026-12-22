@@ -204,7 +204,7 @@ static void editor(cui_ctx *ui,cui_app *app) {
     rec.playing=playing;
     for (int i=0;i<YC_FILM_FRAMES;i++) if (!TP.thumbs[i].texture) load_frame(ui,i,&TP.thumbs[i]);
     load_frame(ui,-1,&TP.thumbs[YC_FILM_FRAMES]);
-    if (getenv("YCODE_SELFTEST")) TP.waiting=rec.refresh-now>4 && (!rec.info.loaded || !TP.thumbs[9].texture);
+    if (getenv("RCODE_SELFTEST")) TP.waiting=rec.refresh-now>4 && (!rec.info.loaded || !TP.thumbs[9].texture);
     if (playing || rec.refresh>now || !rec.info.loaded || busy) cui_request_wakeup(ui,playing ? .016f : .05f);
     char *name=cui_frame_alloc(ui,160);
     yc_snprintf(name,160,"%s %s.%s",TR(toolbox_record),rec.name,TP.gif ? "gif" : "mp4");

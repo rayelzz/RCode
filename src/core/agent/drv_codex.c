@@ -7,6 +7,7 @@
  *   turn/start ... item/..., turn/plan/updated, thread/tokenUsage/updated ... turn/completed
  *   server requests: item/commandExecution/requestApproval, item/fileChange/requestApproval
  *   revert: thread/revert { beforeTurnId } */
+#include "core/mcp/names.h"
 #include "core/agent/acp.h"
 #include "core/core_internal.h"
 #include "core/mcp/html.h"
@@ -41,7 +42,7 @@ typedef struct {
     char *turn_id;            /* the running turn */
     char *mode, *model;
     int mode_sent;            /* the preset (MODES) codex has: thread/start's, then the last turn/start's sandboxPolicy */
-    char *effort, *tier;     /* chosen in ycode, NULL the model's default; tier "default" is standard speed */
+    char *effort, *tier;     /* chosen in rcode, NULL the model's default; tier "default" is standard speed */
     char *effort_now, *tier_now;   /* in effect when the thread opened (thread/start, resume): shown until one is chosen */
     struct { char *id, *what; } run[YC_BG_TASKS];   /* commands running: those left when the turn ends are background ones */
     int nrun;
@@ -354,7 +355,7 @@ static void configure_builtin_mcp(yyjson_mut_doc *d, yyjson_mut_val *cfg, int po
     char url[64];
     yc_snprintf(url, sizeof url, "http://127.0.0.1:%d/mcp", port);
     yyjson_mut_obj_add_strcpy(d, server, "url", url);
-    yyjson_mut_obj_add_str(d, server, "bearer_token_env_var", "YCODE_MCP_TOKEN");
+    yyjson_mut_obj_add_str(d, server, "bearer_token_env_var", "RCODE_MCP_TOKEN");
     yyjson_mut_obj_add_int(d, server, "tool_timeout_sec", 3700);
     /* 当前会话的可视化工具各自授权，完全访问模式从不询问，也能预览和发布。 */
     const char *const visual_tools[] = { "html_preview", "html_render" };
@@ -366,8 +367,8 @@ static void configure_builtin_mcp(yyjson_mut_doc *d, yyjson_mut_val *cfg, int po
     yyjson_mut_obj_add_val(d, server, "tools", tools);
     /* 会话提供了整张服务器表时一起传入，其他情况只覆盖内置服务的键。 */
     yyjson_mut_val *servers = yyjson_mut_obj_get(cfg, "mcp_servers");
-    if (servers) yyjson_mut_obj_put(servers, yyjson_mut_str(d, "ycode"), server);
-    else yyjson_mut_obj_add_val(d, cfg, "mcp_servers.ycode", server);
+    if (servers) yyjson_mut_obj_put(servers, yyjson_mut_str(d, "rcode"), server);
+    else yyjson_mut_obj_add_val(d, cfg, "mcp_servers.rcode", server);
 }
 
 static void open_thread(yc_thread *t) {
@@ -388,7 +389,7 @@ static void open_thread(yc_thread *t) {
     if (s->model) yyjson_mut_obj_add_strcpy(d, p, "model", s->model);
     const char *bg = yc_role_background(t);   /* batch 8 J2: a role's background, again on a resume (it may have changed) */
     if (bg) yyjson_mut_obj_add_strcpy(d, p, "developerInstructions", bg);
-    /* batch 8: the thread's own config (checked with 0.172: this thread only, config.toml untouched): ycode's MCP library
+    /* batch 8: the thread's own config (checked with 0.172: this thread only, config.toml untouched): rcode's MCP library
      * (J41, its role's whitelist), the skills off (J32, J33); a role's own skills folder as an extra root (one
      * app-server a session: only this one's) */
     yyjson_mut_val *cfg = yyjson_mut_obj(d);
@@ -461,7 +462,7 @@ static char *rel_path(yc_thread *t, const char *path) {
 /* What a shell command does, from codex's commandActions (a best-effort parse of it): when every part
  * of it reads files, lists a folder or searches, the tool is that ("Read: a.c, b.c", "List: src",
  * "Search: TODO"), shown with its icon and tense (views/chat.c); otherwise NULL: it stays a command.
- * The kind is ACP's, "list" ycode's own beside them. */
+ * The kind is ACP's, "list" rcode's own beside them. */
 static char *command_action(yc_thread *t, yyjson_val *actions, const char **kind) {
     size_t i, n;
     yyjson_val *a;
@@ -1107,7 +1108,7 @@ static void on_response(yc_thread *t, int64_t id, yyjson_val *msg) {
         size_t i, n;
         yyjson_arr_foreach(yyjson_obj_get(result, "data"), i, n, x) {
             const char *name = yc_jstr(x, "name");
-            if (!name || !*name || strchr(name, '\x1f') || !strcmp(name, "ycode") || i >= 64) continue;
+            if (!name || !*name || strchr(name, '\x1f') || yc_mcp_builtin_name(name) || i >= 64) continue;
             bool off = (yc_role_mcp_only(t) && !yc_role_mcp_listed(t, name)) || yc_mcp_own_off(YC_MCP_CLI_CODEX, name);   /* J44: not the role's; J43: turned off */
             if (!off) continue;
             if (b.len) yc_buf_puts(&b, "\x1f");
@@ -1206,7 +1207,7 @@ static void on_response(yc_thread *t, int64_t id, yyjson_val *msg) {
             if (!t->parent) yc_catalog_put(t->agent, s->models_json, NULL, NULL);   /* its catalog, fresh */
             emit_config(t);
         }
-    } else if (id == s->skills_req) {   /* the commands: /compact (ycode asks for it) and the skills */
+    } else if (id == s->skills_req) {   /* the commands: /compact (rcode asks for it) and the skills */
         s->skills_req = 0;
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
         yyjson_mut_val *arr = yyjson_mut_arr(d), *kept = yyjson_mut_arr(d);
@@ -1316,7 +1317,7 @@ static void on_agent_exit(yc_rpc *r, int64_t status, const char *tail, void *u) 
 static const yc_rpc_handlers RPC = { on_message, on_agent_exit };
 
 /* ---- the catalog's probe (catalog.c): an app-server started only for initialize and model/list (no thread, no turn:
- * no model is called), as the thread's would start (a provider's -c options), without ycode's MCP tools ---- */
+ * no model is called), as the thread's would start (a provider's -c options), without rcode's MCP tools ---- */
 typedef struct { char *agent, *cli; int64_t init, list, conf; } cx_probe;
 
 static void probe_message(yc_rpc *r, yyjson_val *msg, void *u) {
@@ -1327,7 +1328,7 @@ static void probe_message(yc_rpc *r, yyjson_val *msg, void *u) {
     yyjson_val *result = yyjson_obj_get(msg, "result");
     if (id == p->init) {
         if (!result) { yc_rpc_kill(r); return; }
-        const char *ua = yc_jstr(result, "userAgent"), *slash = ua ? strchr(ua, '/') : NULL;   /* "ycode/0.172.0 (Mac OS …)" */
+        const char *ua = yc_jstr(result, "userAgent"), *slash = ua ? strchr(ua, '/') : NULL;   /* "rcode/0.172.0 (Mac OS …)" */
         if (slash) p->cli = yc_strndup(slash + 1, strcspn(slash + 1, " "));
         yc_rpc_notify(r, "initialized", yyjson_mut_doc_new(NULL), NULL);
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
@@ -1369,7 +1370,7 @@ bool yc_codex_probe(const yc_agent *a, const char *cwd) {
         for (int q = 0; q < np; q++) argv[n++] = pargs[q];
         argv[n] = NULL;
     }
-    char *extra[] = { "YCODE_PROBE_RUN=1", NULL };
+    char *extra[] = { "RCODE_PROBE_RUN=1", NULL };
     char **env = yc_agent_env(a, extra, &err);
     cx_probe *p = calloc(1, sizeof *p);
     if (!p) abort();
@@ -1383,8 +1384,8 @@ bool yc_codex_probe(const yc_agent *a, const char *cwd) {
     yc_catalog_probe_started(r, a->id);
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *prm = yyjson_mut_obj(d), *info = yyjson_mut_obj(d), *caps = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, info, "name", "ycode");
-    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays ycode: an identifier) */
+    yyjson_mut_obj_add_str(d, info, "name", "rcode");
+    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays rcode: an identifier) */
     yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
     yyjson_mut_obj_add_val(d, prm, "clientInfo", info);
     yyjson_mut_obj_add_bool(d, caps, "experimentalApi", true);
@@ -1409,7 +1410,7 @@ static bool start(yc_thread *t) {
     int port = yc_mcp_port();
     const char *tok = port ? yc_mcp_token(t->id) : NULL;
     s->mcp_port = tok ? port : 0;
-    char *tok_env = tok ? yc_printf("YCODE_MCP_TOKEN=%s", tok) : NULL;
+    char *tok_env = tok ? yc_printf("RCODE_MCP_TOKEN=%s", tok) : NULL;
     char *pargs[12];
     int np = yc_agent_codex_args(a, pargs, 12);   /* a provider's API as a model provider of its own */
     if (np) {
@@ -1439,8 +1440,8 @@ static bool start(yc_thread *t) {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *p = yyjson_mut_obj(d);
     yyjson_mut_val *info = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, info, "name", "ycode");
-    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays ycode: an identifier) */
+    yyjson_mut_obj_add_str(d, info, "name", "rcode");
+    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays rcode: an identifier) */
     yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
     yyjson_mut_obj_add_val(d, p, "clientInfo", info);
     yyjson_mut_val *caps = yyjson_mut_obj(d);   /* F5: the backgroundTerminals methods (checked with codex 0.172 on 2026-12-01) */
@@ -1633,7 +1634,7 @@ static bool drv_bg_stop(yc_thread *t, const char *task) {
     return true;
 }
 
-/* renamed in ycode: the thread's name in codex too (thread/name/set; it says thread/name/updated back) */
+/* renamed in rcode: the thread's name in codex too (thread/name/set; it says thread/name/updated back) */
 static bool drv_rename(yc_thread *t, const char *title) {
     cx_sess *s = sess(t);
     if (!s || !s->rpc || s->phase != PH_READY || !t->session || !title || !*title) return false;

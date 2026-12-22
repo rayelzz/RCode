@@ -1,4 +1,4 @@
-"""A scripted ACP (protocol v1) agent for testing ycode without a model.
+"""A scripted ACP (protocol v1) agent for testing rcode without a model.
 
 Each prompt: a thought, a plan, a tool call that asks for permission, and a
 streamed markdown answer ("rich markdown": every block kind; "paced": tools one at a time between thoughts, as a real agent). If the prompt contains "tools", five tool calls (three reads, two
@@ -38,7 +38,7 @@ CONFIG = [
      # more than the composer lists without a search field (MODEL_SEARCH_AT), more than its rows (MODEL_ROWS)
      "options": [{"value": "mock-small", "name": "Mock Small"}, {"value": "mock-large", "name": "Mock Large"}]
                 + [{"value": "mock-%d" % n, "name": "Mock Model %d" % n} for n in range(3, 15)]},
-    # the thinking level and the speed, as the Claude and Codex drivers report theirs (ycode's _speed)
+    # the thinking level and the speed, as the Claude and Codex drivers report theirs (rcode's _speed)
     {"id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "low",
      "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}]},
     {"id": "_speed", "name": "Speed", "category": "_speed", "type": "select", "currentValue": "default",
@@ -56,8 +56,8 @@ def order(what):   # J59: what came in which order, while mock-acp-slowcfg is th
 
 def run_prompt(rid, sid, text):
     cwd = sessions.get(sid, {}).get("cwd", ".")
-    text = re.sub(r"(?s)^\[ycode role: [^\]]*\].*?\[/ycode role\]\n\n", "", text)   # a role's background (batch 8): what it is asked comes after
-    if re.search(r"\bhang\b", text):   # (a word: "change" is not it) a stop it never takes: only killing it ends the turn (ycode's force stop)
+    text = re.sub(r"(?s)^\[rcode role: [^\]]*\].*?\[/rcode role\]\n\n", "", text)   # a role's background (batch 8): what it is asked comes after
+    if re.search(r"\bhang\b", text):   # (a word: "change" is not it) a stop it never takes: only killing it ends the turn (rcode's force stop)
         update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": "h", "content": {"type": "text", "text": "Working on it"}})
         while True: time.sleep(1)
     if "many tool calls" in text:   # C7: 1200 tool calls at once (written a step at a time, the rest at shutdown)
@@ -66,7 +66,7 @@ def run_prompt(rid, sid, text):
             update(sid, {"sessionUpdate": "tool_call", "toolCallId": rc, "title": "read: f%d" % k, "kind": "read", "status": "completed"})
         update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": uuid.uuid4().hex, "content": {"type": "text", "text": "Read them all."}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}}); return
-    if "ycode tools" in text:   # F6: the MCP servers ycode gave it: tools/list from each (HTTP), their names as the answer
+    if "rcode tools" in text:   # F6: the MCP servers rcode gave it: tools/list from each (HTTP), their names as the answer
         import urllib.request
         names = []
         for srv in sessions.get(sid, {}).get("mcp", []):
@@ -84,7 +84,7 @@ def run_prompt(rid, sid, text):
             except Exception as e:
                 names.append("error: %s" % e)
         update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": uuid.uuid4().hex,
-                     "content": {"type": "text", "text": "ycode tools: " + (", ".join(names) if names else "none")}})
+                     "content": {"type": "text", "text": "rcode tools: " + (", ".join(names) if names else "none")}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}}); return
     if "what were you given" in text:   # the plugins': the stdio servers handed over, the skills it was told of
         servers = ["%s=%s" % (s["name"], " ".join([s.get("command", "")] + s.get("args", []))) for s in sessions.get(sid, {}).get("mcp", []) if s.get("command")]
@@ -164,7 +164,7 @@ def run_prompt(rid, sid, text):
         old = open(path).read() if os.path.exists(path) else None
         write["content"] = [{"type": "diff", "path": path, "oldText": old, "newText": (old or "") + "hello from the mock agent\n"}]
     if "long ask" in text:   # the request is a long command: paths with no break in them, many lines (selftest ASKLONG)
-        long_path = "/private/tmp/claude-501/" + "-Volumes-WorkSpace-Projects-Idea-ycode--worktrees-t19" * 3 + "/scratchpad/editing_fix.py"
+        long_path = "/private/tmp/claude-501/" + "-Volumes-WorkSpace-Projects-Idea-rcode--worktrees-t19" * 3 + "/scratchpad/editing_fix.py"
         cmd = "python3 " + long_path + " && cd " + long_path + " && " + " && ".join("sed -i '' 's#src/syntax/suggest.c src/syntax/symbols.c#src/syntax/x%d.c#' CMakeLists.txt" % k for k in range(40))
         # "unmatched": the request's title is not its tool's (as Claude Code's can be): the card shows the title's command
         write = {"sessionUpdate": "tool_call", "toolCallId": tc, "title": ("run: " if "unmatched" in text else "Bash: ") + cmd, "kind": "execute",

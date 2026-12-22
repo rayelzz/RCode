@@ -10,8 +10,8 @@
     <key>RCodeDataFolder</key><string>@RCODE_HOME_NAME@</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>@YCODE_VERSION@</string>
-    <key>CFBundleVersion</key><string>@YCODE_VERSION@</string>
+    <key>CFBundleShortVersionString</key><string>@RCODE_VERSION@</string>
+    <key>CFBundleVersion</key><string>@RCODE_VERSION@</string>
     <key>LSMinimumSystemVersion</key><string>@RCODE_MIN_MACOS@</string>
     <key>NSMicrophoneUsageDescription</key><string>@RCODE_APP_NAME@ 使用麦克风进行语音输入和录屏。</string>
     <key>NSCameraUsageDescription</key><string>录屏时可以加入摄像头画面。</string>

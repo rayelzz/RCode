@@ -1,4 +1,4 @@
-/* Sessions an agent CLI kept before ycode was there (research/ycode-竞品差距与借鉴.html 8): Claude Code's
+/* Sessions an agent CLI kept before rcode was there (research/rcode-竞品差距与借鉴.html 8): Claude Code's
  * ~/.claude/projects/<folder>/<session>.jsonl and Codex's ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, read
  * into a thread's items so the conversation shows, and the session id kept so the next message goes on
  * with it (claude --resume, codex thread/resume). Neither format has a published spec: lines of a type we
@@ -43,7 +43,7 @@ bool yc_import_parse(yc_import *im, int agent, const char *data, size_t len, boo
 void yc_import_free(yc_import *im);
 bool yc_import_known(const yc_import *im);   /* a session id and a folder found */
 
-/* Claude Code's tool names as ACP's kinds (and ycode's "list", "agent"), and a title for the call:
+/* Claude Code's tool names as ACP's kinds (and rcode's "list", "agent"), and a title for the call:
  * "Read: src/main.c" (inside cwd shown relative); shared with drv_claude.c */
 const char *yc_claude_tool_kind(const char *name);
 char *yc_claude_tool_title(const char *cwd, const char *name, yyjson_val *input);

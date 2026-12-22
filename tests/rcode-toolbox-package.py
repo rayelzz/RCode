@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="rcode-box-", dir="/tmp") as tmp:
     data = Path(tmp).resolve() / "data"
     data.mkdir()
     env = dict(HOME=tmp, PATH="/usr/bin:/bin", TERM="xterm", SHELL="/bin/sh", USER=os.environ["USER"], LANG="en_US.UTF-8",
-               YCODE_NO_TRAY="1", YCODE_PROBE="off", YCODE_SELFTEST=tmp)
+               RCODE_NO_TRAY="1", RCODE_PROBE="off", RCODE_SELFTEST=tmp)
     log = open(Path(tmp) / "log", "ab")
     with core(data, env, stdout=log, stderr=log) as client:      # 工具箱还在应用里的那一版留下的设置
         for key, value in OFF.items():

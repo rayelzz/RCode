@@ -1,4 +1,4 @@
-/* A tool call's detail drawn (research/ycode-工具调用渲染调研.html 4.3): the shape core/agent/tooldetail.h
+/* A tool call's detail drawn (research/rcode-工具调用渲染调研.html 4.3): the shape core/agent/tooldetail.h
  * describes, whichever agent ran the tool. A command: the agent's words for it on its row, the command whole in a
  * block that wraps, its exit and time at the row's right. An edit: each file's diff, colored, folded at 12 lines.
  * The conversation's tool rows and the approval card draw with these; an item without a detail is drawn as

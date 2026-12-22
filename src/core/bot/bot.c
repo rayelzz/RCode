@@ -5,7 +5,7 @@
  *
  * Made by a person only (CMD_BOT_CREATE: the window's; no MCP tool makes or changes one). Its folder,
  * <data>/bots/bot-<id>/, is a git repository (checkpoints work; its owner sees in the Git view what each turn changed of
- * it): MEMORY.md (its own), memory/ and skills/, CLAUDE.md ("@AGENTS.md") and AGENTS.md, which ycode writes again
+ * it): MEMORY.md (its own), memory/ and skills/, CLAUDE.md ("@AGENTS.md") and AGENTS.md, which rcode writes again
  * before each of its turns (botfiles.c) and git ignores. Asking it is a thread in its project; its threads run as it.
  * The bots from before (a SOUL.md, no role) are moved over at start: SOUL.md read as the background. The records are
  * the loop's; the folder is made and written on the pool. */
@@ -65,7 +65,7 @@ int64_t yc_bot_of_project(int64_t project) { yc_bot *b = bot_of_project(project)
 int64_t yc_bot_project(int64_t id) { yc_bot *b = bot_get(id); return b ? b->project : 0; }
 bool yc_bot_paused(int64_t id) { yc_bot *b = bot_get(id); return !b || b->paused; }
 /* (12-10) bots are off until the person turns them on (the self tests: on, as they were written) */
-bool yc_bots_on(void) { return yc_setting_bool("bots.enabled", getenv("YCODE_SELFTEST") != NULL); }
+bool yc_bots_on(void) { return yc_setting_bool("bots.enabled", getenv("RCODE_SELFTEST") != NULL); }
 bool yc_bot_shown(int64_t id) { yc_bot *b = bot_get(id); return b && yc_bots_on() && (!b->role || yc_role_bot(b->role)); }
 bool yc_bot_of_role(const char *role) {
     for (yc_bot *b = bots; b; b = b->next) if (role && b->role && !strcmp(b->role, role)) return true;
@@ -417,7 +417,7 @@ static void make_work(void *u) {
     if (!j->ok) { yc_snprintf(j->err, sizeof j->err, "%s", j->path); return; }
     char *init[] = { "git", "init", "-q", NULL };
     char *add[] = { "git", "add", "-A", NULL };
-    char *commit[] = { "git", "-c", "user.name=ycode", "-c", "user.email=ycode@localhost", "-c", "commit.gpgsign=false",
+    char *commit[] = { "git", "-c", "user.name=rcode", "-c", "user.email=rcode@localhost", "-c", "commit.gpgsign=false",
                        "commit", "-q", "-m", "A new bot", NULL };
     char *out = NULL;
     int rc = yc_run(j->path, init, NULL, &out, 4096);
@@ -517,7 +517,7 @@ typedef struct { char *path; } trash_job;
 static void trash_work(void *u) {
     trash_job *j = u;
     char err[256];
-    if (yc_file_exists(j->path) && yc_trash(j->path, err, sizeof err) != 0) fprintf(stderr, "ycode: a bot's folder not trashed: %s\n", err);
+    if (yc_file_exists(j->path) && yc_trash(j->path, err, sizeof err) != 0) fprintf(stderr, "rcode: a bot's folder not trashed: %s\n", err);
 }
 
 static void trash_after(void *u, bool ran) {

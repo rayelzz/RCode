@@ -1,7 +1,7 @@
 /* Finding and importing the sessions an agent CLI kept itself (import.h): RK_IMPORTS lists them, newest
  * first, from a quick look at each file's start; CMD_IMPORT_THREAD reads one whole (its last
  * IMPORT_READ bytes) on the IO lane and makes a thread of it on the loop, with the session id kept so
- * the next message goes on with it. YCODE_IMPORT_HOME stands for the home folder in tests. */
+ * the next message goes on with it. RCODE_IMPORT_HOME stands for the home folder in tests. */
 #include "base/util.h"
 #include "core/core_internal.h"
 #include "core/agent/import.h"
@@ -22,7 +22,7 @@ typedef struct { char *path; int64_t mtime; int agent; } found;
 typedef struct { found *f; int n, cap; } found_list;
 
 static const char *home(void) {
-    const char *h = getenv("YCODE_IMPORT_HOME");
+    const char *h = getenv("RCODE_IMPORT_HOME");
     if (h && *h) return h;
     return yc_home_dir();
 }
@@ -88,7 +88,7 @@ static void field(yc_buf *b, const char *s, bool last) {
     yc_buf_append(b, last ? "\n" : "\t", 1);
 }
 
-/* the loop's: the sessions ycode has, "agent \t session \t thread" a line each, for the list to mark */
+/* the loop's: the sessions rcode has, "agent \t session \t thread" a line each, for the list to mark */
 char *yc_import_known_sessions(void) {
     yc_buf b = { 0 };
     for (yc_thread *t = CORE.threads; t; t = t->next) {
@@ -197,7 +197,7 @@ static void import_done(void *u, bool ran) {
         CORE.threads = t;
         yc_emit_thread(t);
         yc_emit_summary(t);
-        yc_msg *c = yc_msg_new(EV_CHECKPOINTS);   /* no checkpoints: its turns were before ycode */
+        yc_msg *c = yc_msg_new(EV_CHECKPOINTS);   /* no checkpoints: its turns were before rcode */
         c->thread = t->id;
         c->i1 = t->turn;
         c->i2 = 0;   /* nothing to go back to */

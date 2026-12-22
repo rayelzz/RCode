@@ -16,7 +16,7 @@ void yc_hist_add(yc_hist *h, double seconds);
 /* the q-quantile (0..1) in ms: its bucket's upper bound, never above the longest seen; 0 when empty */
 double yc_hist_ms(const yc_hist *h, double q);
 
-/* YCODE_TRACE_RES set (not "0"): slow things said on stderr, which is core.log for a core of its own */
+/* RCODE_TRACE_RES set (not "0"): slow things said on stderr, which is core.log for a core of its own */
 bool yc_trace_on(void);
 /* one line of a trace, while *left lines are left (each caller its own count, each on its own thread); the last one
  * says the rest is left out: core.log is appended to, never cut */

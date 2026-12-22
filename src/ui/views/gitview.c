@@ -925,16 +925,16 @@ static void paint_tree(cui_ctx *ui, cui_rect r, void *user) {
         cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ x + 12, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) }, ui_c(p->text_dim), w->branch, -1);
         x += 12 + cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, w->branch, -1).width + 8;
     }
-    if (w->external)   /* not made by ycode: no delete */
+    if (w->external)   /* not made by rcode: no delete */
         cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ x, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) }, ui_c(p->text_dim), TR(git_worktree_external), -1);
     float rw = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, w->right, -1).width;
     cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ r.x + r.w - 16 - rw, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) },
                   ui_c(p->text_dim), w->right, -1);
 }
 
-/* a worktree row's menu: a thread in it, the folder shown or its path copied, and for one ycode made, delete (its
+/* a worktree row's menu: a thread in it, the folder shown or its path copied, and for one rcode made, delete (its
  * thread's delete dialog: the worktree goes with it) */
-static ui_thread *tree_owner(const worktree *w) {   /* the thread ycode made it for (none: the repository's own, another's) */
+static ui_thread *tree_owner(const worktree *w) {   /* the thread rcode made it for (none: the repository's own, another's) */
     if (w->main) return NULL;
     for (int i = 0; i < M.nthreads; i++) if (M.threads[i]->worktree && !strcmp(M.threads[i]->worktree, w->path)) return M.threads[i];
     return NULL;
@@ -1244,7 +1244,7 @@ static bool diff_last_split;   /* self test: the diff tab showed both sides, wit
 bool ui_git_test_diff_split(void) { return diff_last_split; }
 void ui_git_test_reset(void) { diff_last_split = false; }
 
-/* Over a turn's changes while that turn waits for review (research/ycode-界面形态.html 4.6): what it
+/* Over a turn's changes while that turn waits for review (research/rcode-界面形态.html 4.6): what it
  * changed, and Accept (looked at: it waits no more), Undo this turn (back to before it: only when the
  * agent can rewind, capabilities as they are), Continue (the thread, the caret in its message box) */
 static bool review_shown, review_revert_shown;   /* self test: last frame */

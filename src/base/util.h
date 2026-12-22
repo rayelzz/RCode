@@ -46,7 +46,7 @@ bool yc_file_exists(const char *path);
 char *yc_read_file(const char *path, size_t max, size_t *len);   /* NULL on error or when larger than max */
 bool yc_mkdirs(const char *path);
 bool yc_path_absolute(const char *p);   /* "/…", or Windows' "C:/…", "C:\…", "\\server\…" */
-/* Paths inside ycode use "/" on every platform: Windows takes it as well as "\\", and the code that splits paths looks for
+/* Paths inside rcode use "/" on every platform: Windows takes it as well as "\\", and the code that splits paths looks for
  * "/". A path from outside (the folder dialog, an environment variable, an agent's tool call) goes through yc_path_fwd
  * where it comes in. On other systems "\\" is a character of a name and nothing changes. */
 void yc_path_fwd(char *p);
@@ -62,9 +62,9 @@ bool yc_rmdir_empty(const char *path);
 /* raw with each ${NAME} as get(NAME) has it; NULL and *missing (the name, malloc'd) when one is not there (or empty) */
 char *yc_expand_vars(const char *raw, const char *(*get)(const char *name, void *u), void *u, char **missing);   /* removed when it is an empty folder */
 #define YC_WORKTREES_SUBDIR ".worktrees"   /* the default: <project>/.worktrees/t<thread> (2026-12-03) */
-char *yc_worktrees_dir(void);            /* the one root set for all projects (setting, YCODE_WORKTREES_DIR; malloc'd), NULL: the default */
+char *yc_worktrees_dir(void);            /* the one root set for all projects (setting, RCODE_WORKTREES_DIR; malloc'd), NULL: the default */
 char *yc_worktree_parent(const char *repo);   /* the folder that holds repo's new worktrees (malloc'd) */
-bool yc_worktree_ours(const char *path);      /* where ycode puts worktrees: under the set root, or <x>/.worktrees/<name> */
+bool yc_worktree_ours(const char *path);      /* where rcode puts worktrees: under the set root, or <x>/.worktrees/<name> */
 void yc_worktrees_dir_set(const char *dir);   /* the setting's (an absolute path, ~ allowed); NULL or "": the default. Any thread */
 struct tm;
 void yc_localtime(int64_t t, struct tm *out);   /* localtime_r (POSIX) or localtime_s (Windows) */

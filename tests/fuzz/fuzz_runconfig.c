@@ -1,4 +1,4 @@
-/* Run configurations (core/term/runconfig.c) from any project file: byte 0 picks the file (.ycode/run.json,
+/* Run configurations (core/term/runconfig.c) from any project file: byte 0 picks the file (.rcode/run.json,
  * package.json, Makefile, justfile, Cargo.toml, build.zig), the rest is its content. Every line out
  * has its four fields (three tabs, no line break inside), and the template for editing is JSON with a
  * list of configurations. */
@@ -26,11 +26,11 @@ static void lines_ok(const char *s) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    static const char *const names[] = { ".ycode/run.json", "package.json", "Makefile", "justfile", "Cargo.toml", "build.zig" };
+    static const char *const names[] = { ".rcode/run.json", "package.json", "Makefile", "justfile", "Cargo.toml", "build.zig" };
     if (!dir[0]) {
-        snprintf(dir, sizeof dir, "/tmp/ycode-fuzz-run-%d", (int)getpid());
+        snprintf(dir, sizeof dir, "/tmp/rcode-fuzz-run-%d", (int)getpid());
         mkdir(dir, 0700);
-        char *y = yc_printf("%s/.ycode", dir);
+        char *y = yc_printf("%s/.rcode", dir);
         mkdir(y, 0700);
         free(y);
     }

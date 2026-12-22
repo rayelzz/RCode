@@ -72,11 +72,11 @@ static void add_list(roots *r, int src, const char *list, const char *sub) {   /
 
 static char *roots_now(void) {
     roots r = { 0 };
-    const char *home = getenv("YCODE_IMPORT_HOME");   /* tests: a home of their own */
+    const char *home = getenv("RCODE_IMPORT_HOME");   /* tests: a home of their own */
     if (!home || !*home) home = yc_home_dir();
     if (!home) return NULL;
     char *p;
-    if (!getenv("YCODE_IMPORT_HOME")) {
+    if (!getenv("RCODE_IMPORT_HOME")) {
         add_list(&r, YC_USRC_CLAUDE, yc_env_get("CLAUDE_CONFIG_DIR"), "projects");
         const char *ch = yc_env_get("CODEX_HOME");
         if (ch && *ch) { p = yc_printf("%s/sessions", ch); add_root(&r, YC_USRC_CODEX, p); free(p); p = yc_printf("%s/archived_sessions", ch); add_root(&r, YC_USRC_CODEX, p); free(p); }
@@ -87,7 +87,7 @@ static char *roots_now(void) {
     p = yc_printf("%s/.codex/archived_sessions", home); add_root(&r, YC_USRC_CODEX, p); free(p);
     p = yc_printf("%s/.omp/agent/sessions", home); add_root(&r, YC_USRC_OMP, p); free(p);
     p = yc_printf("%s/.pi/agent/sessions", home); add_root(&r, YC_USRC_OMP, p); free(p);
-    const char *xdg = getenv("YCODE_IMPORT_HOME") ? NULL : yc_env_get("XDG_DATA_HOME");   /* OpenCode: its database */
+    const char *xdg = getenv("RCODE_IMPORT_HOME") ? NULL : yc_env_get("XDG_DATA_HOME");   /* OpenCode: its database */
     if (xdg && *xdg) { p = yc_printf("%s/opencode", xdg); add_root(&r, YC_USRC_OPENCODE, p); free(p); }
     p = yc_printf("%s/.local/share/opencode", home); add_root(&r, YC_USRC_OPENCODE, p); free(p);
     {   /* Antigravity: the conversations folder of each ~/.gemini/antigravity... (the CLI's, the IDE's, its backups), ~/.config/antigravity's */
@@ -113,7 +113,7 @@ static char *roots_now(void) {
     return r.b.p;
 }
 
-/* "session \t profile \t provider" for ycode's threads: whose account ran a session (Q5) */
+/* "session \t profile \t provider" for rcode's threads: whose account ran a session (Q5) */
 static char *sessions_now(void) {
     yc_buf b = { 0 };
     int n = 0;
@@ -296,7 +296,7 @@ static void scan_after(void *u, bool ran) {
         yc_res_invalidate_kind(RK_USAGE);   /* (a figure asked for meanwhile says "looking": now it says done) */
         U.st.rounds++;
         U.st.last_round = yc_now() - U.round_start;
-        if (getenv("YCODE_USAGE_TRACE")) fprintf(stderr, "usage: round %lu: %.0f ms, nothing new\n", U.st.rounds, U.st.last_round * 1000);
+        if (getenv("RCODE_USAGE_TRACE")) fprintf(stderr, "usage: round %lu: %.0f ms, nothing new\n", U.st.rounds, U.st.last_round * 1000);
     }
     if (U.n && !U.stopping) schedule_batch();
     else if (U.again && !U.stopping) { U.again = false; yc_usage_refresh(false); }
@@ -707,7 +707,7 @@ static void batch_after(void *u, bool ran) {
     yc_res_invalidate_kind(RK_USAGE_HEAT);
     U.st.rounds++;
     U.st.last_round = yc_now() - U.round_start;
-    if (getenv("YCODE_USAGE_TRACE")) fprintf(stderr, "usage: round %lu: %.0f ms, %lld bytes, %lu records so far\n", U.st.rounds, U.st.last_round * 1000, (long long)U.st.total, U.st.records);
+    if (getenv("RCODE_USAGE_TRACE")) fprintf(stderr, "usage: round %lu: %.0f ms, %lld bytes, %lu records so far\n", U.st.rounds, U.st.last_round * 1000, (long long)U.st.total, U.st.records);
     yc_mem_trim();   /* the round done: what its tasks freed, given back from this thread too */
     if (U.again && !U.stopping) { U.again = false; yc_usage_refresh(false); }
 }
@@ -771,7 +771,7 @@ static void on_timer(uv_timer_t *h) {
 
 void yc_usage_start(void) {
     if (U.inited || !CORE.data_dir) return;
-    const char *st = getenv("YCODE_SELFTEST"), *home = getenv("YCODE_IMPORT_HOME");
+    const char *st = getenv("RCODE_SELFTEST"), *home = getenv("RCODE_IMPORT_HOME");
     if (st && *st && !(home && *home)) return;   /* a self test reads the person's session files never: only a home of its own */
     U.inited = true;
     U.db = yc_usage_db_path(CORE.data_dir);
@@ -779,9 +779,9 @@ void yc_usage_start(void) {
     uv_unref((uv_handle_t *)&U.timer);
     uv_timer_init(&CORE.loop, &U.wait);
     uv_unref((uv_handle_t *)&U.wait);
-    const char *d = getenv("YCODE_USAGE_DELAY_MS");   /* tests: sooner */
+    const char *d = getenv("RCODE_USAGE_DELAY_MS");   /* tests: sooner */
     uint64_t first = d && *d ? (uint64_t)atoll(d) : FIRST_DELAY_MS;
-    const char *r = getenv("YCODE_USAGE_RESCAN_MS");   /* tests and measures: more often */
+    const char *r = getenv("RCODE_USAGE_RESCAN_MS");   /* tests and measures: more often */
     uv_timer_start(&U.timer, on_timer, first, r && *r ? (uint64_t)atoll(r) : (uint64_t)(YC_USAGE_RESCAN * 1000));
 }
 

@@ -14,7 +14,7 @@ SRC=${1:-$ROOT/build-dev/dist/RCode DEV.app}
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SRC/Contents/Info.plist")" = com.rayelzz.rcode.dev ] || { echo "只允许测试 RCode DEV 的更新。" >&2; exit 2; }
 [ -d "$SRC" ] || { echo "no $SRC (tools/package-macos.sh)" >&2; exit 2; }
 for t in minisign openssl python3; do command -v $t >/dev/null || { echo "needs $t" >&2; exit 2; }; done
-W=$(mktemp -d "${TMPDIR:-/tmp}/ycode-update-test.XXXXXX")
+W=$(mktemp -d "${TMPDIR:-/tmp}/rcode-update-test.XXXXXX")
 SRV_PID=
 cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true; }
 trap cleanup EXIT
@@ -42,7 +42,7 @@ cat > "$W/srv/stable.json" <<EOF
  "summary":{"en":"A test update.","zh":"一次测试更新。"},"rollout":100,
  "files":{"macos-arm64":{"kind":"app-zip","url":"https://127.0.0.1:$PORT/new.zip","size":$SIZE,"sha256":"$SHA"}}}
 EOF
-minisign -S -s "$W/t.key" -m "$W/srv/stable.json" -t "ycode 9.9.9 test" >/dev/null 2>&1
+minisign -S -s "$W/t.key" -m "$W/srv/stable.json" -t "rcode 9.9.9 test" >/dev/null 2>&1
 python3 -I - "$W/srv" "$W/cert.pem" "$W/cert.key" "$PORT" > "$W/server.log" 2>&1 <<'EOF' &
 import http.server, ssl, sys, functools
 d, cert, key, port = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
@@ -58,11 +58,11 @@ sleep 1
 (cd "$W/proj" && printf '# demo\n' > README.md && git init -q && git add . && git -c user.email=t@t -c user.name=t commit -qm init)
 # the mock agent only (tests/mock_acp.py): the self test's first steps start a thread, and a real agent would cost turns
 printf '[{"id":"mock","name":"Mock agent","command":"%s","args":["-I","%s/tests/mock_acp.py"]}]' "$(command -v python3)" "$ROOT" > "$W/data/agents.json"
-OUT=$(env YCODE_AGENT=mock YCODE_SELFTEST="$W/proj" RCODE_DATA_DIR="$W/data" YCODE_SHOT_DIR="$W/shots" YCODE_SELFTEST_UPDATE=1 YCODE_SELFTEST_TIMEOUT=150 \
+OUT=$(env RCODE_AGENT=mock RCODE_SELFTEST="$W/proj" RCODE_DATA_DIR="$W/data" RCODE_SHOT_DIR="$W/shots" RCODE_SELFTEST_UPDATE=1 RCODE_SELFTEST_TIMEOUT=150 \
       RCODE_DEV_UPDATE_URL="https://127.0.0.1:$PORT/stable.json" RCODE_DEV_UPDATE_PUBKEY="$(sed -n 2p "$W/t.pub")" \
-      YCODE_UPDATE_CACERT="$W/cert.pem" YCODE_UPDATE_FIRST_MS=1500 YCODE_CORE_DISCLAIM=0 \
+      RCODE_UPDATE_CACERT="$W/cert.pem" RCODE_UPDATE_FIRST_MS=1500 RCODE_CORE_DISCLAIM=0 \
       "$W/app/RCode DEV.app/Contents/MacOS/RCode DEV" 2>&1) || true
-grep -E "selftest: (update|passed|FAILED)|ycode update" <<<"$OUT" || true
+grep -E "selftest: (update|passed|FAILED)|rcode update" <<<"$OUT" || true
 # the swap runs once the window's process is gone
 for _ in $(seq 1 60); do grep -q "done\|could not\|no plan" "$W/data/update/apply.log" 2>/dev/null && break; sleep 0.5; done
 cat "$W/data/update/apply.log" 2>/dev/null || true

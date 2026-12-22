@@ -19,6 +19,11 @@ void test_envfile(void) {
     got g = { .n = 0 };
     CHECK(yc_envfile_read(b.p, b.len, "/bin/zsh", 1000 + 3600, YC_ENVFILE_MAX_AGE, take, &g) == 4);
     CHECK(g.n == 4 && !strcmp(g.got[0], "PATH=/opt/homebrew/bin:/usr/bin") && !strcmp(g.got[2], "EMPTY=") && !strcmp(g.got[3], "MULTI=a\nb"));
+    got old = { .n = 0 };
+    CHECK(!strcmp(b.p, "rcode-env 2"));
+    b.p[0] = 'y';
+    CHECK(yc_envfile_read(b.p, b.len, "/bin/zsh", 1000, YC_ENVFILE_MAX_AGE, take, &old) == 4 && old.n == 4);
+    b.p[0] = 'r';
     got none = { .n = 0 };
     CHECK(yc_envfile_read(b.p, b.len, "/bin/bash", 1000, YC_ENVFILE_MAX_AGE, take, &none) == -1);   /* another shell */
     CHECK(yc_envfile_read(b.p, b.len, "/bin/zsh", 1000 + YC_ENVFILE_MAX_AGE + 1, YC_ENVFILE_MAX_AGE, take, &none) == -1);   /* too old */

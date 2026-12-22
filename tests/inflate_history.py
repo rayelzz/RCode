@@ -1,4 +1,4 @@
-"""Adds synthetic threads with a realistic mix of items to a ycode state.sqlite.
+"""Adds synthetic threads with a realistic mix of items to a rcode state.sqlite.
 
 usage: inflate_history.py DB THREADS ITEMS_PER_THREAD (tests/run.sh: the long thread; tests/bench.sh)
 Item mix per 10: 1 user (200 B), 3 text (1.5 KB), 2 thought (500 B), 4 tool (300 B input, 6 KB output).
@@ -26,7 +26,7 @@ def text(n):
 con = sqlite3.connect(db)
 pid = con.execute("SELECT id FROM projects ORDER BY id LIMIT 1").fetchone()[0]
 # schema 17 (F3): the search's triggers need an FTS5 this Python's SQLite may not have (contentless_delete): off while
-# inserting, back after, and ycode indexes the new items itself (its backfill, up to the last rowid)
+# inserting, back after, and rcode indexes the new items itself (its backfill, up to the last rowid)
 triggers = con.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'items_fts_%'").fetchall()
 for name, _ in triggers:
     con.execute("DROP TRIGGER %s" % name)
@@ -49,14 +49,14 @@ for t in range(nthreads):
         else:
             rows.append((tid, s, 4, 2, 0, "read", "Read src/file%d.c" % s, text(300), text(6000)))
     item_cols = [r[1] for r in con.execute("PRAGMA table_info(items)")]
-    if "text_len" in item_cols:   # schema 2: the sizes beside each item, as ycode writes them
+    if "text_len" in item_cols:   # schema 2: the sizes beside each item, as rcode writes them
         con.executemany("INSERT INTO items(thread_id, seq, kind, status, resolved, text, title, input, output, text_len, lines, out_len)"
                         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         [r + (len(r[5].encode()), r[5].count("\n"), len(r[8].encode()) if r[8] else 0) for r in rows])
     else:
         con.executemany("INSERT INTO items(thread_id, seq, kind, status, resolved, text, title, input, output) VALUES(?,?,?,?,?,?,?,?,?)", rows)
     cols = [r[1] for r in con.execute("PRAGMA table_info(threads)")]
-    if "turns" in cols:   # schema 1: the counts in the row, as ycode keeps them
+    if "turns" in cols:   # schema 1: the counts in the row, as rcode keeps them
         con.execute("UPDATE threads SET turns = ?, items = ?, last_seq = ? WHERE id = ?",
                     (sum(1 for r in rows if r[2] == 1), len(rows), nitems, tid))
 for _, sql in triggers:

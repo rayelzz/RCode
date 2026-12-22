@@ -1,6 +1,6 @@
 /* gitignore's patterns (ignorepat.h). The matcher works on bytes; a pattern's '*' never crosses a '/', a "**" alone
  * between slashes ("**" then "/" first, "/" then "**" last, or "/", "**", "/" in the middle) does. The way it prunes the stars' tries (the
- * M_* reasons below) is the one git's wildmatch uses; the code is ycode's own. */
+ * M_* reasons below) is the one git's wildmatch uses; the code is rcode's own. */
 #include "text/ignorepat.h"
 #include "base/util.h"
 #include <stdlib.h>

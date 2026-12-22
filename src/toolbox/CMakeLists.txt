@@ -33,8 +33,8 @@ add_executable(RCodeToolbox ${YC_TOOLBOX_SOURCES})
 set_target_properties(RCodeToolbox PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/toolbox/bin")
 set_source_files_properties(${YC_TOOLBOX_OS} ${PROJECT_SOURCE_DIR}/src/os/shortcut_mac.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_include_directories(RCodeToolbox PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/third_party/wuffs ${PROJECT_SOURCE_DIR}/third_party/cui/third_party)
-target_compile_definitions(RCodeToolbox PRIVATE RCODE_TOOLBOX_VERSION="${RCODE_TOOLBOX_VERSION}" YCODE_VERSION_TEXT="${RCODE_TOOLBOX_VERSION}")
-target_link_libraries(RCodeToolbox PRIVATE cui::cui uv_a yyjson ycode_sqlite ycode_zstd ghostty_vt curl z
+target_compile_definitions(RCodeToolbox PRIVATE RCODE_TOOLBOX_VERSION="${RCODE_TOOLBOX_VERSION}" RCODE_VERSION_TEXT="${RCODE_TOOLBOX_VERSION}")
+target_link_libraries(RCodeToolbox PRIVATE cui::cui uv_a yyjson rcode_sqlite rcode_zstd ghostty_vt curl z
     "-framework Cocoa" "-framework CoreText" "-framework ApplicationServices" "-framework Security" "-framework AVFoundation" "-framework ImageIO" "-framework CoreImage"
     "-framework Vision" "-framework NaturalLanguage" "-framework CoreML" "-framework CoreMedia" "-framework CoreVideo" "-framework ScreenCaptureKit" "-framework Speech" "-framework Carbon")
 target_compile_options(RCodeToolbox PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
@@ -42,7 +42,7 @@ target_compile_options(RCodeToolbox PRIVATE -Wall -Wextra -Wno-unused-parameter 
 configure_file("${PACKAGE}/Info.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
 target_link_options(RCodeToolbox PRIVATE "-Wl,-sectcreate,__TEXT,__info_plist,${CMAKE_CURRENT_BINARY_DIR}/Info.plist" "-Wl,-dead_strip")
 set_property(TARGET RCodeToolbox APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
-if(YCODE_ASAN)
+if(RCODE_ASAN)
     target_compile_options(RCodeToolbox PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(RCodeToolbox PRIVATE -fsanitize=address,undefined)
 endif()

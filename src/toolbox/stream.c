@@ -48,7 +48,7 @@ yc_speech_stream *yc_speech_open(const char *project,const char *token,const cha
     bool us=!strcmp(model,"chirp_3");
     const char *location=us ? "us" : "global";
     const char *route="/google.cloud.speech.v2.Speech/StreamingRecognize";
-    s->local=port>0 && port<65536 && getenv("YCODE_SELFTEST") && !strcmp(project,"fixture-project");
+    s->local=port>0 && port<65536 && getenv("RCODE_SELFTEST") && !strcmp(project,"fixture-project");
     s->url=s->local ? yc_printf("http://127.0.0.1:%d%s",port,route) : yc_printf("https://%sspeech.googleapis.com%s",us ? "us-" : "",route);
     add_header(s,"content-type: application/grpc");
     add_header(s,"te: trailers");

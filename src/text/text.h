@@ -14,7 +14,7 @@
  *
  * The idea of a piece table with summed line breaks for big files is Winc's
  * (https://github.com/DEEIX-AI/Winc, crates/winc-editor/src/document/large.rs,
- * Apache-2.0); this tree is ycode's own. */
+ * Apache-2.0); this tree is rcode's own. */
 #ifndef YC_TEXT_H
 #define YC_TEXT_H
 

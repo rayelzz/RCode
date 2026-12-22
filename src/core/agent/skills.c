@@ -141,7 +141,7 @@ char *yc_skills_dirs(const char *root) {
     char *offs = yc_skills_off_joined();   /* J32: the names turned off (the loop's) */
     if (*offs) { line = yc_printf("#off\t%s\t-\n", offs); yc_buf_puts(&b, line); free(line); }
     free(offs);
-    if (CORE.data_dir) {   /* ycode's record of what it installed: read by the worker (no file on the loop) */
+    if (CORE.data_dir) {   /* rcode's record of what it installed: read by the worker (no file on the loop) */
         line = yc_printf("#record\t%s/skills.json\t-\n", CORE.data_dir);
         yc_buf_puts(&b, line); free(line);
     }
@@ -215,7 +215,7 @@ char *yc_res_skills(const char *root, yc_rkey key, const char *extra, size_t *n,
         if (uv_fs_scandir(NULL, &req, dir, 0, NULL) < 0) { uv_fs_req_cleanup(&req); continue; }
         uv_dirent_t e;
         while (uv_fs_scandir_next(&req, &e) != UV_EOF) {
-            if (e.name[0] == '.') continue;   /* (.system, ycode's own temporary ones) */
+            if (e.name[0] == '.') continue;   /* (.system, rcode's own temporary ones) */
             char *path = yc_printf("%s/%s", dir, e.name), *md = yc_printf("%s/SKILL.md", path);
             size_t ml = 0;
             char *text = yc_read_file(md, YC_SKILLMD_READ, &ml);

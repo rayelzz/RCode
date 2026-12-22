@@ -23,7 +23,7 @@ static int newer;       /* yc_store_newer: the schema of a database a newer buil
 static void exec(const char *sql) {
     char *err = NULL;
     if (sqlite3_exec(db, sql, NULL, NULL, &err) != SQLITE_OK) {
-        fprintf(stderr, "ycode: sqlite: %s\n  in: %.120s\n", err ? err : "?", sql);
+        fprintf(stderr, "rcode: sqlite: %s\n  in: %.120s\n", err ? err : "?", sql);
         sqlite3_free(err);
     }
 }
@@ -31,7 +31,7 @@ static void exec(const char *sql) {
 static sqlite3_stmt *prep(const char *sql) {
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK)
-        fprintf(stderr, "ycode: sqlite prepare: %s\n", sqlite3_errmsg(db));
+        fprintf(stderr, "rcode: sqlite prepare: %s\n", sqlite3_errmsg(db));
     return st;
 }
 
@@ -49,7 +49,7 @@ static const char *col(sqlite3_stmt *st, int i) { return (const char *)sqlite3_c
 
 static void step_done(sqlite3_stmt *st) {
     if (!st) return;
-    if (sqlite3_step(st) != SQLITE_DONE) fprintf(stderr, "ycode: sqlite step: %s\n", sqlite3_errmsg(db));
+    if (sqlite3_step(st) != SQLITE_DONE) fprintf(stderr, "rcode: sqlite step: %s\n", sqlite3_errmsg(db));
     sqlite3_finalize(st);
 }
 
@@ -74,7 +74,7 @@ static sqlite3_stmt *prep_kept(const char *sql) {
 static bool step_kept(sqlite3_stmt *st) {
     if (!st) return false;
     bool ok = sqlite3_step(st) == SQLITE_DONE;
-    if (!ok) fprintf(stderr, "ycode: sqlite step: %s\n", sqlite3_errmsg(db));
+    if (!ok) fprintf(stderr, "rcode: sqlite step: %s\n", sqlite3_errmsg(db));
     for (int i = 0; i < CACHED_MAX; i++)
         if (cached[i].st == st) { sqlite3_reset(st); sqlite3_clear_bindings(st); return ok; }
     sqlite3_finalize(st);
@@ -96,7 +96,7 @@ static bool migrate_to(int version, const char *const *steps, size_t n) {
     for (size_t i = 0; i < n; i++) {
         char *err = NULL;
         if (sqlite3_exec(db, steps[i], NULL, NULL, &err) != SQLITE_OK) {
-            fprintf(stderr, "ycode: sqlite: the schema could not be brought to %d: %s\n", version, err ? err : "?");
+            fprintf(stderr, "rcode: sqlite: the schema could not be brought to %d: %s\n", version, err ? err : "?");
             sqlite3_free(err);
             exec("ROLLBACK");
             return false;
@@ -169,7 +169,7 @@ static void migrate(void) {
     };
     if (user_version() < 8 && !migrate_to(8, to8, sizeof to8 / sizeof to8[0])) return;
     /* 9: the sessions it left on switching profiles, and where the next message's handoff starts
-     * (research/ycode-多账号与多供应商设计.html 4); a switch waiting for its first message before it: all of it */
+     * (research/rcode-多账号与多供应商设计.html 4); a switch waiting for its first message before it: all of it */
     static const char *const to9[] = {
         "ALTER TABLE threads ADD COLUMN parked TEXT",
         "ALTER TABLE threads ADD COLUMN handoff_from INTEGER NOT NULL DEFAULT -1",
@@ -184,8 +184,8 @@ static void migrate(void) {
         "PRAGMA user_version = 10",
     };
     if (user_version() < 10 && !migrate_to(10, to10, sizeof to10 / sizeof to10[0])) return;
-    /* 11: the worktrees ycode made, registered (docs/design/worktree/model-create.md): what owns them is the row, not
-     * the path. Each folder the threads named so far becomes one, made by ycode and ready */
+    /* 11: the worktrees rcode made, registered (docs/design/worktree/model-create.md): what owns them is the row, not
+     * the path. Each folder the threads named so far becomes one, made by rcode and ready */
     static const char *const to11[] = {
         "CREATE TABLE IF NOT EXISTS worktrees(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,"
         "  path TEXT NOT NULL UNIQUE, branch TEXT, base_ref TEXT, base_oid TEXT, managed INTEGER NOT NULL DEFAULT 1,"
@@ -199,7 +199,7 @@ static void migrate(void) {
         "PRAGMA user_version = 11",
     };
     if (user_version() < 11 && !migrate_to(11, to11, sizeof to11 / sizeof to11[0])) return;
-    /* 12: the install id its checkpoint refs are under (B1), NULL: an older thread's refs/ycode/checkpoints/<id> */
+    /* 12: the install id its checkpoint refs are under (B1), NULL: an older thread's refs/rcode/checkpoints/<id> */
     static const char *const to12[] = {
         "ALTER TABLE threads ADD COLUMN refs_ns TEXT",
         "PRAGMA user_version = 12",
@@ -851,7 +851,7 @@ bool yc_store_search(const char *query, int64_t thread, int64_t project, int lim
     return ok;
 }
 
-/* RK_PROMPTS: the person's messages in a project's conversations (not a sub-agent's, not a report of ycode's), newest first: its
+/* RK_PROMPTS: the person's messages in a project's conversations (not a sub-agent's, not a report of rcode's), newest first: its
  * threads by their last change, each one's from its last; on a connection of its own (the pool). limit messages at most, from
  * YC_PROMPT_THREADS threads at most (each one a seek on items' key); fn gets each one's thread and text */
 #define YC_PROMPT_THREADS 200
@@ -893,7 +893,7 @@ static void backup_before_migrate(const char *path, int from) {
     st = prep("PRAGMA page_size");
     if (st && sqlite3_step(st) == SQLITE_ROW) page = sqlite3_column_int64(st, 0);
     sqlite3_finalize(st);
-    if (pages * page > STORE_BACKUP_MAX) { fprintf(stderr, "ycode: the database is too big for a copy before its migration\n"); return; }
+    if (pages * page > STORE_BACKUP_MAX) { fprintf(stderr, "rcode: the database is too big for a copy before its migration\n"); return; }
     const char *slash = strrchr(path, '/');
 #ifdef _WIN32
     const char *bs = strrchr(path, '\\');
@@ -911,7 +911,7 @@ static void backup_before_migrate(const char *path, int from) {
     char *sql = sqlite3_mprintf("VACUUM INTO %Q", to);
     char *err = NULL;
     if (sql && sqlite3_exec(db, sql, NULL, NULL, &err) != SQLITE_OK) {
-        fprintf(stderr, "ycode: the copy before the migration failed: %s\n", err ? err : "?");
+        fprintf(stderr, "rcode: the copy before the migration failed: %s\n", err ? err : "?");
         remove(to);
     }
     sqlite3_free(err);
@@ -927,7 +927,7 @@ bool yc_store_open(const char *path) {
     if (sqlite3_open(path, &db) != SQLITE_OK) return false;
     int found = user_version();
     if (found > STORE_VERSION) {   /* a newer build's: not touched (no WAL setting, no table made, no write) */
-        fprintf(stderr, "ycode: %s has schema %d, this build knows %d: not opened\n", path, found, STORE_VERSION);
+        fprintf(stderr, "rcode: %s has schema %d, this build knows %d: not opened\n", path, found, STORE_VERSION);
         newer = found;
         sqlite3_close(db);
         db = NULL;
@@ -942,7 +942,7 @@ bool yc_store_open(const char *path) {
          "CREATE TABLE IF NOT EXISTS checkpoints(thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE, turn INTEGER NOT NULL,"
          "  ref TEXT NOT NULL, PRIMARY KEY(thread_id, turn));"
          "CREATE TABLE IF NOT EXISTS ui_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);");
-    if (found > 0 && found < STORE_VERSION && !getenv("YCODE_NO_DB_BACKUP")) backup_before_migrate(path, found);
+    if (found > 0 && found < STORE_VERSION && !getenv("RCODE_NO_DB_BACKUP")) backup_before_migrate(path, found);
     migrate();
     free(db_path);
     db_path = yc_strdup(path);
@@ -1153,7 +1153,7 @@ int64_t yc_store_add_project(const char *name, const char *path) {
     sqlite3_bind_int64(st, 1, high + 1);
     bind_text(st, 2, name); bind_text(st, 3, path); sqlite3_bind_int64(st, 4, (sqlite3_int64)time(NULL));
     int rc = st ? sqlite3_step(st) : SQLITE_ERROR;
-    if (rc != SQLITE_DONE) fprintf(stderr, "ycode: sqlite step: %s\n", sqlite3_errmsg(db));
+    if (rc != SQLITE_DONE) fprintf(stderr, "rcode: sqlite step: %s\n", sqlite3_errmsg(db));
     if (st) sqlite3_finalize(st);
     /* not added (its path is another project's row, a deleted one waiting for the purge too): 0. Not the last row id, which
      * is another project's: a bot's home made so was the person's own project, and deleting the bot deleted it (12-05) */
@@ -1176,7 +1176,7 @@ void yc_store_project_order(const int64_t *ids, int n) {
     for (int i = 0; i < n && st; i++) {
         sqlite3_reset(st);
         sqlite3_bind_int(st, 1, i + 1); sqlite3_bind_int64(st, 2, ids[i]);
-        if (sqlite3_step(st) != SQLITE_DONE) fprintf(stderr, "ycode: sqlite step: %s\n", sqlite3_errmsg(db));
+        if (sqlite3_step(st) != SQLITE_DONE) fprintf(stderr, "rcode: sqlite step: %s\n", sqlite3_errmsg(db));
     }
     if (st) sqlite3_finalize(st);
     exec("COMMIT");
@@ -1699,6 +1699,16 @@ void yc_store_put_checkpoint(int64_t thread, int turn, const char *ref) {
     step_kept(st);
 }
 
+bool yc_store_legacy_checkpoint(int64_t thread, int turn) {
+    sqlite3_stmt *st = prep("SELECT 1 FROM checkpoints WHERE thread_id=? AND turn=? AND ref GLOB 'refs/ycode/*'");
+    if (!st) return false;
+    sqlite3_bind_int64(st, 1, thread);
+    sqlite3_bind_int(st, 2, turn);
+    bool old = sqlite3_step(st) == SQLITE_ROW;
+    sqlite3_finalize(st);
+    return old;
+}
+
 char *yc_store_get_ui(const char *key) {
     sqlite3_stmt *st = prep("SELECT value FROM ui_state WHERE key = ?");
     char *v = NULL;
@@ -1782,7 +1792,7 @@ void yc_store_wt_set_keep(int64_t id, bool keep) {
     step_done(st);
 }
 
-/* the auto clean's candidates: ready, made by ycode, not kept, of a project there, idle since before `before` */
+/* the auto clean's candidates: ready, made by rcode, not kept, of a project there, idle since before `before` */
 int yc_store_wt_idle(int64_t before, int64_t *ids, int max) {
     sqlite3_stmt *st = prep("SELECT w.id FROM worktrees w JOIN projects p ON p.id = w.project_id AND p.deleted = 0"
                             " WHERE w.state = ? AND w.managed = 1 AND w.keep = 0"

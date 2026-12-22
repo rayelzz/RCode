@@ -339,7 +339,7 @@ void yc_movie_stop(void) {
     if (j.queue) dispatch_async(j.queue,^{ [j finish]; });
 }
 int yc_movie_state(char *file,int cap,double *elapsed) {
-    if (!movie && getenv("YCODE_SELFTEST") && getenv("RCODE_C99_MOVIE")) {
+    if (!movie && getenv("RCODE_SELFTEST") && getenv("RCODE_C99_MOVIE")) {
         movie=[RCodeMovie new];
         movie.url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:getenv("RCODE_C99_MOVIE")]];
         movie.queue=dispatch_queue_create("rcode.test.movie",DISPATCH_QUEUE_SERIAL);

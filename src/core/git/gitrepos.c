@@ -143,8 +143,8 @@ char *yc_git_worktrees(const char *repo, const char *known) {
     char path[1024] = "", raw[1024] = "", branch[256] = "";
     bool locked = false;
     int detailed = 0;
-    char *ours = yc_worktree_parent(repo);   /* under it (or another project's .worktrees): ycode made it (else "external", no delete) */
-    /* git prints resolved paths; ycode's folder (and its threads' worktrees) as set: one under a symlink (macOS's /var,
+    char *ours = yc_worktree_parent(repo);   /* under it (or another project's .worktrees): rcode made it (else "external", no delete) */
+    /* git prints resolved paths; rcode's folder (and its threads' worktrees) as set: one under a symlink (macOS's /var,
      * /tmp) shown as the threads have it, so it is ours and the UI finds its thread */
     char *ours_real = NULL;
     uv_fs_t rq;
@@ -165,7 +165,7 @@ char *yc_git_worktrees(const char *repo, const char *known) {
         else if (!strncmp(line, "branch refs/heads/", 18)) yc_snprintf(branch, sizeof branch, "%s", line + 18);
         else if (!strncmp(line, "locked", 6)) locked = true;
         bool last = !nl || !nl[1];
-        if ((!line[0] || last) && path[0]) {   /* path \t name \t branch \t current \t ahead (-1 unknown) \t changes (-1) \t locked \t ycode's */
+        if ((!line[0] || last) && path[0]) {   /* path \t name \t branch \t current \t ahead (-1 unknown) \t changes (-1) \t locked \t rcode's */
             const char *slash = strrchr(path, '/');
             bool current = here && !strcmp(here, raw);
             bool detail = current || detailed < WT_DETAILS;

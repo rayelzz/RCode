@@ -47,7 +47,7 @@ char *yc_git_fetch(const char *repo);      /* --all --prune */
  * ("W \t path \t name \t branch \t current \t ahead (-1 unknown) \t changes \t locked"), a line each */
 char *yc_git_repos(const char *folder);
 char *yc_git_worktrees(const char *repo, const char *known);   /* NULL: not a repository. known: the threads' worktree
-                                                              * folders as ycode has them, a line each (NULL none): a row
+                                                              * folders as rcode has them, a line each (NULL none): a row
                                                               * that is one of them (git prints it resolved: macOS's /var,
                                                               * a symlink, "//") is printed as the thread has it */
 /* The staging area's version of a file becomes text (NULL: the file leaves the staging area, as

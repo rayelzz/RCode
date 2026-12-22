@@ -470,7 +470,7 @@ char *yc_tools_capture_review(void *window,float x,float y,float width,float hei
         w.hasShadow=YES;
         yc_tools_controls(window,false);
         [w setFrame:frame display:NO];
-        if (!getenv("YCODE_SELFTEST")) [w makeKeyAndOrderFront:nil];
+        if (!getenv("RCODE_SELFTEST")) [w makeKeyAndOrderFront:nil];
     }
     return strdup(NSStringFromRect(w.frame).UTF8String);
 }
@@ -528,7 +528,7 @@ void yc_tools_card_resize(void *window,bool bar,int width,int height) {
     NSRect frame=NSMakeRect(MAX(NSMinX(r),MIN(x,NSMaxX(r)-width)),
                             MAX(NSMinY(r),MIN(y,NSMaxY(r)-height)),width,height);
     [w setFrame:frame display:NO];
-    if (initial && !getenv("YCODE_SELFTEST")) [w orderFrontRegardless];
+    if (initial && !getenv("RCODE_SELFTEST")) [w orderFrontRegardless];
 }
 
 /* 小卡片放不下完整的语言列表，菜单在系统浮层中展开。 */

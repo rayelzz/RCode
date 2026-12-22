@@ -53,7 +53,7 @@ static bool flag(yyjson_val *o,const char *key) { return yyjson_get_bool(yyjson_
 static void watch(const char *json) {
     yyjson_doc *d=yyjson_read(json,strlen(json),0);
     yyjson_val *o=yyjson_doc_get_root(d);
-    listening=flag(o,"on") && !getenv("YCODE_SELFTEST") && !getenv("RCODE_NO_TOOLS");
+    listening=flag(o,"on") && !getenv("RCODE_SELFTEST") && !getenv("RCODE_NO_TOOLS");
     if (listening) yc_tools_watch(flag(o,"selection"),flag(o,"clipboard"),flag(o,"plain"),image,yc_jstr(o,"exclude"),yc_jstr(o,"bindings"),action);
     else yc_tools_unwatch();
     yyjson_doc_free(d);
@@ -73,7 +73,7 @@ static void look(bool lists) {
 static void desk(const yc_msg *m) {
     static const int titles[YC_PERM_COUNT]={TR_toolbox_mic,TR_tool_perm_speech,TR_toolbox_ax,TR_tool_perm_screen,TR_toolbox_camera,TR_toolbox_monitor};
     const char *op=m->s1;
-    bool test=getenv("YCODE_SELFTEST")!=NULL;          /* 自测不弹系统对话框 */
+    bool test=getenv("RCODE_SELFTEST")!=NULL;          /* 自测不弹系统对话框 */
     if (!strcmp(op,"watch")) watch(m->s2);
     else if (!strcmp(op,"look")) look(m->i1);
     else if (test) return;

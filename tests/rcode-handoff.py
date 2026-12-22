@@ -26,13 +26,13 @@ def run(mode, folder):
     project = folder / "project"
     project.mkdir()
     agents = [dict(id="test-" + name, name=name, driver=name, command=sys.executable,
-                   args=["-I", str(tests / ("mock_" + name + ".py"))], env={"YCODE_TEST_HANDOFF": mode})
+                   args=["-I", str(tests / ("mock_" + name + ".py"))], env={"RCODE_TEST_HANDOFF": mode})
               for name in ("codex", "claude")]
     (data / "agents.json").write_text(json.dumps(agents))
     answer = "请按以下规则实施。\n" + "保持原有设置。\n" * 500 + "最后一条约束是保留旧路径。"
     (data / "plan.txt").write_text(answer)
-    env = dict(PATH=os.environ["PATH"], HOME=str(folder), RCODE_DATA_DIR=str(data), YCODE_NO_TRAY="1",
-               SHELL="/bin/sh", YCODE_SELFTEST=str(project), USER=os.environ["USER"], LANG="en_US.UTF-8")
+    env = dict(PATH=os.environ["PATH"], HOME=str(folder), RCODE_DATA_DIR=str(data), RCODE_NO_TRAY="1",
+               SHELL="/bin/sh", RCODE_SELFTEST=str(project), USER=os.environ["USER"], LANG="en_US.UTF-8")
     with core(data, env) as client:
         client.send(str(project), kind="CMD_ADD_PROJECT")
         project_id = client.receive(kind="EV_PROJECT")[1][1]

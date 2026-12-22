@@ -225,7 +225,7 @@ static void free_commands(ui_thread *t) {
 }
 
 void model_commands(ui_thread *t, const char *json) {
-    static const char *const groups[] = { "ycode", "builtin", "project", "user", "skill", "plugin", "other" };
+    static const char *const groups[] = { "rcode", "builtin", "project", "user", "skill", "plugin", "other" };
     free_commands(t);
     yyjson_doc *d = json ? yyjson_read(json, strlen(json), 0) : NULL;
     yyjson_val *arr = yyjson_doc_get_root(d);

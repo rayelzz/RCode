@@ -2,17 +2,17 @@
  * (or the project), so each is confirmed with its path shown:
  *   CMD_SKILL STAGE   s1 a git URL or a folder, i2 1 the project's (ver its root) else the shared ~/.agents/skills:
  *                     cloned (git clone --depth 1, the NET lane, 120 s) or copied (SKILL_COPY_FILES / _BYTES at most)
- *                     into "<dest>/.ycode-tmp-<n>"; its SKILL.md read, its files listed (scripts marked): EV_SKILL_STAGED
+ *                     into "<dest>/.rcode-tmp-<n>"; its SKILL.md read, its files listed (scripts marked): EV_SKILL_STAGED
  *   CMD_SKILL INSTALL s1 the staged folder: renamed to <dest>/<name> (one there: refused); the shared folder's also
  *                     linked from each Claude profile's skills folder (a folder there that is not a link: a conflict,
  *                     left; a link elsewhere: left, said, unless i2 1: the person chose to replace it, asked at the
  *                     confirmation, whose staged list has a "#link \t at \t target" line each); recorded in skills.json
  *   CMD_SKILL DISCARD s1 the staged folder: removed
- *   CMD_SKILL REMOVE  s1 a name ycode installed: its links (those it made) and its folder to the trash
- *   CMD_SKILL UPDATE  s1 a name ycode installed from git: fetched (--depth 1, the NET lane); newer: its diff (at most
+ *   CMD_SKILL REMOVE  s1 a name rcode installed: its links (those it made) and its folder to the trash
+ *   CMD_SKILL UPDATE  s1 a name rcode installed from git: fetched (--depth 1, the NET lane); newer: its diff (at most
  *                     SKILL_DIFF_MAX) and the files it changes (scripts marked) as EV_SKILL_STAGED with i2 1, to confirm
  *   CMD_SKILL UPDATE_APPLY s1 the name: its folder moved to what was fetched (local changes: refused, said)
- * At start the shared folder's .ycode-tmp-* left from before go. */
+ * At start the shared folder's .rcode-tmp-* left from before go. */
 #include "core/core_internal.h"
 #include "core/agent/skills.h"
 #include "core/res.h"
@@ -37,7 +37,7 @@
 
 static const char *home_dir(void) { return yc_home_dir(); }
 
-/* ---- skills.json: what ycode installed {name: {path, source, links: [..]}} ---- */
+/* ---- skills.json: what rcode installed {name: {path, source, links: [..]}} ---- */
 static char *record_path(void) { return yc_printf("%s/skills.json", CORE.data_dir); }
 
 static yyjson_mut_doc *record_read(void) {
@@ -158,7 +158,7 @@ static void list_files(const char *dir, const char *rel, yc_buf *b, int *n, int 
 static void stage_work(void *u) {
     skill_job *j = u;
     yc_mkdirs(j->dest);
-    j->tmp = yc_printf("%s/.ycode-tmp-%llx", j->dest, (unsigned long long)((uint64_t)(yc_now() * 1000.0)));
+    j->tmp = yc_printf("%s/.rcode-tmp-%llx", j->dest, (unsigned long long)((uint64_t)(yc_now() * 1000.0)));
     if (is_url(j->source)) {
         char *argv[] = { "git", "clone", "--depth", "1", "--quiet", j->source, j->tmp, NULL };
         char *env[] = { "GIT_TERMINAL_PROMPT=0", NULL };
@@ -208,7 +208,7 @@ static void stage_work(void *u) {
     yc_buf_free(&b);
 }
 
-static void rmtree(const char *path, int depth) {   /* a staged folder (ours, under .ycode-tmp-) */
+static void rmtree(const char *path, int depth) {   /* a staged folder (ours, under .rcode-tmp-) */
     uv_fs_t req;
     if (depth > 20 || uv_fs_scandir(NULL, &req, path, 0, NULL) < 0) { uv_fs_req_cleanup(&req); remove(path); return; }
     uv_dirent_t e;
@@ -253,7 +253,7 @@ static void unlink_link(const char *at);
 static void install_work(void *u) {
     skill_job *j = u;
     char *slash = strrchr(j->tmp, '/');
-    if (!slash || strncmp(slash + 1, ".ycode-tmp-", 11)) { j->err = yc_strdup(YC_T("core-skill-bad-name")); return; }
+    if (!slash || strncmp(slash + 1, ".rcode-tmp-", 11)) { j->err = yc_strdup(YC_T("core-skill-bad-name")); return; }
     char *dest_dir = yc_strndup(j->tmp, (size_t)(slash - j->tmp));
     char *final = yc_printf("%s/%s", dest_dir, j->name);
     free(dest_dir);
@@ -331,7 +331,7 @@ static void done_after(void *u, bool ran) {
 }
 
 /* ---- updates (J31: git pull, its diff confirmed first) ---- */
-static char *installed_path(const char *name) {   /* where ycode put it (skills.json), NULL not ours */
+static char *installed_path(const char *name) {   /* where rcode put it (skills.json), NULL not ours */
     yyjson_mut_doc *md = record_read();
     const char *p = yyjson_mut_get_str(yyjson_mut_obj_get(yyjson_mut_obj_get(yyjson_mut_doc_get_root(md), name), "path"));
     char *r = p ? yc_strdup(p) : NULL;
@@ -428,7 +428,7 @@ static void update_apply_work(void *u) {
     if (j->err != o) free(o);
 }
 
-static void discard_work(void *u) { skill_job *j = u; if (j->tmp && strstr(j->tmp, "/.ycode-tmp-")) rmtree(j->tmp, 0); }
+static void discard_work(void *u) { skill_job *j = u; if (j->tmp && strstr(j->tmp, "/.rcode-tmp-")) rmtree(j->tmp, 0); }
 
 void yc_skill_command(int op, const char *s1, const char *role, int i2, int64_t root) {
     skill_job *j = calloc(1, sizeof *j);
@@ -446,7 +446,7 @@ void yc_skill_command(int op, const char *s1, const char *role, int i2, int64_t 
         yc_sched(&(yc_task_opts){ .lane = is_url(s1) ? YC_LANE_NET : YC_LANE_IO, .prio = YC_PRIO_VISIBLE, .seconds = SKILL_CLONE_SECONDS + 10 }, stage_work, stage_after, j);
         return;
     }
-    if (op == YC_SKILL_INSTALL && s1 && strstr(s1, "/.ycode-tmp-")) {
+    if (op == YC_SKILL_INSTALL && s1 && strstr(s1, "/.rcode-tmp-")) {
         j->tmp = yc_strdup(s1);
         j->name = NULL;
         char *mdp = yc_printf("%s/SKILL.md", s1);   /* (its name again, as staged) */
@@ -458,7 +458,7 @@ void yc_skill_command(int op, const char *s1, const char *role, int i2, int64_t 
         free(text);
         const char *dflt = strrchr(s1, '/') + 1;
         j->name = yc_strdup(text && m.name[0] ? m.name : dflt);
-        bool shared = home && !strncmp(s1, home, strlen(home)) && strstr(s1, "/.agents/skills/.ycode-tmp-");
+        bool shared = home && !strncmp(s1, home, strlen(home)) && strstr(s1, "/.agents/skills/.rcode-tmp-");
         if (shared) claude_skill_dirs(j, home);   /* each Claude profile's skills folder: linked to it */
         j->replace_links = i2 == 1;
         yc_sched(&(yc_task_opts){ .lane = YC_LANE_IO, .prio = YC_PRIO_VISIBLE, .flags = YC_TASK_KEEP, .serial = "skills.json" }, install_work, done_after, j);
@@ -483,14 +483,14 @@ void yc_skill_command(int op, const char *s1, const char *role, int i2, int64_t 
     job_free(j);
 }
 
-/* at start: what an install left half done (.ycode-tmp-* in the shared folder) */
+/* at start: what an install left half done (.rcode-tmp-* in the shared folder) */
 static void sweep_work(void *u) {
     char *dir = u;
     uv_fs_t req;
     if (uv_fs_scandir(NULL, &req, dir, 0, NULL) >= 0) {
         uv_dirent_t e;
         while (uv_fs_scandir_next(&req, &e) != UV_EOF)
-            if (!strncmp(e.name, ".ycode-tmp-", 11)) { char *p = yc_printf("%s/%s", dir, e.name); rmtree(p, 0); free(p); }
+            if (!strncmp(e.name, ".rcode-tmp-", 11)) { char *p = yc_printf("%s/%s", dir, e.name); rmtree(p, 0); free(p); }
     }
     uv_fs_req_cleanup(&req);
 }

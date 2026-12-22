@@ -28,9 +28,9 @@ static char *read_all(const char *path, size_t *len) {
 static void differential(void) {
     char path[2048];
     size_t elen, clen;
-    snprintf(path, sizeof path, "%s/tests/unit/data/syntax/expected.txt", YCODE_SOURCE_DIR);
+    snprintf(path, sizeof path, "%s/tests/unit/data/syntax/expected.txt", RCODE_SOURCE_DIR);
     char *expected = read_all(path, &elen);
-    snprintf(path, sizeof path, "%s/tests/unit/data/syntax/corpus.txt", YCODE_SOURCE_DIR);
+    snprintf(path, sizeof path, "%s/tests/unit/data/syntax/corpus.txt", RCODE_SOURCE_DIR);
     char *corpus = read_all(path, &clen);
     CHECK(expected && corpus);
     if (!expected || !corpus) return;
@@ -56,7 +56,7 @@ static void differential(void) {
             *end = 0;   /* Git may check out the corpus list with CRLF on Windows. */
             static const char fixture_dir[] = "tests/unit/data/syntax/";
             bool required = !strncmp(cp, fixture_dir, sizeof fixture_dir - 1);
-            snprintf(path, sizeof path, "%s/%s", YCODE_SOURCE_DIR, cp);
+            snprintf(path, sizeof path, "%s/%s", RCODE_SOURCE_DIR, cp);
             cp = next;
             free(text);
             size_t tl;

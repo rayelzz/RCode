@@ -309,7 +309,7 @@ char *yc_claude_options(const char *models_json, const char *mode, const char *m
         yyjson_mut_arr_append(arr, m);
     }
     /* the thinking level, when the current model has levels (initialize's supportedEffortLevels) and the
-     * one in effect is known: a model without them shows none (research/ycode-对话页优化设计.html 2, 11) */
+     * one in effect is known: a model without them shows none (research/rcode-对话页优化设计.html 2, 11) */
     yyjson_val *cur = NULL, *x;
     size_t i, n;
     yyjson_arr_foreach(ml, i, n, x) {
@@ -1090,7 +1090,7 @@ bool yc_claude_probe(const yc_agent *a, const char *cwd) {
     argv[n++] = "--permission-prompt-tool=stdio";
     argv[n++] = "--setting-sources=";
     argv[n] = NULL;
-    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=ycode", "YCODE_PROBE_RUN=1", NULL };
+    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=rcode", "RCODE_PROBE_RUN=1", NULL };
     char **env = yc_agent_env(a, extra, &err);
     cl_probe *p = calloc(1, sizeof *p);
     if (!p) abort();
@@ -1141,7 +1141,7 @@ static bool start(yc_thread *t, const char *resume_at, bool fork) {
     if (a_mode) argv[n++] = a_mode;
     if (a_model) argv[n++] = a_model;
     if (a_effort) argv[n++] = a_effort;
-    /* ycode's tools (core/mcp/mcp.c): a config file of its own token; the wait may be long (MCP_TOOL_TIMEOUT, ms) */
+    /* rcode's tools (core/mcp/mcp.c): a config file of its own token; the wait may be long (MCP_TOOL_TIMEOUT, ms) */
     char *mcp = yc_mcp_claude_config(t->id);
     if (mcp) { argv[n++] = "--mcp-config"; argv[n++] = mcp; }
     /* batch 8 J2: a role's background, from a file (0600; not on the command line: long, and seen in the process
@@ -1149,9 +1149,9 @@ static bool start(yc_thread *t, const char *resume_at, bool fork) {
     char *role_bg = yc_role_background_file(t);
     if (role_bg) { argv[n++] = "--append-system-prompt-file"; argv[n++] = role_bg; }
     bool strict = false;
-    char *lib_mcp = yc_mcp_lib_claude_config(t, &strict);   /* batch 8 J41: ycode's MCP library (its role's whitelist), a file of its own */
+    char *lib_mcp = yc_mcp_lib_claude_config(t, &strict);   /* batch 8 J41: rcode's MCP library (its role's whitelist), a file of its own */
     if (lib_mcp) { argv[n++] = "--mcp-config"; argv[n++] = lib_mcp; }
-    if (strict) argv[n++] = "--strict-mcp-config";   /* J44: only those (and ycode's own); J43: Claude's own that stay are in the file */
+    if (strict) argv[n++] = "--strict-mcp-config";   /* J44: only those (and rcode's own); J43: Claude's own that stay are in the file */
     /* J32, J33: the skills off for this session (this session's settings only: no file of Claude's written), and the
      * role's own skills as a plugin folder (checked with 2.1.319) */
     char *sk_settings = yc_skills_claude_settings(t), *sk_plugin = yc_skills_claude_plugin(t);
@@ -1160,7 +1160,7 @@ static bool start(yc_thread *t, const char *resume_at, bool fork) {
     char *plugins = yc_plugins_skills(t);   /* the enabled plugins' skills, a folder of the same kind */
     if (plugins) { argv[n++] = "--plugin-dir"; argv[n++] = plugins; }
     argv[n] = NULL;
-    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=ycode", "CLAUDE_CODE_SDK_READS_SESSION_STATE=1", mcp ? "MCP_TOOL_TIMEOUT=3700000" : NULL, NULL };
+    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=rcode", "CLAUDE_CODE_SDK_READS_SESSION_STATE=1", mcp ? "MCP_TOOL_TIMEOUT=3700000" : NULL, NULL };
     char **env = yc_agent_env(a, extra, &err);   /* a profile's home and variables; NULL: one it uses is not set (err) */
     cl_sess *s = calloc(1, sizeof *s);
     t->drv = s;
@@ -1321,7 +1321,7 @@ static bool drv_bg_stop(yc_thread *t, const char *task) {
     return true;
 }
 
-/* renamed in ycode: the session's name in the CLI too (control_request rename_session; it says session_title_changed back) */
+/* renamed in rcode: the session's name in the CLI too (control_request rename_session; it says session_title_changed back) */
 static bool drv_rename(yc_thread *t, const char *title) {
     cl_sess *s = sess(t);
     if (!s || !s->rpc || !title || !*title) return false;

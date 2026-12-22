@@ -1,4 +1,4 @@
-/* The UI's copies of resources (research/ycode-异步资源设计.html 5): a view says, each frame it is
+/* The UI's copies of resources (research/rcode-异步资源设计.html 5): a view says, each frame it is
  * built, which keys it uses (ui_res_use); at the frame's end the registry subscribes to new ones,
  * tells the core of a changed priority, and lets go of keys unused for UI_RES_GRACE seconds. A key
  * let go of keeps its copy (a cache, within UI_RES_CACHE_BYTES), and a subscription again tells the

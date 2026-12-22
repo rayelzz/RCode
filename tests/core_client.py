@@ -1,4 +1,4 @@
-"""直接和常驻后台（ycode --core）说话的客户端，给不经过窗口的测试用。消息编号从 src/proto/msg.h 读出来，格式同 src/proto/wire.c。
+"""直接和常驻后台（rcode --core）说话的客户端，给不经过窗口的测试用。消息编号从 src/proto/msg.h 读出来，格式同 src/proto/wire.c。
 
 不读取用户的账号和资料：数据目录、家目录都由测试给出临时的。"""
 from contextlib import contextmanager
@@ -12,7 +12,7 @@ import subprocess
 import time
 
 root = Path(__file__).resolve().parents[1]
-exe = os.environ.get("RCODE_TEST_EXE") or str(root / "build-dev/debug/ycode")
+exe = os.environ.get("RCODE_TEST_EXE") or str(root / "build-dev/debug/rcode")
 header = re.sub(r"/\*.*?\*/", "", (root / "src/proto/msg.h").read_text(), flags=re.S)
 ids = {}
 for prefix, first in [("EV", 0), ("CMD", 100)]:

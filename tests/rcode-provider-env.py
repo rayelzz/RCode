@@ -29,12 +29,12 @@ with tempfile.TemporaryDirectory(prefix="rcode-env-", dir="/tmp") as tmp:
     shell = home/"login"
     shell.write_text('#!/bin/sh\nexport PATH="$HOME/tools:/usr/bin:/bin"\nexec /bin/sh -c "$4"\n')
     shell.chmod(0o700)
-    env = dict(HOME=tmp, SHELL=str(shell), PATH="/usr/bin:/bin", TERM="dumb", YCODE_NO_TRAY="1",
-               YCODE_PROBE="off", YCODE_SELFTEST=tmp)
+    env = dict(HOME=tmp, SHELL=str(shell), PATH="/usr/bin:/bin", TERM="dumb", RCODE_NO_TRAY="1",
+               RCODE_PROBE="off", RCODE_SELFTEST=tmp)
     both = {"codex-cli", "claude-code"}
     cache = data/"env.cache"
     # 上一版把打包工具的短 PATH 当作有效环境写到了磁盘。
-    old = b"ycode-env 1\0" + bytes(shell) + b"\0" + str(int(time.time())).encode() + b"\0TERM=dumb\0PATH=/usr/bin:/bin\0"
+    old = b"rcode-env 1\0" + bytes(shell) + b"\0" + str(int(time.time())).encode() + b"\0TERM=dumb\0PATH=/usr/bin:/bin\0"
     cache.write_bytes(old)
     cache.chmod(0o600)
     got = run(data, env)
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="rcode-env-", dir="/tmp") as tmp:
     good = cache.read_bytes()
     login = shell.read_text()
     shell.write_text("#!/bin/sh\nsleep 10\n")
-    assert run(data, dict(env, YCODE_ENV_TIMEOUT="150"), refresh=True) == both
+    assert run(data, dict(env, RCODE_ENV_TIMEOUT="150"), refresh=True) == both
     assert cache.read_bytes() == good
     print("登录脚本超时不覆盖有效缓存")
     shell.write_text(login)

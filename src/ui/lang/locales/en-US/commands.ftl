@@ -82,7 +82,7 @@ cmd-new-bot = New bot
 cmd-bot-automations = Bot automations
 cmd-export = Export the conversation as Markdown
 
-# the macOS menu bar (L7): ycode's menus, between its application menu and Window
+# the macOS menu bar (L7): rcode's menus, between its application menu and Window
 menu-file = File
 menu-edit = Edit
 menu-view = View

@@ -18,9 +18,9 @@ const char *yc_claude_tool_kind(const char *name) {
     if (!strcmp(name, "Edit") || !strcmp(name, "Write") || !strcmp(name, "MultiEdit") || !strcmp(name, "NotebookEdit")) return "edit";
     if (!strcmp(name, "Bash") || !strcmp(name, "BashOutput") || !strcmp(name, "KillShell")) return "execute";
     if (!strcmp(name, "Grep")) return "search";
-    if (!strcmp(name, "Glob") || !strcmp(name, "LS")) return "list";   /* ycode's own beside ACP's kinds: a folder's files listed */
+    if (!strcmp(name, "Glob") || !strcmp(name, "LS")) return "list";   /* rcode's own beside ACP's kinds: a folder's files listed */
     if (!strcmp(name, "WebFetch") || !strcmp(name, "WebSearch")) return "fetch";
-    if (!strcmp(name, "Agent") || !strcmp(name, "Task")) return "agent";   /* a sub-agent (ycode's kind beside ACP's): its steps under it */
+    if (!strcmp(name, "Agent") || !strcmp(name, "Task")) return "agent";   /* a sub-agent (rcode's kind beside ACP's): its steps under it */
     return "other";
 }
 

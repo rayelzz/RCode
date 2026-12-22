@@ -259,7 +259,7 @@ void kit_cui_strings(cui_ctx *ui) {
         static const int W[7] = { TR_cal_weekday_1, TR_cal_weekday_2, TR_cal_weekday_3, TR_cal_weekday_4, TR_cal_weekday_5, TR_cal_weekday_6, TR_cal_weekday_7 };
         memset(&t, 0, sizeof t);
         for (int i = 0; i < 12; i++) { t.month[i] = yc_tr(M[i]); t.month_short[i] = yc_tr(MONTH_SHORT[i]); }
-        for (int i = 0; i < 7; i++) t.weekday_min[i] = yc_tr(W[i]);   /* (the others: CUI's English; no CUI part ycode uses shows them) */
+        for (int i = 0; i < 7; i++) t.weekday_min[i] = yc_tr(W[i]);   /* (the others: CUI's English; no CUI part rcode uses shows them) */
         t.today = TR(cal_today);
         t.month_year = TR(cal_month_year);
         t.prev_month = TR(cal_prev_month);

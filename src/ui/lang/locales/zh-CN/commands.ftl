@@ -82,7 +82,7 @@ cmd-new-bot = 新建 bot
 cmd-bot-automations = bot 的自动化
 cmd-export = 把对话导出为 Markdown
 
-# macOS 菜单栏（L7）：ycode 自己的菜单，在应用菜单和“窗口”之间
+# macOS 菜单栏（L7）：rcode 自己的菜单，在应用菜单和“窗口”之间
 menu-file = 文件
 menu-edit = 编辑
 menu-view = 显示

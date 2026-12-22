@@ -14,7 +14,7 @@ def read(client, resource, path):
 
 def core(probe):
     env = dict(HOME=str(root), PATH=str(root)+":/usr/bin:/bin", TERM="xterm",
-               YCODE_SELFTEST=str(project), YCODE_NO_TRAY="1", YCODE_PROBE=probe)
+               RCODE_SELFTEST=str(project), RCODE_NO_TRAY="1", RCODE_PROBE=probe)
     return core_client.core(data, env, "test-catalog", cwd=root)
 
 

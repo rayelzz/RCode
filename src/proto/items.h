@@ -1,4 +1,4 @@
-/* A thread's items as the core sends them to a client (research/ycode-异步资源设计.html 4, step 5):
+/* A thread's items as the core sends them to a client (research/rcode-异步资源设计.html 4, step 5):
  *
  * - RK_ITEMS' data is the index: a fixed size entry per item (yc_index_entry), enough to lay the
  *   conversation out with estimated heights and to know which items a page holds, without their text.
@@ -55,7 +55,7 @@ void yc_page_put(yc_buf *b, const yc_index_entry *e, const char *text, size_t te
  * not well formed */
 bool yc_page_next(const char *data, size_t n, size_t *at, yc_page_item *it);
 
-/* A turn waiting for review (research/ycode-界面形态.html 4.6): what it changed, between its two
+/* A turn waiting for review (research/rcode-界面形态.html 4.6): what it changed, between its two
  * checkpoints. The core keeps it in the thread's row and sends it in EV_SUMMARY's s4, as text:
  * "turn files added removed". Cleared when its changes are opened (CMD_REVIEWED) or a turn starts. */
 typedef struct { int turn, files, added, removed, problems; } yc_review;   /* problems: new in the turn (lint step 3) */

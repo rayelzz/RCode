@@ -1,8 +1,8 @@
-/* The system's permissions for what ycode and the programs it starts touch (perms_mac.c; perms_other.c
+/* The system's permissions for what rcode and the programs it starts touch (perms_mac.c; perms_other.c
  * elsewhere, where there are none to ask for). On macOS privacy permissions (TCC) are given to the
- * "responsible" app: ycode.app for itself and the core it starts (disclaimed, os/daemon.h), and for
- * every agent, shell and git under them; the terminal that started it when ycode runs as a bare
- * executable (build/ycode). They are kept by the app's code signature: an ad hoc signed build's is its
+ * "responsible" app: rcode.app for itself and the core it starts (disclaimed, os/daemon.h), and for
+ * every agent, shell and git under them; the terminal that started it when rcode runs as a bare
+ * executable (build/rcode). They are kept by the app's code signature: an ad hoc signed build's is its
  * hash, new with every build, so the system forgets them after each one (yc_perm_signature).
  *
  * Nothing here shows a prompt: a folder's the system asks about itself the first time it is touched (Info.plist
@@ -25,7 +25,7 @@ int yc_perm_accessibility(void);
 bool yc_perm_owner(char *name, size_t cap);
 
 enum { YC_SIGN_NONE, YC_SIGN_ADHOC, YC_SIGN_CERT /* a certificate of one's own */, YC_SIGN_DEVID };
-/* how this executable is signed, and by whom ("Developer ID Application: ...", "ycode dev"); NONE elsewhere */
+/* how this executable is signed, and by whom ("Developer ID Application: ...", "rcode dev"); NONE elsewhere */
 int yc_perm_signature(char *who, size_t cap);
 
 #endif

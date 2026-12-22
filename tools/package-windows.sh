@@ -51,16 +51,16 @@ JOBS=$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null ||
 cmake -S "$ROOT" -B "$B" \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/packaging/windows/mingw-x64.cmake" \
     -DCMAKE_BUILD_TYPE=Release -DRCODE_CHANNEL="$CHANNEL" -DRCODE_FETCH_WEBVIEW2=ON -DRCODE_BUILD_WINDOWS_REMOTE=ON >/dev/null
-cmake --build "$B" -j"$JOBS" --target ycode
+cmake --build "$B" -j"$JOBS" --target rcode
 IDENTITY="$B/rcode-windows-identity.nsh"
 STEM=$(sed -n 's/^!define PRODUCT_STEM "\([^"]*\)".*/\1/p' "$IDENTITY")
 case "$STEM:$CHANNEL" in rcode-dev:dev|rcode:release) ;; *) echo "unexpected staged identity" >&2; exit 2 ;; esac
 BASE="$STEM-$VERSION-windows-x64"
 
-# ---- stage: exactly what the package holds (the ycode component of packaging/packaging.cmake) ----
+# ---- stage: exactly what the package holds (the rcode component of packaging/packaging.cmake) ----
 STAGE="$B/stage"
 rm -rf "$STAGE"
-cmake --install "$B" --component ycode --prefix "$STAGE" --strip >/dev/null
+cmake --install "$B" --component rcode --prefix "$STAGE" --strip >/dev/null
 
 # Verify the executable only imports standard Windows system / UCRT DLLs (no stray MinGW runtime DLLs)
 if command -v x86_64-w64-mingw32-objdump >/dev/null 2>&1; then

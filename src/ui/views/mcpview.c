@@ -1,5 +1,5 @@
-/* The settings' MCP page (batch 8 step 5, docs/design/roles/mcp.md J40, J46): ycode's own servers (on or off, edit,
- * delete, "add a server"), the ones Claude Code configured itself (each importable into ycode's), the repository's
+/* The settings' MCP page (batch 8 step 5, docs/design/roles/mcp.md J40, J46): rcode's own servers (on or off, edit,
+ * delete, "add a server"), the ones Claude Code configured itself (each importable into rcode's), the repository's
  * .mcp.json (shown only: the CLI reads it). RK_MCP for the folder the window is on, decoded again only when its version
  * changes; the values of variables and headers never come here (masked: "•••" keeps them when a server is saved). */
 #include "ui/ui_internal.h"
@@ -159,7 +159,7 @@ static void library_rows(cui_ctx *ui, yyjson_val *arr) {
         cui_push_id_int(ui, (int)i);
         kit_setting_begin_ex(ui, "srv", name ? name : "?", &(kit_setting_opts){ .description = what });
         cui_row(ui, .gap = 12, .align = CUI_ALIGN_CENTER) {
-            if (kit_link(ui, "test", TR(mcp_test))) {   /* ycode connects to it once (mcptest.c): the outcome in the row's line */
+            if (kit_link(ui, "test", TR(mcp_test))) {   /* rcode connects to it once (mcptest.c): the outcome in the row's line */
                 yc_msg *m = yc_msg_new(CMD_MCP);
                 m->i1 = YC_MCP_TEST;
                 m->s1 = yc_strdup(name);
@@ -185,7 +185,7 @@ static void library_rows(cui_ctx *ui, yyjson_val *arr) {
     }
 }
 
-static void own_switch(cui_ctx *ui, const char *cli, const char *name, bool off) {   /* J43: in ycode's sessions, or not */
+static void own_switch(cui_ctx *ui, const char *cli, const char *name, bool off) {   /* J43: in rcode's sessions, or not */
     if (!name) return;
     kit_text(ui, TR(mcp_in_sessions), .small = true, .tone = KIT_TONE_DIM, .nowrap = true);   /* (what the switch is: not the import beside it) */
     if (!kit_switch(ui, "on", !off)) return;
@@ -234,7 +234,7 @@ static void others_rows(cui_ctx *ui, yyjson_val *arr, bool importable, const cha
         seen_of(name, what, sizeof what);
         cui_push_id_int(ui, 2000 + (int)i);
         kit_setting_begin_ex(ui, "own", name ? name : "?", &(kit_setting_opts){ .description = what });
-        if (importable && yyjson_is_true(yyjson_obj_get(o, "in_ycode"))) kit_text(ui, TR(mcp_in_ycode), .small = true, .tone = KIT_TONE_DIM);
+        if (importable && yyjson_is_true(yyjson_obj_get(o, "in_rcode"))) kit_text(ui, TR(mcp_in_rcode), .small = true, .tone = KIT_TONE_DIM);
         else if (importable && kit_link(ui, "import", TR(mcp_import))) {
             yc_msg *m = yc_msg_new(CMD_MCP);
             m->i1 = YC_MCP_IMPORT;

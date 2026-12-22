@@ -8,20 +8,20 @@
 static bool has(const char *text, const char *s) { return text && strstr(text, s) != NULL; }
 
 void test_memlines(void) {
-    const char *t = "# Memory\n\n- 2026-12-01 Rule(ycode): never push on Friday\n* Prefers: short answers \xc2\xb7 from: x\n"
+    const char *t = "# Memory\n\n- 2026-12-01 Rule(rcode): never push on Friday\n* Prefers: short answers \xc2\xb7 from: x\n"
                     "```\n- Rule: in a fence\n```\n- always ask first\n- \xe4\xbb\xa5\xe5\x90\x8e\xe9\x83\xbd\xe7\x94\xa8\xe4\xb8\xad\xe6\x96\x87\n"
                     "- Fact: the build takes 3 min\nplain text\n- \n";
     yc_mem_facts fs;
     yc_mem_parse(t, strlen(t), &fs);
     CHECK(fs.n == 5 && !fs.more);
-    CHECK(fs.f[0].kind == YC_MEM_RULE && fs.f[0].dated && fs.f[0].prot && fs.f[0].scope_len == 5 && !strcmp(fs.f[0].key, "rule(ycode): never push on friday"));
+    CHECK(fs.f[0].kind == YC_MEM_RULE && fs.f[0].dated && fs.f[0].prot && fs.f[0].scope_len == 5 && !strcmp(fs.f[0].key, "rule(rcode): never push on friday"));
     CHECK(fs.f[1].kind == YC_MEM_PREFERS && fs.f[1].marked && !strcmp(fs.f[1].key, "prefers: short answers"));   /* the mark not in its identity */
     CHECK(fs.f[2].kind == YC_MEM_NONE && fs.f[2].prot);    /* untyped, a standing word */
     CHECK(fs.f[3].prot);                                    /* 以后… */
     CHECK(fs.f[4].kind == YC_MEM_FACT && !fs.f[4].prot);
     yc_mem_facts_free(&fs);
-    char *k = yc_mem_key_of("  Rule(YCode):   Never   push on friday ", 41);
-    CHECK(k && !strcmp(k, "rule(ycode): never push on friday"));
+    char *k = yc_mem_key_of("  Rule(RCode):   Never   push on friday ", 41);
+    CHECK(k && !strcmp(k, "rule(rcode): never push on friday"));
     free(k);
 
     /* a turn not the owner's: its lost rule back where it was, its new rule kept out, its new fact marked and dated */
@@ -43,14 +43,14 @@ void test_memlines(void) {
     yc_mem_result_free(&r);
 
     /* an edit of a rule: the owner's turn changes it; another's puts it back and asks about the new words */
-    const char *r2 = "- Rule: send the report at 8\n- Fact: the repo is ycode\n";
-    const char *f2 = "- Rule: send the report at 9\n- Fact: the repo is ycode now\n";
+    const char *r2 = "- Rule: send the report at 8\n- Fact: the repo is rcode\n";
+    const char *f2 = "- Rule: send the report at 9\n- Fact: the repo is rcode now\n";
     yc_mem_reconcile(r2, strlen(r2), f2, strlen(f2), &mine, &r);
     CHECK(r.nremoved == 2 && r.nadded == 2 && r.nrestored == 0 && has(r.file, "Rule: send the report at 9") && !has(r.file, "at 8"));
     yc_mem_result_free(&r);
     yc_mem_reconcile(r2, strlen(r2), f2, strlen(f2), &auto_turn, &r);
     CHECK(r.nrestored == 1 && r.npending == 1 && r.nremoved == 1 && r.nadded == 1);   /* the fact's edit kept (marked), the rule's not */
-    CHECK(has(r.file, "- Rule: send the report at 8\n") && !has(r.file, "at 9") && has(r.file, "ycode now \xc2\xb7 from:"));
+    CHECK(has(r.file, "- Rule: send the report at 8\n") && !has(r.file, "at 9") && has(r.file, "rcode now \xc2\xb7 from:"));
     yc_mem_result_free(&r);
 
     /* nothing changed: nothing to write; no record yet: the file as it is */

@@ -1,4 +1,4 @@
-/* The core's side of resources (research/ycode-异步资源设计.html 7): who subscribes to which key,
+/* The core's side of resources (research/rcode-异步资源设计.html 7): who subscribes to which key,
  * computing the data of a key (on the pool, its kind's lane), versions, and sending it.
  *
  * A key is computed when a client subscribes to it and when it is invalidated while subscribed;

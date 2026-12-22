@@ -7,7 +7,7 @@
  *                item/agentMessage/delta, then turn/completed. Its shell cannot be taken away: the sandbox is read-only,
  *                it is never asked to approve (every request of the server's is declined) and its folder is empty
  *
- * Every job runs in <data dir>/agents/<folder> (an empty folder of ycode's). Children on the loop (acp.c's transport) with
+ * Every job runs in <data dir>/agents/<folder> (an empty folder of rcode's). Children on the loop (acp.c's transport) with
  * a deadline each; at most YC_TEXTJOB_RUNNING at once, YC_TEXTJOB_QUEUE waiting; a cancel ends its process group and its
  * callback is not called again. Loop thread only. */
 #include "core/core_internal.h"
@@ -263,7 +263,7 @@ static void spawn(tjob *j) {
         for (int i = 0; i < nown && n < 44; i++) argv[n++] = own[i];
     }
     argv[n] = NULL;
-    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=ycode", "YCODE_TEXT_RUN=1", NULL };   /* (the tests' mocks tell it from a session) */
+    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=rcode", "RCODE_TEXT_RUN=1", NULL };   /* (the tests' mocks tell it from a session) */
     char **env = yc_agent_env(a, extra, &err);
     j->rpc = env ? yc_rpc_spawn(&CORE.loop, argv, j->folder, env, &HANDLERS, j, &err) : NULL;
     yc_env_free_list(env);
@@ -295,8 +295,8 @@ static void spawn(tjob *j) {
         yc_rpc_set_bare(j->rpc, true);
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
         yyjson_mut_val *p = yyjson_mut_obj(d), *info = yyjson_mut_obj(d);
-        yyjson_mut_obj_add_str(d, info, "name", "ycode");
-        yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays ycode: an identifier) */
+        yyjson_mut_obj_add_str(d, info, "name", "rcode");
+        yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays rcode: an identifier) */
         yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
         yyjson_mut_obj_add_val(d, p, "clientInfo", info);
         j->init_id = yc_rpc_request_by(j->rpc, "initialize", d, p, YC_TEXTJOB_SECONDS);
@@ -335,8 +335,8 @@ const yc_agent *yc_textjob_agent(const char *want) {
         return is_text_agent(a) ? a : NULL;   /* the one chosen, or none (not another behind the person's back) */
     }
     /* the self tests never pick the person's own CLIs on their own: only agents.json's (the mocks) */
-    const char *st = getenv("YCODE_SELFTEST");
-    bool mocks_only = st && *st && !getenv("YCODE_TEXT_REAL");
+    const char *st = getenv("RCODE_SELFTEST");
+    bool mocks_only = st && *st && !getenv("RCODE_TEXT_REAL");
     const yc_agent *a = mocks_only ? NULL : yc_agent_find("claude-code");
     if (is_text_agent(a) && installed(a)) return a;
     for (int i = 0; (a = yc_agent_nth(i)); i++)

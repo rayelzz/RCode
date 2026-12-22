@@ -117,7 +117,7 @@ void ui_win_tool_init(void) {
     ui_win_tool_keys(!strcmp(ui_toolbox_value("toolbox.windowsHotkeys"),"on"));
 }
 void ui_win_tool_keys(bool on) {
-    if (!ready || ui_remote() || getenv("YCODE_SELFTEST")) return;
+    if (!ready || ui_remote() || getenv("RCODE_SELFTEST")) return;
     if (on==T.keys) return;
     T.keys=yc_desktop_keys(on) && on;
     if (on && !T.keys) notice(L("快捷键被占用，未启用","These hotkeys are already in use"));

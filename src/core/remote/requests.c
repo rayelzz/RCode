@@ -1,4 +1,5 @@
 /* 只接受已经绑定身份的连接。重连只查回执，不重试可能已交给外部进程的操作。 */
+#include "proto/questions.h"
 #include "core/remote/internal.h"
 #include "core/mcp/html_source.h"
 #include "proto/wire.h"
@@ -162,10 +163,10 @@ static bool answer(yc_thread *t, const yc_msg *cmd) {
     if (!cmd->s1) return true;
     if (it->text.len > (128u<<10)) return false;
     if (!strncmp(cmd->s1,"answers:",8)) {
-        if (!it->text.p || strncmp(it->text.p,"{\"" YC_QUESTIONS_KEY "\"",strlen(YC_QUESTIONS_KEY)+3)) return false;
+        if (!yc_is_question_form(it->text.p)) return false;
         yyjson_doc *answers = yc_question_answers(it,cmd->s1);
         yyjson_doc *form = yyjson_read(it->text.p,it->text.len,0);
-        yyjson_val *questions = yyjson_obj_get(yyjson_doc_get_root(form),YC_QUESTIONS_KEY);
+        yyjson_val *questions = yc_form_questions(form);
         yyjson_val *data = yyjson_doc_get_root(answers);
         size_t i,n,j,k;
         yyjson_val *q,*x;

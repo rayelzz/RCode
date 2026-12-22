@@ -42,7 +42,7 @@ bool yc_on_loop_thread(void) {
     return !keyed || uv_thread_equal(&self, &loop_thread);
 }
 
-/* t's after, with the client that asked as the one its results go to (research/ycode-core拆分设计.html 4.3) */
+/* t's after, with the client that asked as the one its results go to (research/rcode-core拆分设计.html 4.3) */
 static void run_after(task *t, bool ran) {
     if (!t->after) return;
     uint32_t was = yc_requester;
@@ -65,7 +65,7 @@ static bool same(const char *a, const char *b) { return a && b && !strcmp(a, b);
 
 const char *const YC_LANE_NAMES[YC_LANES] = { "io", "git", "bulk", "net", "db", "gitw" };
 
-/* V3: a task that waited or ran long, said with YCODE_TRACE_RES (the loop's: its own count) */
+/* V3: a task that waited or ran long, said with RCODE_TRACE_RES (the loop's: its own count) */
 #define TRACE_WAIT 0.1
 #define TRACE_RUN 0.5
 static int trace = -1, trace_left = YC_TRACE_LINES;

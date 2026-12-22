@@ -7,7 +7,7 @@ RELEASE_DIR := build-release
 CMAKE       ?= cmake
 ASAN        ?= ON
 FUZZ_SECS   ?= 60
-# make dev DATA=/tmp/ycode-dev   runs with a separate data dir (default: ~/.rcode-dev)
+# make dev DATA=/tmp/rcode-dev   runs with a separate data dir (default: ~/.rcode-dev)
 DATA        ?=
 ARGS        ?=
 
@@ -25,12 +25,12 @@ help: ## List the targets
 # ---- development (Debug, ASan/UBSan) ----
 
 $(BUILD)/CMakeCache.txt:
-	$(CMAKE) -S . -B $(BUILD) -DRCODE_CHANNEL=dev -DCMAKE_BUILD_TYPE=Debug -DYCODE_ASAN=$(ASAN)
+	$(CMAKE) -S . -B $(BUILD) -DRCODE_CHANNEL=dev -DCMAKE_BUILD_TYPE=Debug -DRCODE_ASAN=$(ASAN)
 
 configure: ## Configure the Debug build (re-run cmake)
-	$(CMAKE) -S . -B $(BUILD) -DRCODE_CHANNEL=dev -DCMAKE_BUILD_TYPE=Debug -DYCODE_ASAN=$(ASAN)
+	$(CMAKE) -S . -B $(BUILD) -DRCODE_CHANNEL=dev -DCMAKE_BUILD_TYPE=Debug -DRCODE_ASAN=$(ASAN)
 
-build: $(BUILD)/CMakeCache.txt ## Build Debug + ASan (ycode, ycode_unit, pixdiff)
+build: $(BUILD)/CMakeCache.txt ## Build Debug + ASan (rcode, rcode_unit, pixdiff)
 	$(CMAKE) --build $(BUILD) -j$(JOBS)
 
 .PHONY: c99-app c99-dmg c99-check
@@ -38,7 +38,7 @@ c99-app: app
 c99-dmg: dmg
 
 c99-check: app ## 验证 DEV 工具箱，双向流测试需要 Node、Python websockets，录屏文件检查需要 FFmpeg
-	./build-dev/ycode_unit
+	./build-dev/rcode_unit
 	bash tools/check-deps.sh
 	python3 tools/gen-i18n.py --check
 	python3 tests/rcode-c99.py
@@ -60,10 +60,10 @@ run: dev ## Alias for dev
 # ---- tests ----
 
 unit: build ## Run the unit tests only
-	./$(BUILD)/ycode_unit
+	./$(BUILD)/rcode_unit
 
 test: build ## Unit tests + every self-test scenario against the mock agent (tests/run.sh; JOBS groups at a time)
-	tests/run.sh $(CURDIR)/$(BUILD)/ycode
+	tests/run.sh $(CURDIR)/$(BUILD)/rcode
 
 check: $(BUILD)/CMakeCache.txt ## The quick check (about a minute): unit tests, layers, generated tables, fuzz seeds, cross compile
 	BUILD=$(CURDIR)/$(BUILD) tools/check.sh
@@ -72,7 +72,7 @@ hooks: ## Run `make check` before each git push (tools/hooks/pre-push into .git/
 	cp tools/hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
 
 pixel: build ## Pixel comparison with the Winc references (tests/pixel/run.sh)
-	YCODE_BIN=$(CURDIR)/$(BUILD)/ycode PIXDIFF=$(CURDIR)/$(BUILD)/pixdiff tests/pixel/run.sh
+	RCODE_BIN=$(CURDIR)/$(BUILD)/rcode PIXDIFF=$(CURDIR)/$(BUILD)/pixdiff tests/pixel/run.sh
 
 fuzz: ## Fuzz every target for FUZZ_SECS seconds (needs Homebrew LLVM)
 	tools/fuzz.sh $(FUZZ_SECS)

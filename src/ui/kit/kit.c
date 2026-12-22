@@ -1,4 +1,4 @@
-/* ycode's components over CUI (kit.h): rows, group headers, fields, buttons, tools, cards and
+/* rcode's components over CUI (kit.h): rows, group headers, fields, buttons, tools, cards and
  * popovers, every look from the theme. Winc's looks (crates/winc-app/src/view.rs draw_button,
  * draw_toggle, draw_search_options, field_box, draw_card; app/animation.rs TREE_ANIMATION;
  * view/workspace/sidebar.rs rows; Apache-2.0). */

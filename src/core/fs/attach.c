@@ -1,4 +1,4 @@
-/* Pictures pasted into the composer (research/ycode-对话页优化设计.html 10). The UI hands their bytes
+/* Pictures pasted into the composer (research/rcode-对话页优化设计.html 10). The UI hands their bytes
  * over (CMD_ATTACH_IMAGE: the UI writes no file, R1) and they go to the data folder, named by a hash of
  * what they are (the same picture pasted twice is one file), written beside and renamed, on the IO
  * lane. EV_ATTACHED gives the path back; the message's files carry it to the agent as any other file

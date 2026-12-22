@@ -150,7 +150,7 @@ static bool install(yc_syn_set *s) {
     uv_mutex_unlock(&syn_lock);
     if (!ok) {
         S.waited++;
-        fprintf(stderr, "ycode core: a new language set waits: %d older ones still in use\n", RETIRED_MAX);
+        fprintf(stderr, "rcode core: a new language set waits: %d older ones still in use\n", RETIRED_MAX);
         yc_syn_set_free(s);
     }
     yc_syn_set_free(gone);
@@ -240,7 +240,7 @@ void yc_syntaxes_stats(yc_buf *b) {
 /* ---- CMD_SYNTAX: a sample file (a name and an id not taken), or the folder shown ---- */
 
 static const char SAMPLE[] =
-    "// A language of your own: saved, it is used at once. Its fields are listed in ycode's\n"
+    "// A language of your own: saved, it is used at once. Its fields are listed in rcode's\n"
     "// docs/language-files.md. \"merge\": true with a built-in language's id changes that one instead,\n"
     "// e.g. { \"id\": \"html\", \"merge\": true, \"extensions\": [\"+\", \"tpl\"] }.\n"
     "{\n"

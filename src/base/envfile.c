@@ -6,7 +6,7 @@
 #include <string.h>
 
 /* 旧缓存可能来自带 TERM 的打包进程。首次升级时先重新采集，再向客户端发布。 */
-#define MAGIC "ycode-env 2"
+#define MAGIC "rcode-env 2"
 
 void yc_envfile_write(yc_buf *b, const char *shell, long long now, char *const *list) {
     char t[32];
@@ -36,7 +36,7 @@ int yc_envfile_read(const char *buf, size_t n, const char *shell, long long now,
     if (!buf || n > YC_ENVFILE_MAX) return -1;
     size_t at = 0;
     const char *magic = field(buf, n, &at), *sh = field(buf, n, &at), *when = field(buf, n, &at);
-    if (!magic || !sh || !when || strcmp(magic, MAGIC) || strcmp(sh, shell ? shell : "")) return -1;
+    if (!magic || !sh || !when || (strcmp(magic, MAGIC) && strcmp(magic, "ycode-env 2")) || strcmp(sh, shell ? shell : "")) return -1;
     char *end = NULL;
     long long t = strtoll(when, &end, 10);
     if (!*when || !end || *end || t > now || now - t > max_age) return -1;

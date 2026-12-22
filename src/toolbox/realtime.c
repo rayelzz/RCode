@@ -88,7 +88,7 @@ static bool begin(yc_realtime *r) {
     const char *headers[]={r->type==SONIOX ? NULL : "Authorization",auth,NULL};
     const char *url=urls[r->type];
     char fixture[128];
-    if (getenv("YCODE_SELFTEST") && getenv("RCODE_WS_TEST_PORT") && !strcmp(r->key,"fixture-secret")) {
+    if (getenv("RCODE_SELFTEST") && getenv("RCODE_WS_TEST_PORT") && !strcmp(r->key,"fixture-secret")) {
         yc_snprintf(fixture,sizeof fixture,"ws://127.0.0.1:%d/%d",atoi(getenv("RCODE_WS_TEST_PORT")),r->type);
         url=fixture;
     }

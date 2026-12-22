@@ -23,10 +23,10 @@ def acp():
     def permission(server_name, call_id):
         # Cursor 的授权请求只有展示标题，真正的服务和工具在前一个更新事件里。
         update(sessionUpdate="tool_call",toolCallId=call_id,title="MCP: tool",kind="other",status="pending")
-        update(sessionUpdate="tool_call_update",toolCallId=call_id,title="ycode: html_render",
+        update(sessionUpdate="tool_call_update",toolCallId=call_id,title="rcode: html_render",
                rawInput=dict(providerIdentifier=server_name,toolName="html_render",args=dict(html="<button>预览</button>")))
         update(sessionUpdate="tool_call_update",toolCallId=call_id,status="in_progress")
-        call=dict(toolCallId=call_id,title="ycode-html_render: html_render",kind="other",status="pending")
+        call=dict(toolCallId=call_id,title="rcode-html_render: html_render",kind="other",status="pending")
         choices=[dict(optionId=kind,name=kind,kind=kind) for kind in ("allow_always","allow_once","reject_once")]
         send(id=call_id,method="session/request_permission",params=dict(sessionId="visual",toolCall=call,options=choices))
         reply=json.loads(next(sys.stdin))
@@ -47,7 +47,7 @@ def acp():
         if method=="initialize":
             send(id=rid,result=dict(protocolVersion=1,authMethods=[],agentCapabilities=dict(mcpCapabilities=dict(http=supported))))
         elif method=="session/new":
-            servers=[x for x in msg["params"]["mcpServers"] if x["name"]=="ycode"]
+            servers=[x for x in msg["params"]["mcpServers"] if x["name"]=="rcode"]
             assert len(servers)==int(supported)
             if supported:
                 server=servers[0]
@@ -72,7 +72,7 @@ def acp():
                 send(id=rid,result=dict(stopReason="end_turn"))
                 continue
             if prompt.endswith("预览失败"):
-                update(sessionUpdate="tool_call",toolCallId="failed",title="ycode: html_preview",status="failed")
+                update(sessionUpdate="tool_call",toolCallId="failed",title="rcode: html_preview",status="failed")
                 chunk("改用文字说明。")
                 send(id=rid,result=dict(stopReason="end_turn"))
                 continue
@@ -86,7 +86,7 @@ def acp():
                 def render(n):
                     v=rpc(n,"tools/call",name="html_render",arguments=args)
                     return v["result"]["structuredContent"]["htmlRender"]["attachmentId"]
-                assert permission("ycode","publish")=="allow_once"
+                assert permission("rcode","publish")=="allow_once"
                 first=render(4)
                 assert render(4)==first and render(5)!=first
                 update(sessionUpdate="tool_call_update",toolCallId="publish",status="completed",rawOutput=dict(html=doc))
@@ -206,8 +206,8 @@ def check(folder):
     for name,args in [("acp-http",[]),("acp-plain",["--plain"])]:
         agents.append(dict(id=name,name=name,command=sys.executable,args=["-I",str(Path(__file__).resolve()),"--acp",*args]))
     (data/"agents.json").write_text(json.dumps(agents))
-    env=dict(PATH=os.environ["PATH"],HOME=str(folder),RCODE_DATA_DIR=str(data),YCODE_NO_TRAY="1",SHELL="/bin/sh",
-             YCODE_SELFTEST=str(project),USER=os.environ["USER"],LANG="en_US.UTF-8")
+    env=dict(PATH=os.environ["PATH"],HOME=str(folder),RCODE_DATA_DIR=str(data),RCODE_NO_TRAY="1",SHELL="/bin/sh",
+             RCODE_SELFTEST=str(project),USER=os.environ["USER"],LANG="en_US.UTF-8")
     for first in (True,False):
         process=subprocess.Popen([exe,"--core"],env=env)
         try:
@@ -215,7 +215,7 @@ def check(folder):
             client=Client(data,"local",capabilities=1)
             client.sock.settimeout(35)
             if first:
-                client.setting("agents.ycodeTools",False)
+                client.setting("agents.rcodeTools",False)
                 client.send(str(project),kind="CMD_ADD_PROJECT")
                 project_id=client.receive(kind="EV_PROJECT")[1][1]
                 choices=json.dumps({"mode":"bypassPermissions"}) if usepath else None
@@ -334,15 +334,15 @@ def check(folder):
                 process.terminate()
                 process.wait(timeout=10)
     if "--ui" in sys.argv:
-        env.update(YCODE_SELFTEST_VISUAL="all",YCODE_SHOT_DIR=str(folder),YCODE_LANG="zh-CN",
-                   YCODE_DARK="1",YCODE_WINDOW=os.getenv("YCODE_WINDOW","1160x900"))
+        env.update(RCODE_SELFTEST_VISUAL="all",RCODE_SHOT_DIR=str(folder),RCODE_LANG="zh-CN",
+                   RCODE_DARK="1",RCODE_WINDOW=os.getenv("RCODE_WINDOW","1160x900"))
         run=subprocess.run([exe,"--open-thread="+str(thread)],env=env,capture_output=True,timeout=22)
         assert b"selftest: passed" in run.stderr,run.stderr.decode(errors="replace")[-1300:]
         for suffix in ["","-full","-zoom","-back","-wide","-fill","-top"]:
             assert (folder/("visual"+suffix+".png")).stat().st_size>5000
         print("验证通过 桌面内嵌、全屏、缩放、返回、主题和三档宽度")
         if not os.getenv("RCODE_VISUAL_SAMPLE"):
-            env.update(YCODE_SELFTEST_VISUAL="tap",YCODE_WINDOW="900x700")
+            env.update(RCODE_SELFTEST_VISUAL="tap",RCODE_WINDOW="900x700")
             run=subprocess.run([exe,"--open-thread="+str(thread)],env=env,capture_output=True,timeout=15)
             log=run.stderr.decode(errors="replace")
             heights=[int(x) for x in re.findall(r"内容高 (\d+)",log)]

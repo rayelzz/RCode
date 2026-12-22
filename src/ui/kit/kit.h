@@ -1,4 +1,4 @@
-/* ycode's components over CUI: the pieces the views share, each drawing from the theme (theme.h's
+/* rcode's components over CUI: the pieces the views share, each drawing from the theme (theme.h's
  * palette through ui_pal, metrics.h's sizes), so a part looks the same wherever it is and follows a
  * theme switch. Views build rows, fields, buttons, headers and popovers from here instead of
  * painting their own; CUI's own widgets are for what this does not cover.
@@ -14,7 +14,7 @@
  *
  * Views use these, not CUI's widgets. What they may use from CUI directly: layout (cui_row,
  * cui_column, cui_box, cui_gap, cui_scroll, cui_virtual_list), cui_canvas and drawing inside a
- * canvas, and the rich parts ycode does not restyle: cui_markdown, the composer, cui_code_editor,
+ * canvas, and the rich parts rcode does not restyle: cui_markdown, the composer, cui_code_editor,
  * cui_selectable, cui_diff_view. tests/run.sh fails when a view calls another CUI widget.
  *
  * The looks follow Winc's (crates/winc-app/src/view.rs draw_button, draw_toggle, field_box,

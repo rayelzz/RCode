@@ -1,6 +1,6 @@
-// ycode.exe: its icon (packaging/icons/README.md)
+// rcode.exe: its icon (packaging/icons/README.md)
 1 ICON "../icons/windows/AppIcon.ico"
-#ifdef YCODE_EMBED_MANIFEST
+#ifdef RCODE_EMBED_MANIFEST
 // MinGW does not embed .manifest files from CMake target_sources; include RT_MANIFEST directly.
-1 24 "ycode.manifest"
+1 24 "rcode.manifest"
 #endif

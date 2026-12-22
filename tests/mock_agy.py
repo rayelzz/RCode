@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A stand-in for agy (Antigravity's CLI) for the quota test (batch 13 step 4): `-p /usage --output-format json` prints
-its plan's groups as agy 1.5.26 does, with no turn; with --spend it answers with a turn and tokens (the guard: ycode
+its plan's groups as agy 1.5.26 does, with no turn; with --spend it answers with a turn and tokens (the guard: rcode
 stops asking that way). Anything else: nothing (it is never run as an agent in the tests)."""
 import json, sys
 

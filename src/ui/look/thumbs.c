@@ -1,4 +1,4 @@
-/* Thumbnails of pictures attached to a message (research/ycode-竞品差距与借鉴.html 7): only pasted ones,
+/* Thumbnails of pictures attached to a message (research/rcode-竞品差距与借鉴.html 7): only pasted ones,
  * whose PNG bytes the UI holds when they are pasted (it opens no file, R1). Decoded with Wuffs
  * (media/image.c, written for untrusted input), cropped to a square from the middle and box-filtered
  * to THUMB_SIDE pixels, so the texture is small whatever the screenshot was. Kept by path once the core

@@ -1,4 +1,4 @@
-// Dumps Winc's tokens and line states for files, for ycode's differential test.
+// Dumps Winc's tokens and line states for files, for rcode's differential test.
 use winc_syntax::{LineState, Token, highlight_line, detect_with_first_line};
 
 fn state(s: LineState) -> (u8, u8, u16) {

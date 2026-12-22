@@ -35,7 +35,7 @@ void tool_card_open(cui_app *app,const char *mode,const char *source,int x,int y
     yc_snprintf(TP.source,sizeof TP.source,"%s",source ? source : "");
     yc_snprintf(TP.target,sizeof TP.target,"%s",TP.primary);
     yc_tools_hold(TP.holdOpen && !TP.bar);
-    if (TP.ocr && !getenv("YCODE_SELFTEST")) {
+    if (TP.ocr && !getenv("RCODE_SELFTEST")) {
         TP.canInsert=yc_tools_remember(TP.exclude) && yc_tools_editable();
         if (TP.ocrCopy) yc_tools_copy(TP.source);
     }
@@ -56,7 +56,7 @@ static void bar(cui_ctx *ui,cui_app *app) {
             else {
                 TP.bar=false;
                 yc_tools_hold(TP.holdOpen);
-                if (i==2 && !getenv("YCODE_SELFTEST") && yc_tools_remember(TP.exclude)) {
+                if (i==2 && !getenv("RCODE_SELFTEST") && yc_tools_remember(TP.exclude)) {
                     const char *selected=yc_tools_selection();
                     TP.external=selected && !strcmp(selected,TP.source) && yc_tools_editable();
                 }

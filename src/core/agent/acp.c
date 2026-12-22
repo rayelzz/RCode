@@ -150,7 +150,7 @@ static void wait_check(uv_timer_t *t) {
         for (int i = 0; i < r->nwaits; i++)
             if (r->waits[i].due <= now && !r->exited && !r->killing) {
                 char note[160];
-                yc_snprintf(note, sizeof note, "\nycode: no answer to %s within %.0f s; the agent was ended.\n", r->waits[i].what, r->waits[i].secs);
+                yc_snprintf(note, sizeof note, "\nrcode: no answer to %s within %.0f s; the agent was ended.\n", r->waits[i].what, r->waits[i].secs);
                 tail_add(r, note);
                 r->nwaits = 0;
                 yc_rpc_kill(r);
@@ -269,7 +269,7 @@ yc_rpc *yc_rpc_spawn(uv_loop_t *loop, char **argv, const char *cwd, char **env, 
     /* its own process group (setsid on POSIX) so the whole tree can be ended */
     o.flags = UV_PROCESS_DETACHED | UV_PROCESS_WINDOWS_HIDE;
 #ifdef _WIN32
-    /* L5: its kill-on-close job given before it runs (libuv starts it suspended; uv.h's uv_win_spawn_job, ycode's
+    /* L5: its kill-on-close job given before it runs (libuv starts it suspended; uv.h's uv_win_spawn_job, rcode's
      * change): what it starts stays in the job, the whole tree ends with it */
     r->job = yc_kill_job();
     uv_win_spawn_job(r->job);

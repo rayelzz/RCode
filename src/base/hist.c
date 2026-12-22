@@ -24,16 +24,16 @@ double yc_hist_ms(const yc_hist *h, double q) {
 }
 
 bool yc_trace_on(void) {
-    const char *v = getenv("YCODE_TRACE_RES");
+    const char *v = getenv("RCODE_TRACE_RES");
     return v && *v && !(v[0] == '0' && !v[1]);
 }
 
 void yc_trace_line(int *left, const char *fmt, ...) {
     if (*left <= 0) return;
-    if (--*left == 0) { fprintf(stderr, "ycode trace: %d lines, the rest left out\n", YC_TRACE_LINES); return; }
+    if (--*left == 0) { fprintf(stderr, "rcode trace: %d lines, the rest left out\n", YC_TRACE_LINES); return; }
     va_list ap;
     va_start(ap, fmt);
-    fputs("ycode trace: ", stderr);
+    fputs("rcode trace: ", stderr);
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);

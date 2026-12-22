@@ -511,7 +511,7 @@ def voice(host, path, server):
     print("语音表单、模型与切换供应商后阻止旧录音上传通过")
 
 
-# ---- 窗口。自测里它们不显示，把画面存进 $YCODE_SHOT_DIR ----
+# ---- 窗口。自测里它们不显示，把画面存进 $RCODE_SHOT_DIR ----
 
 def windows(host, path, server):
     for op in ("notes", "clipboard", "translate", "voice", "record", "history"):
@@ -745,10 +745,10 @@ def one(name, exe, out):
         providers += [fields(i, "speech", "tools.whisperAPI", url=at + "/voice/v1", models=["voice-fixture"]) for i in ("test-voice", "test-other")]
         providers += [fields("chat-audio", "speech", "tools.multimodalLLM", url=at + "/audio/v1", models=["chat-audio"])]
         providers += [fields("tr-" + s, "translation", "translate." + s, url="", key=key, models=[]) for s, key in TRANSLATORS.items()]
-        env = dict(PATH=os.environ["PATH"], HOME=tmp, YCODE_SELFTEST=tmp, YCODE_SHOT_DIR=tmp, YCODE_TRASH_DIR=str(path / "trash"), RCODE_PANEL_PROBE="1",
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, RCODE_SELFTEST=tmp, RCODE_SHOT_DIR=tmp, RCODE_TRASH_DIR=str(path / "trash"), RCODE_PANEL_PROBE="1",
                    RCODE_C99_FIXTURE=str(path / "desktop.png"), RCODE_TOOLS_OLLAMA=at + "/ollama", USER=os.environ["USER"], LANG="en_US.UTF-8")
         if dark:
-            env["YCODE_DARK"] = "1"
+            env["RCODE_DARK"] = "1"
         if scene in ("capture", "ask"):
             env["RCODE_PANEL_PROBE"] = "capture-ask" if scene == "ask" else "capture"
         websocket, prefix = None, ()
@@ -759,7 +759,7 @@ def one(name, exe, out):
             mock = path / "curl"
             mock.write_text("#!/bin/sh\nexec " + sys.executable + " " + str(root / "tests/toolbox_translate.py") + ' "$@"\n')
             mock.chmod(0o700)
-            env["YCODE_TEST_BIN"] = tmp
+            env["RCODE_TEST_BIN"] = tmp
             prefix = OFFLINE
         run = {"ask": capture}.get(scene) or globals()[scene]
         for again in ((False, True) if scene in ("download", "whisper") else (False,)):

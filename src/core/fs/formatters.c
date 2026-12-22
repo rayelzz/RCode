@@ -1,4 +1,4 @@
-/* The formatters ycode knows, by file extension (format.h); format.c runs them. */
+/* The formatters rcode knows, by file extension (format.h); format.c runs them. */
 #include "core/fs/format.h"
 #include "base/util.h"
 #include <stdbool.h>

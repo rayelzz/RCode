@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pixel alignment with Winc (research/ycode-ade-设计.html, section 8): ycode is
+# Pixel alignment with Winc (research/rcode-ade-设计.html, section 8): rcode is
 # driven into the state of one of Winc's offscreen snapshots (same 1280x820 at
 # 2x, same sample folder), shot, and compared with tools/pixdiff region by
 # region: L1 geometry and L2 color exact, L3 edges within bounds.
@@ -9,13 +9,13 @@
 # References: tests/pixel/ref/<scene>-<dark|light>.png, from Winc's
 #   WINC_SNAPSHOT_DIR=<dir> cargo test -p winc-app --lib snapshot::shots -- --ignored
 # (Winc: https://github.com/DEEIX-AI/Winc, Apache-2.0). Diff images go to
-# $YCODE_PIXEL_OUT (default build-dev/pixel): blue L1, red L2, yellow L3.
-# Each run starts one hidden ycode with the mock agent; no model is used.
+# $RCODE_PIXEL_OUT (default build-dev/pixel): blue L1, red L2, yellow L3.
+# Each run starts one hidden rcode with the mock agent; no model is used.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-BIN=${YCODE_BIN:-$ROOT/build-dev/debug/ycode}
+BIN=${RCODE_BIN:-$ROOT/build-dev/debug/rcode}
 PIXDIFF=${PIXDIFF:-$ROOT/build-dev/debug/pixdiff}
-OUT=${YCODE_PIXEL_OUT:-$ROOT/build-dev/pixel}
+OUT=${RCODE_PIXEL_OUT:-$ROOT/build-dev/pixel}
 REF=$ROOT/tests/pixel/ref
 SCENES=("$@")
 [ ${#SCENES[@]} -eq 0 ] && SCENES=(tabs)
@@ -52,14 +52,14 @@ for scene in "${SCENES[@]}"; do
     for theme in dark light; do
         ref=$REF/$scene-$theme.png
         [ -f "$ref" ] || { echo "skip  $scene-$theme (no reference at $ref)"; continue; }
-        work=$(mktemp -d "${TMPDIR:-/tmp}/ycode-pixel.XXXXXX")
+        work=$(mktemp -d "${TMPDIR:-/tmp}/rcode-pixel.XXXXXX")
         proj=$work/$( [ "$scene" = tabs ] && echo tabs-shot || echo "$scene" )
         "scene_$scene" "$proj"
         mkdir -p "$work/data" "$work/shots"
         printf '[{"id":"mock","name":"Mock agent","command":"python3","args":["-I","%s/tests/mock_acp.py"]}]' "$ROOT" > "$work/data/agents.json"
-        dark=(); [ $theme = dark ] && dark=(YCODE_DARK=1)
-        out=$(env ${dark[@]+"${dark[@]}"} YCODE_AGENT=mock YCODE_SELFTEST="$proj" RCODE_DATA_DIR="$work/data" YCODE_SHOT_DIR="$work/shots" \
-              YCODE_WINDOW=1280x820 YCODE_SELFTEST_PIXEL=$scene "$BIN" 2>&1)
+        dark=(); [ $theme = dark ] && dark=(RCODE_DARK=1)
+        out=$(env ${dark[@]+"${dark[@]}"} RCODE_AGENT=mock RCODE_SELFTEST="$proj" RCODE_DATA_DIR="$work/data" RCODE_SHOT_DIR="$work/shots" \
+              RCODE_WINDOW=1280x820 RCODE_SELFTEST_PIXEL=$scene "$BIN" 2>&1)
         shot=$work/shots/pixel-$scene.png
         if [ ! -f "$shot" ]; then echo "FAIL  $scene-$theme: no shot"; grep "selftest" <<<"$out" | tail -3; fail=1; rm -rf "$work"; continue; fi
         cp "$shot" "$OUT/$scene-$theme.png"

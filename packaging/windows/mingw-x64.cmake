@@ -1,4 +1,4 @@
-# CMake toolchain file for cross-compiling ycode to Windows x64 with MinGW-w64 (GCC).
+# CMake toolchain file for cross-compiling rcode to Windows x64 with MinGW-w64 (GCC).
 # Used by tools/package-windows.sh on macOS / Linux (e.g. `brew install mingw-w64`).
 
 set(CMAKE_SYSTEM_NAME Windows)

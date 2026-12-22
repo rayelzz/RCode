@@ -1,6 +1,6 @@
-/* The clients of this core and where each event goes (research/ycode-core拆分设计.html 4, 5, 12). In process there is
+/* The clients of this core and where each event goes (research/rcode-core拆分设计.html 4, 5, 12). In process there is
  * one client, id 1, the window's UI: its events go into the queue it drains (proto/link.h). A core of its own process
- * (`ycode --core`, yc_clients_listen) has a connection per client on the data folder's endpoint: the first frame must
+ * (`rcode --core`, yc_clients_listen) has a connection per client on the data folder's endpoint: the first frame must
  * be CMD_HELLO with the core's token (run/core.token), else the connection is closed; then it is a client (an id, a
  * bit) until it closes. yc_emit hands every event here: its recipients are its `to`, else its kind's audience
  * (proto/route.h), less the clients not connected; an event for nobody is dropped; one for several is encoded once.
@@ -75,7 +75,7 @@ static void on_off_loop(uv_async_t *a) {
 
 #define CLIENT_SILENT 20.0   /* seconds with no frame from a window (its link pings each 5 s): it does not answer */
 #define CLIENT_STUCK 30.0    /* seconds events waited for a window to take them (its pings say): it does not answer.
-                              * YCODE_CLIENT_STUCK sets both in tests */
+                              * RCODE_CLIENT_STUCK sets both in tests */
 
 typedef struct conn {
     uv_pipe_t pipe;
@@ -142,14 +142,14 @@ static void clients_changed(void) { W.sent = false; clients_said(); }
 void yc_clients_tick(void) {
     if (!listening) return;
     static double limit;
-    if (!limit) { const char *e = getenv("YCODE_CLIENT_STUCK"); limit = e && atof(e) > 0 ? atof(e) : -1; }
+    if (!limit) { const char *e = getenv("RCODE_CLIENT_STUCK"); limit = e && atof(e) > 0 ? atof(e) : -1; }
     double silent = limit > 0 ? limit : CLIENT_SILENT, waited = limit > 0 ? limit : CLIENT_STUCK, now = yc_now();
     for (conn *c = conns, *next; c; c = next) {
         next = c->next;
         if (c->id && yc_remote_expired(c->id)) { yc_remote_close(c->id); continue; }
         if (!c->id || c->closing || c->raise_only) continue;
         bool stuck = now - c->last_rx > silent || c->waited >= waited;
-        if (stuck != c->stuck) fprintf(stderr, "ycode core: client %u %s\n", c->id, stuck ? "does not answer" : "answers again");
+        if (stuck != c->stuck) fprintf(stderr, "rcode core: client %u %s\n", c->id, stuck ? "does not answer" : "answers again");
         c->stuck = stuck;
     }
     clients_said();
@@ -177,7 +177,7 @@ static void close_conn(conn *c) {
     if (c->closing) return;
     c->closing = true;
     for (conn **pp = &conns; *pp; pp = &(*pp)->next) if (*pp == c) { *pp = c->next; break; }
-    if (c->id) fprintf(stderr, "ycode core: client %u gone%s\n", c->id, c->bye || c->raise_only || CORE.quitting ? "" : " without a goodbye");
+    if (c->id) fprintf(stderr, "rcode core: client %u gone%s\n", c->id, c->bye || c->raise_only || CORE.quitting ? "" : " without a goodbye");
     if (c->id && !yc_remote_active(c->id) && !c->bye && !c->raise_only && !CORE.quitting) {   /* crashed or killed: shown when there is work it left */
         int work = yc_core_work();
         if (work) { W.lost = true; W.lost_work = work; W.sent = false; }
@@ -235,7 +235,7 @@ static void deliver_wire(yc_msg *m, uint32_t to) {
         c->queued += n;
         uv_buf_t b = uv_buf_init(f->data, (unsigned)n);
         if (uv_write(&r->w, (uv_stream_t *)&c->pipe, &b, 1, on_written) != 0) { c->queued -= n; f->refs--; free(r); close_conn(c); continue; }
-        if (before > CLIENT_SEND_MAX) { fprintf(stderr, "ycode core: client %u does not read: closed\n", id); close_conn(c); }
+        if (before > CLIENT_SEND_MAX) { fprintf(stderr, "rcode core: client %u does not read: closed\n", id); close_conn(c); }
     }
     if (--f->refs == 0) free(f);
 }
@@ -276,14 +276,14 @@ static void on_frame(void *u, yc_msg *m) {
         if (!id || !yc_remote_connect(id,m,ok && !diff)) { yc_msg_free(m); close_conn(c); return; }
         last_id = id;
         /* a window of another build (an update): this core ends once it has nothing to do, and the windows come back to a
-         * new one (research/ycode-core拆分设计.html 10) -- if it is this core that is out of date (its executable on disk
+         * new one (research/rcode-core拆分设计.html 10) -- if it is this core that is out of date (its executable on disk
          * changed since it started): a window still running the old build must not make the new core go. One that speaks
          * another protocol cannot be served meanwhile */
         bool other_build = !yc_remote_active(id) && ((m->s3 && strcmp(m->s3, yc_build_id())) || m->i1 != YC_PROTO_VERSION);
         char *disk = other_build ? yc_build_id_now() : NULL;
         if (disk && strcmp(disk, yc_build_id())) yc_core_retire();   /* only when it is the one out of date: its file was replaced */
         free(disk);
-        if (m->i1 != YC_PROTO_VERSION) { yc_remote_disconnect(id); fprintf(stderr, "ycode core: a client of protocol %d (this core's is %d): closed\n", m->i1, YC_PROTO_VERSION); yc_msg_free(m); close_conn(c); return; }
+        if (m->i1 != YC_PROTO_VERSION) { yc_remote_disconnect(id); fprintf(stderr, "rcode core: a client of protocol %d (this core's is %d): closed\n", m->i1, YC_PROTO_VERSION); yc_msg_free(m); close_conn(c); return; }
         alone_for = alone_since ? yc_now() - alone_since : 0;   /* it worked with no window meanwhile */
         alone_since = 0;
         c->id = id;
@@ -291,7 +291,7 @@ static void on_frame(void *u, yc_msg *m) {
         c->raise_only = yc_remote_active(id) || (m->s2 && !strcmp(m->s2, "raise"));
         by_id[id] = c;
         if (!c->raise_only) { W.lost = false; W.lost_work = 0; clients_changed(); }   /* a window back: the one lost is not shown any more */
-        fprintf(stderr, "ycode core: client %u (%s) connected\n", id, m->s2 ? m->s2 : "?");
+        fprintf(stderr, "rcode core: client %u (%s) connected\n", id, m->s2 ? m->s2 : "?");
         connected |= yc_client_bit(id);
         if (!(m->base & YC_CAP_VISUAL)) text_clients |= yc_client_bit(id);
         free(m->s1);   /* the token goes no further */
@@ -397,7 +397,7 @@ uint32_t yc_route_to(const yc_msg *m) {
     }
     case YC_AUD_NONE:
 #ifndef NDEBUG
-        fprintf(stderr, "ycode: event kind %d has no audience (proto/route.c)\n", m->kind);
+        fprintf(stderr, "rcode: event kind %d has no audience (proto/route.c)\n", m->kind);
 #endif
         return connected;
     case YC_AUD_SUBSCRIBERS: case YC_AUD_WATCHERS: case YC_AUD_ATTACHED: {
@@ -441,7 +441,7 @@ void yc_route(yc_msg *m) {
         } else if (!to) { yc_msg_free(m); return; }
     }
     if (listening) { deliver(m, to); return; }
-    if (yc_wire_on()) m = yc_wire_roundtrip(m);   /* YCODE_WIRE: every message as bytes and back */
+    if (yc_wire_on()) m = yc_wire_roundtrip(m);   /* RCODE_WIRE: every message as bytes and back */
     /* wake the UI only when the queue was empty: it takes everything there at once, so one wake per
      * batch (a streaming agent or a busy terminal sent one per message before) */
     if (yc_queue_push(yc_core_out, m) && yc_core_wake) yc_core_wake();

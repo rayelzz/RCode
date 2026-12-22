@@ -1,7 +1,7 @@
 /* Worktree step 6 (docs/design/worktree/delete-restore.md): the storage page's data and actions, and the auto clean.
- *   RK_STORAGE   the registered worktrees (store.c's JSON) and the folders where ycode puts worktrees (each project's
+ *   RK_STORAGE   the registered worktrees (store.c's JSON) and the folders where rcode puts worktrees (each project's
  *                .worktrees, or <root>/<repo>-<hash> when a root is set) that are not registered (git's own or left by
- *                hand: listed, never touched by ycode unless asked)
+ *                hand: listed, never touched by rcode unless asked)
  *   RK_DIRSIZE   path a folder (a registered worktree's or one under the root): its bytes and files, counted on the
  *                BULK lane (DIRSIZE_ENTRIES at most: past it "at least")
  *   CMD_STORAGE  keep (not auto cleaned), delete (with its snapshot), restore (from it, in its 30 days), trash a loose folder
@@ -29,7 +29,7 @@
 
 #define PROJECTS_SCANNED 500    /* projects whose .worktrees is looked in; past it not listed */
 
-static bool under_root(const char *path) { return yc_worktree_ours(path); }   /* where ycode puts worktrees, no ".." */
+static bool under_root(const char *path) { return yc_worktree_ours(path); }   /* where rcode puts worktrees, no ".." */
 
 /* the folders in `parent` (one repository's worktrees) not registered, into loose */
 static void scan_parent(const char *parent, yyjson_doc *rd, yyjson_mut_doc *d, yyjson_mut_val *loose, int *count) {
@@ -178,7 +178,7 @@ static void clean_work(void *u) {   /* each: merged into its start, nothing unco
 static void clean_after(void *u, bool ran) {
     clean_job *j = u;
     for (int i = 0; i < j->n; i++) {
-        if (ran && j->go[i] && yc_wt_delete_row(j->ids[i])) fprintf(stderr, "ycode core: auto clean: worktree %s deleted (restorable)\n", j->paths[i]);
+        if (ran && j->go[i] && yc_wt_delete_row(j->ids[i])) fprintf(stderr, "rcode core: auto clean: worktree %s deleted (restorable)\n", j->paths[i]);
         free(j->repos[i]); free(j->paths[i]); free(j->branches[i]); free(j->bases[i]);
     }
     free(j);
@@ -187,7 +187,7 @@ static void clean_after(void *u, bool ran) {
 void yc_storage_tick(void) {   /* each second: an hour after the last look, the auto clean's (when it is on) */
     static double last;
     static int every = 0;
-    if (!every) { const char *e = getenv("YCODE_WT_CLEAN_EVERY"); every = e && atoi(e) > 0 ? atoi(e) : CLEAN_EVERY_S; }
+    if (!every) { const char *e = getenv("RCODE_WT_CLEAN_EVERY"); every = e && atoi(e) > 0 ? atoi(e) : CLEAN_EVERY_S; }
     double now = yc_now();
     if (last && now - last < every) return;
     last = now;

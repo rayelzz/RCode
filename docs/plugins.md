@@ -51,6 +51,6 @@
 
 - `tests/run.sh` 的 plugins 组用本机的假市场，覆盖安装、升级、回退、停用、卸载、签名不对和连不上。需要 minisign 和 openssl，没有时跳过。
 - 换市场地址：`RCODE_MARKET_URL` 加 `RCODE_MARKET_PUBKEY`，正式版不认。自测里不设它们就不连市场。
-- 手动核对线上市场：上面两个变量填线上的地址和公钥，再设 `YCODE_SELFTEST_PLUGINS=real`。它会把官方插件装进测试数据目录，数据目录照 `tests/run.sh` 的写法指向临时位置。
+- 手动核对线上市场：上面两个变量填线上的地址和公钥，再设 `RCODE_SELFTEST_PLUGINS=real`。它会把官方插件装进测试数据目录，数据目录照 `tests/run.sh` 的写法指向临时位置。
 - 不经过窗口的部分用 `tests/core_client.py` 直接和后台说话。三种供应商协议的模型请求在 `tests/rcode-providers.py`。
 - 解析清单、语言包和面板的代码有 fuzz 目标 `plugin`、`langpack` 和 `panel`。

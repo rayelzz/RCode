@@ -1,8 +1,8 @@
-/* A provider's models, as its API lists them (research/ycode-多账号与多供应商设计.html 7): the settings window's provider
+/* A provider's models, as its API lists them (research/rcode-多账号与多供应商设计.html 7): the settings window's provider
  * dialog asks (CMD_PROVIDER_MODELS) with the URL and key typed in it, or an existing profile's key; the core asks the
  * API on the NET lane and answers the client that asked (EV_PROVIDER_MODELS) with the models, or why there are none.
  *
- * ycode has no HTTPS of its own (TLS is not chosen yet): curl does it, as git and gh are run for theirs (it comes with
+ * rcode has no HTTPS of its own (TLS is not chosen yet): curl does it, as git and gh are run for theirs (it comes with
  * macOS, Windows 10 and the Linux distributions). The URL and the key's headers go in a config file of curl's (-K),
  * 0600 in the data folder and removed after: the key is never in a command line. Both kinds of auth header are sent
  * (Bearer for OpenAI's style, x-api-key for Anthropic's), so one request suits either; where the list is is guessed

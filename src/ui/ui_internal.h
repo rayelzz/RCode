@@ -68,15 +68,15 @@
  *     picker.c    quick open (⌘P), the command palette and go to line (text/fuzzy.c ranks)
  *     settingsview.c  the settings window (⌘,): pages at the left, their groups of settings at the right (Winc's)
  *     providerview.c  the Agent page's providers and the dialog that adds or changes one (its models fetched, ticked)
- *     permsview.c the settings' Permissions page: what the system lets ycode reach (RK_PERMS), how to give the rest
- *     mcpview.c   the settings' MCP page: ycode's servers, Claude Code's own (importable), the repository's .mcp.json (RK_MCP)
+ *     permsview.c the settings' Permissions page: what the system lets rcode reach (RK_PERMS), how to give the rest
+ *     mcpview.c   the settings' MCP page: rcode's servers, Claude Code's own (importable), the repository's .mcp.json (RK_MCP)
  *     pluginview.c  the settings' Plugins page: the marketplace, the plugins here, one's details, what a new one can do
  *     panelview.c   a plugin's panel (RK_PANEL) in a tab or as a settings page: its program's nodes drawn with kit
  *     pluginmenu.c  the plugins' commands in the window's menus: the status bar's tools, the composer, a selected text
  *     draftin.c     a text or files from a tool on their way into a composer (EV_PLUGIN_ASK, EV_TOOLBOX)
  *     keyrecord.c   a shortcut's control: its keys, changed by pressing others (os/shortcut.h)
  *     skillsview.c  the settings' Skills page: every skill on disk, who sees it, a link or not (RK_SKILLS)
- *     storageview.c the settings' Storage page: the worktrees ycode made, their size, kept, deleted, restored
+ *     storageview.c the settings' Storage page: the worktrees rcode made, their size, kept, deleted, restored
  *     usageview.c the settings' Usage page: the statistics (RK_USAGE: figures, bars, calendar, ranking) and each agent's usage limits
  *   editor/       the editor
  *     editor.c    text, caret, selection, undo, saving, the frame (S1: split, editor_internal.h shares the document type)
@@ -96,7 +96,7 @@
  *   term/         terminals
  *     term.c      the terminal emulators (libghostty-vt), drawn cell by cell; Kitty images' PNG by media/image.c
  *     termpanel.c the terminal panel across the window: a root's terminals (shared by its threads), a tab each, maximize, hide
- *   tray/tray.c   the resident process's tray (`ycode --core`: the core on a thread, this on the main one; base, proto,
+ *   tray/tray.c   the resident process's tray (`rcode --core`: the core on a thread, this on the main one; base, proto,
  *                 os, lang; no CUI): the menu bar item
  *     tool_menu.c Windows: the built-in toolbox's menu, shortcuts and commands (packaging/windows/toolbox.json), for the tray and the window
  *     plugin_menu.c what the plugins with a program add (EV_PLUGIN_COMMANDS): commands and panels, for the tray and the window
@@ -105,7 +105,7 @@
  *     split.c     分栏、宽度调整、最大化和窄窗口覆盖
  *     stack.c     侧栏分隔线和 Bots 折叠区
  *     section_order.c 侧栏分区长按排序和落点提示
- *   test/         selftest.c (YCODE_SELFTEST*), bench.c (YCODE_BENCH)
+ *   test/         selftest.c (RCODE_SELFTEST*), bench.c (RCODE_BENCH)
  *
  * Every part reads the read model (M) and acts only through actions.c. ui/ never includes
  * core/: it reaches the core through proto/ (msg.h, link.h) only (tools/check-deps.sh). */
@@ -599,7 +599,7 @@ bool ui_term_panel_maximized(void);
 int ui_term_active_slot(int64_t root);
 void ui_term_panel_focus(int64_t root);
 void ui_term_reclaim(void);                       /* after a thread or project went: the panels of folders no one is on */
-void ui_term_run_configs_edited(int64_t root);   /* EV_RUN_CONFIGS: .ycode/run.json is there, opened in a tab */
+void ui_term_run_configs_edited(int64_t root);   /* EV_RUN_CONFIGS: .rcode/run.json is there, opened in a tab */
 char *ui_term_approvals(void);                    /* the run configurations agreed to, for the session */
 void ui_term_approvals_load(const char *text);
 int ui_term_test_split(int64_t root);           /* self test: panes in the tab in front after a split */
@@ -857,11 +857,11 @@ void ui_panes_draw(cui_ctx *ui, void (*leaf_fn)(cui_ctx *, int));
 cui_rect ui_pane_rect(int leaf);
 int ui_pane_at(cui_vec2 m, int *side);
 void ui_split_active(void);
-/* bench.c: the performance budgets (YCODE_BENCH) */
+/* bench.c: the performance budgets (RCODE_BENCH) */
 void ui_bench_frame_done(double seconds);
 bool ui_bench_step(cui_ctx *ui);
 long ui_diff_lex_runs(void);   /* diffs colored on the UI's own thread (model.c, U11) */
-bool ui_bench_restore(cui_ctx *ui, double started);   /* YCODE_BENCH=restore, each frame: true when it reported */
+bool ui_bench_restore(cui_ctx *ui, double started);   /* RCODE_BENCH=restore, each frame: true when it reported */
 void ui_bench_file_opened(double at);
 /* codeblock.c: a code block in the conversation (fold: lines shown before "Show all", 0 all) */
 void ui_code_view(cui_ctx *ui, const char *id, const char *lang, const char *code, int len, int fold);
@@ -984,7 +984,7 @@ int ui_chat_test_sent_cards(void);
 const char *ui_status_test_limits(void);
 bool ui_status_test_limits_high(void);                    /* the status bar's usage limits as last built */
 const char *ui_status_test_limits_detail(void);           /* their tooltip: every window, a line each */
-bool ui_composer_test_command(ui_thread *t, const char *text);   /* self test: one of ycode's own commands typed and sent */
+bool ui_composer_test_command(ui_thread *t, const char *text);   /* self test: one of rcode's own commands typed and sent */
 void ui_composer_test_follow_up(ui_thread *t, bool steer);  /* self test: the draft sent while the agent works */
 void ui_chat_test_agents(int *rows, int *in_view, int *open); /* last frame: the list's sub-agent rows, the card gone to on screen, cards open */
 const char *ui_chat_test_phrase(const ui_item *it);       /* a tool row's words as it shows them */
@@ -1006,7 +1006,7 @@ bool ui_chat_test_sent_card_meta(void);   /* self test: a dispatch card showed i
 int ui_chat_test_named_avatars(bool reset);   /* self test: "@" chips drawn with a role's avatar */
 bool ui_composer_test_direct_hint(void);
 bool ui_composer_test_wt_no(void);
-bool ui_chrome_test_status_wt(void);   /* self test: the status bar's branch shown as a worktree's (step 3) */   /* self test: the draft's folder cannot make a worktree (RK_WTCAN), so said */   /* self test: "ycode gives this to X directly" shown last frame (J12) */
+bool ui_chrome_test_status_wt(void);   /* self test: the status bar's branch shown as a worktree's (step 3) */   /* self test: the draft's folder cannot make a worktree (RK_WTCAN), so said */   /* self test: "rcode gives this to X directly" shown last frame (J12) */
 void ui_composer_test_pick(ui_thread *t, const char *category, int k);   /* a config choice made as the composer would */                       /* the empty thread's line as last drawn */
 void ui_composer_test_pick_other(ui_thread *t, const char *agent, const char *model);   /* another agent's model, as its menu item */
 void ui_chat_test_toggle_group(int64_t thread);         /* the thread's last run opens or closes as a click would */

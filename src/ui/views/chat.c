@@ -1,5 +1,6 @@
 /* The conversation: the header, the items of the selected thread (built only
  * near the view, so long threads stay fast), the composer, and the terminal. */
+#include "proto/questions.h"
 #include "ui/term/term.h"
 #include "ui/res.h"
 #include "ui/views/html_reply.h"
@@ -117,10 +118,10 @@ static float chevron_angle(int64_t key, bool open, double now) {
     return from + (to - from) * t;
 }
 
-/* a tool's kind (the ACP kind in its text, "list" ycode's own): its icon, verbs and the run's count */
-enum { TK_READ, TK_EDIT, TK_SEARCH, TK_EXECUTE, TK_FETCH, TK_OTHER, TK_LIST, TK_AGENT, TK_COUNT };   /* list, agent: ycode's own */
+/* a tool's kind (the ACP kind in its text, "list" rcode's own): its icon, verbs and the run's count */
+enum { TK_READ, TK_EDIT, TK_SEARCH, TK_EXECUTE, TK_FETCH, TK_OTHER, TK_LIST, TK_AGENT, TK_COUNT };   /* list, agent: rcode's own */
 
-/* a 14 point line mark for the kind, centered on (cx, cy) (research/ycode-对话页优化设计.html 6.1) */
+/* a 14 point line mark for the kind, centered on (cx, cy) (research/rcode-对话页优化设计.html 6.1) */
 static void tool_icon(cui_ctx *ui, int kind, float cx, float cy, cui_color c) {
     switch (kind) {
     case TK_READ: ui_icon_files(ui, cx, cy, 0.85f, c); break;
@@ -433,7 +434,7 @@ static void tool_item(cui_ctx *ui, ui_thread *t, ui_item *it) {
         }
 }
 
-/* ---- sub-agents (research/ycode-对话页优化设计.html 8): the card in the conversation, the list over the composer ---- */
+/* ---- sub-agents (research/rcode-对话页优化设计.html 8): the card in the conversation, the list over the composer ---- */
 
 /* "12K tokens" */
 static void tokens_text(char *out, size_t cap, int n) {
@@ -900,7 +901,7 @@ static void permission_item(cui_ctx *ui, ui_thread *t, ui_item *it) {
     if (it->resolved) {
         item_row_paint rp;
         memset(&rp, 0, sizeof rp);
-        bool form = it->text.len > 3 && !strncmp(it->text.p, "{\"" YC_QUESTIONS_KEY "\"", strlen(YC_QUESTIONS_KEY) + 3);   /* questions: answered */
+        bool form = yc_is_question_form(it->text.p);   /* questions: answered */
         yc_snprintf(rp.verb, sizeof rp.verb, "%s", form ? (it->resolved == 2 || (it->output && strstr(it->output, "core-question-skip")) ? TR(chat_question_skipped) : TR(chat_question_answered))
                                                      : it->resolved == 2 ? TR(chat_not_allowed) : TR(chat_allowed));
         bool said = it->output && !(form && strstr(it->output, "core-question-skip"));   /* (skipped: the verb says it) */
@@ -935,7 +936,7 @@ static void permission_item(cui_ctx *ui, ui_thread *t, ui_item *it) {
     }
 }
 
-/* The request the thread waits on, in the composer's place (research/ycode-界面形态.html 4.1): always
+/* The request the thread waits on, in the composer's place (research/rcode-界面形态.html 4.1): always
  * in the same spot, answered from the keyboard: Esc the reject, Return allow once, the rest under ▾.
  * Its data is EV_SUMMARY's, the same the thread list's row answers from. */
 static int asks_answered;   /* self test */
@@ -997,10 +998,10 @@ static void ask_view_of(const ui_thread *t, ask_view *v) {
     else if (title[0]) yc_snprintf(v->object, sizeof v->object, "%s", yc_tr_core_rot(title));
 }
 
-/* What goes on beside the conversation, over the composer (research/ycode-对话页优化设计.html 8, 9): this turn's
+/* What goes on beside the conversation, over the composer (research/rcode-对话页优化设计.html 8, 9): this turn's
  * sub-agents and the agent's background tasks. Closed, one line ("2 sub-agents running · 1 background task");
  * open, a row each: a sub-agent's description, the step it is on, its tools, time and tokens, clicked to go
- * to its card; a background task's command or description. The agent stops them; ycode lists them. */
+ * to its card; a background task's command or description. The agent stops them; rcode lists them. */
 static int bg_lines_built, agent_rows_built, driven_rows_built;   /* self test */
 int ui_chat_test_driven_rows(void) { return driven_rows_built; }
 static bool driven_tokens_shown;   /* self test: a child's row (the activity bar's, the panel's list) showed its tokens */
@@ -1407,7 +1408,7 @@ static void ask_card(cui_ctx *ui, ui_thread *t, bool focused) {
     cui_column(ui, .id = "ask-card", .width = CUI_FILL, .pad = 14, .gap = 10, .bg = ui_c(p->popup_bg), .border = 1,
                .border_color = ui_over(p->popup_bg, p->popup_border), .radius = UI_RADIUS_POPUP, .elevation = CUI_ELEVATION_FLOATING,
                .opacity = in < 0.02f ? 0.02f : in) {
-        /* what it is (research/ycode-对话页优化设计.html 7): the kind's icon and name; the agent's reason in
+        /* what it is (research/rcode-对话页优化设计.html 7): the kind's icon and name; the agent's reason in
          * words; the command or the path it works on in a block of code */
         ask_view v;
         ask_view_of(t, &v);
@@ -2737,7 +2738,7 @@ static void items(cui_ctx *ui, ui_thread *t) {
     }
     if (!waiting && t->nitems) t->wait_since = 0;   /* the next wait starts its 150 ms afresh */
     if (pending > ITEM_GAP) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(pending - ITEM_GAP)) {}
-    /* While a turn runs, something at the end always moves (research/ycode-对话页优化设计.html 5): a
+    /* While a turn runs, something at the end always moves (research/rcode-对话页优化设计.html 5): a
      * thought or a tool shimmers in its own row, streamed text is its own progress; between them (the
      * prompt just sent, a tool just done, a plan, an answer given) the line "Thinking" shimmers here. */
     const ui_item *end = t->nitems ? &t->items[t->nitems - 1] : NULL;
@@ -2750,7 +2751,7 @@ static void items(cui_ctx *ui, ui_thread *t) {
         }
 }
 
-/* A sub-agent's own conversation (research/ycode-对话页优化设计.html 8), beside its parent's: its task, its
+/* A sub-agent's own conversation (research/rcode-对话页优化设计.html 8), beside its parent's: its task, its
  * text, thinking and tool calls with their output, as they come; read only (the agent writes to it). */
 static int sub_items_built;   /* self test */
 int ui_chat_test_sub_items(void) { return sub_items_built; }

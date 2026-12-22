@@ -38,7 +38,7 @@ bool yc_html_tool(const char *name) {
 
 bool yc_html_echo(const char *name) {
     if (!name) return false;
-    const char *prefixes[] = { "mcp__ycode__", "mcp__rcode__", "ycode: ", "ycode.", "ycode/" };
+    const char *prefixes[] = { "mcp__rcode__", "rcode: ", "rcode.", "rcode/", "mcp__ycode__", "ycode: ", "ycode.", "ycode/" };
     for (unsigned i = 0; i < sizeof prefixes / sizeof *prefixes; i++) {
         size_t n = strlen(prefixes[i]);
         if (!strncmp(name, prefixes[i], n) && yc_html_tool(name + n)) return true;

@@ -5,7 +5,7 @@ src/ui/lang/locales/<tag>/*.ftl.
     tools/gen-i18n.py            write the two files
     tools/gen-i18n.py --check    fail when they are not what the .ftl files make (tests/run.sh)
 
-The subset of Fluent (https://projectfluent.org/fluent/guide/) ycode uses, the way Winc writes its
+The subset of Fluent (https://projectfluent.org/fluent/guide/) rcode uses, the way Winc writes its
 locales (crates/winc-i18n/locales, Apache-2.0):
 
     # a comment, ## a section

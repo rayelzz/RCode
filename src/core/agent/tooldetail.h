@@ -1,5 +1,5 @@
 /* A tool call's detail: what its row and its card in the conversation draw, the same shape whichever agent ran it
- * (research/ycode-工具调用渲染调研.html 4). Each driver turns its agent's own fields into it; the UI only reads this
+ * (research/rcode-工具调用渲染调研.html 4). Each driver turns its agent's own fields into it; the UI only reads this
  * shape and falls back to the raw input and output where an item has none. JSON, version 1:
  *
  *   { "v": 1,

@@ -202,7 +202,7 @@ void test_modelmeta(void) {
     /* the cache's files: what was stored comes back with when it was fetched; a file that is not one, or larger
      * than YC_META_FILE_MAX, is refused (and left as it is) */
     char dir[512];
-    char *tmp = unit_tmpdir(dir, sizeof dir, "ycode-meta");
+    char *tmp = unit_tmpdir(dir, sizeof dir, "rcode-meta");
     CHECK(tmp != NULL);
     if (tmp) {
         CHECK(yc_meta_load(tmp, NULL) == NULL);   /* nothing there yet */

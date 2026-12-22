@@ -1,4 +1,4 @@
-/* ycode's own MCP service for the agents it runs (research/ycode-竞品差距与借鉴.html 11, after t3code's
+/* rcode's own MCP service for the agents it runs (research/rcode-竞品差距与借鉴.html 11, after t3code's
  * delegate_task and t3_thread_read): Streamable HTTP on 127.0.0.1, a random port, POST /mcp with JSON-RPC,
  * answered with JSON (no event stream: GET is 405, as the spec allows).
  * 每个 Agent 使用所属会话的令牌。Claude Code 通过权限为 0600 的 --mcp-config 文件接收令牌。
@@ -10,6 +10,7 @@
  *                  starts none (no fan-out past one level), and a thread starts at most MCP_STARTS
  *   wait_thread    held until that thread's turn ends (no polling: the agents' one lesson), or a timeout
  * The person still sees every thread. 这四个工具沿用 Agent 的审批方式。 */
+#include "core/mcp/names.h"
 #include "core/core_internal.h"
 #include "core/store.h"
 #include "core/mcp/http.h"
@@ -182,7 +183,7 @@ static int started_by(int64_t thread) {
 
 /* Claude Code's --mcp-config: a file only its owner reads (the token must not show in the process list) */
 char *yc_mcp_claude_config(int64_t thread) {
-    if (!yc_setting_bool("agents.ycodeTools",true)) return NULL;
+    if (!yc_setting_bool("agents.rcodeTools",true)) return NULL;
     const char *tok = port ? yc_mcp_token(thread) : NULL;
     if (!tok || !CORE.data_dir) return NULL;
     char *dir = yc_printf("%s/mcp", CORE.data_dir);
@@ -195,7 +196,7 @@ char *yc_mcp_claude_config(int64_t thread) {
 #ifndef _WIN32
         chmod(tmp, 0600);
 #endif
-        ok = fprintf(f, "{\"mcpServers\":{\"ycode\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:%d/mcp\",\"headers\":{\"Authorization\":\"Bearer %s\"}}}}\n",
+        ok = fprintf(f, "{\"mcpServers\":{\"" RCODE_CLAUDE_THREADS "\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:%d/mcp\",\"headers\":{\"Authorization\":\"Bearer %s\"}}}}\n",
                      port, tok) > 0;
         ok = fclose(f) == 0 && ok;
     }
@@ -282,7 +283,7 @@ static void send_tool(conn *c, const char *id, const char *text, bool error) {
 
 static const char TOOLS[] =
     "{\"tools\":["
-    "{\"name\":\"list_threads\",\"description\":\"List the threads (conversations with coding agents) of this project in ycode, newest first: "
+    "{\"name\":\"list_threads\",\"description\":\"List the threads (conversations with coding agents) of this project in rcode, newest first: "
     "id, title, agent, status. project: another project's (a bot's home only: those list_projects names).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{"
     "\"project\":{\"type\":[\"integer\",\"string\"],\"description\":\"A project's id or name; default: this thread's.\"}}}},"
     "{\"name\":\"read_thread\",\"description\":\"Read a thread's conversation in this project: the person's messages, the agent's replies, "
@@ -330,7 +331,7 @@ static const char TOOLS[] =
 
 /* a bot's home only (docs/design/bot/memory.md M2): its memory's two tools, after the others */
 static const char MEM_TOOLS[] =
-    ",{\"name\":\"remember\",\"description\":\"Add one line to your MEMORY.md: ycode writes it with today's date (and, in a turn your "
+    ",{\"name\":\"remember\",\"description\":\"Add one line to your MEMORY.md: rcode writes it with today's date (and, in a turn your "
     "owner did not start, where it came from). kind: Rule, Prefers, Decided (your owner's: in a turn they did not start, kept for them "
     "to confirm), Lesson, Fact (the default). Use it rather than editing MEMORY.md.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{"
     "\"text\":{\"type\":\"string\",\"description\":\"The fact, on one line.\"},\"kind\":{\"type\":\"string\"},"
@@ -357,7 +358,7 @@ static const char PROJ_TOOL[] =
 static void send_tools(conn *c, const char *id, const yc_thread *me) {
     bool mem = me && !me->worktree && yc_bot_of_project(me->project), tell = me && me->driven > 0;
     bool html=me->driver!=&YC_DRIVER_CLAUDE || c->control;
-    char *all = !c->control && yc_setting_bool("agents.ycodeTools",true)
+    char *all = !c->control && yc_setting_bool("agents.rcodeTools",true)
         ? yc_printf("%.*s%s%s%s%s%s]}", (int)(sizeof TOOLS - 3), TOOLS, tell ? TELL_TOOL : "", mem ? MEM_TOOLS : "", mem ? PROJ_TOOL : "", html?",":"",html?yc_html_tools:"")
         : yc_printf("{\"tools\":[%s]}", html?yc_html_tools:"");
     send_result(c, id, all);
@@ -594,8 +595,8 @@ static void told_add(yc_thread *t, const char *text) {
     t->told = both;
 }
 
-static double ask_wait(void) {   /* J57: YCODE_ASK_WAIT_SECS in tests */
-    const char *e = getenv("YCODE_ASK_WAIT_SECS");
+static double ask_wait(void) {   /* J57: RCODE_ASK_WAIT_SECS in tests */
+    const char *e = getenv("RCODE_ASK_WAIT_SECS");
     return e && *e ? atof(e) : YC_ASK_WAIT;
 }
 
@@ -709,7 +710,7 @@ static void call_tool(conn *c, token *me, const char *id, yyjson_val *params) {
         if (error) { c->held = 0; send_tool(c,id,error,true); }
         return;
     }
-    if (c->control || !yc_setting_bool("agents.ycodeTools",true)) {
+    if (c->control || !yc_setting_bool("agents.rcodeTools",true)) {
         send_tool(c,id,"已关闭其他会话的使用权限",true);
         return;
     }
@@ -813,7 +814,7 @@ static void call_tool(conn *c, token *me, const char *id, yyjson_val *params) {
         }
         static int asks;   /* the questions' numbers, this run's (an ask does not outlive the process: J50 then) */
         int q = ++asks;
-        char *head = yc_printf("[From ycode: thread %lld (\"%s\"), which you drive, asks you this in the middle of its turn and waits for "
+        char *head = yc_printf("[From rcode: thread %lld (\"%s\"), which you drive, asks you this in the middle of its turn and waits for "
                                "the answer (question %d). Answer with send_to_thread: thread_id %lld, reply_to %d, the answer as the "
                                "message. If no answer comes in 10 minutes it goes on with its own judgment. It is not a message of the "
                                "person.]\n\n", (long long)caller->id, caller->title ? caller->title : "", q, (long long)caller->id, q);
@@ -978,16 +979,16 @@ static void dispatch(conn *c,token *me,yyjson_val *o,size_t size) {
     else if (!strcmp(method, "initialize")) {
         const char *v = yyjson_get_str(yyjson_obj_get(yyjson_obj_get(o, "params"), "protocolVersion"));
         /* J13: the roster in the instructions, made for this thread (when its session starts: no push afterwards) */
-        char *roster = !c->control && yc_setting_bool("agents.ycodeTools",true) ? yc_roles_roster(16) : NULL;
+        char *roster = !c->control && yc_setting_bool("agents.rcodeTools",true) ? yc_roles_roster(16) : NULL;
         const char *instructions=c->control || me->driver!=&YC_DRIVER_CLAUDE ? yc_html_instructions : "";
         yyjson_mut_doc *rd = yyjson_mut_doc_new(NULL);
-        char *ins = roster ? yc_printf("%s\nycode runs this agent; these tools reach the other threads of the project. Who work may be handed to "
+        char *ins = roster ? yc_printf("%s\nrcode runs this agent; these tools reach the other threads of the project. Who work may be handed to "
                               "(start_thread's role):\n%s", instructions, roster) : yc_strdup(instructions);
         char *ins_json = yyjson_mut_val_write(yyjson_mut_strcpy(rd, ins), 0, NULL);   /* (quoted, escaped) */
         yyjson_mut_doc_free(rd);
         char *res = yc_printf("{\"protocolVersion\":\"%s\",\"capabilities\":{\"tools\":{\"listChanged\":false}},"
                               "\"serverInfo\":{\"name\":\"%s\",\"version\":\"1\"},\"instructions\":%s}",
-                              v && strlen(v) < 32 && !strchr(v, '"') && !strchr(v, '\\') ? v : "2025-06-18", c->control?"rcode":"ycode",ins_json ? ins_json : "\"\"");
+                              v && strlen(v) < 32 && !strchr(v, '"') && !strchr(v, '\\') ? v : "2025-06-18", "rcode",ins_json ? ins_json : "\"\"");
         free(roster);
         free(ins);
         free(ins_json);
@@ -1122,7 +1123,7 @@ static void held_build(yc_thread *t) {
     held_report *h = calloc(1, sizeof *h);
     if (!h) abort();
     if (t->said) {   /* J53: what the person said to it, first */
-        char *sh = yc_printf("[From ycode: the person said this to thread %lld (\"%s\"), which you drive; it has it too. It is not a "
+        char *sh = yc_printf("[From rcode: the person said this to thread %lld (\"%s\"), which you drive; it has it too. It is not a "
                              "message to you.]\n\n", (long long)t->id, t->title ? t->title : "");
         yc_card sc = { .kind = YC_CARD_SAID, .from = t, .end = -1, .files = -1, .body_at = strlen(sh), .body_len = strlen(t->said) };
         held_add(h, yc_printf("%s%s", sh, t->said), &sc);
@@ -1131,7 +1132,7 @@ static void held_build(yc_thread *t) {
         t->said = NULL;
     }
     if (t->told) {   /* J57: what it told along the way (tell_driver, wait false) */
-        char *th = yc_printf("[From ycode: thread %lld (\"%s\"), which you drive, told you this during its turn.]\n\n", (long long)t->id,
+        char *th = yc_printf("[From rcode: thread %lld (\"%s\"), which you drive, told you this during its turn.]\n\n", (long long)t->id,
                              t->title ? t->title : "");
         yc_card tc = { .kind = YC_CARD_PROGRESS, .from = t, .end = -1, .files = -1, .body_at = strlen(th), .body_len = strlen(t->told) };
         held_add(h, yc_printf("%s%s", th, t->told), &tc);
@@ -1142,7 +1143,7 @@ static void held_build(yc_thread *t) {
     yc_card card = { .kind = YC_CARD_REPORT, .from = t, .end = t->last_end, .waiting = t->pending > 0, .files = -1 };
     size_t git_at = 0;
     char *r = report(t, &card, &git_at);
-    char *head = yc_printf("[A report from ycode: thread %lld, which you started, ended its turn. It is not a message of the person.]\n",
+    char *head = yc_printf("[A report from rcode: thread %lld, which you started, ended its turn. It is not a message of the person.]\n",
                            (long long)t->id);
     card.body_at += strlen(head);   /* J60: the reply's place in the whole text */
     h->git_at = git_at + strlen(head);
@@ -1193,7 +1194,7 @@ static void send_report(yc_thread *t, const git_facts *g) {
 
 void yc_mcp_forget(yc_thread *t) { held_free(t); t->facts_waiting = false; }
 
-/* J58: a report's git facts, on the GIT lane (30 s, GIT_OPTIONAL_LOCKS=0 as every git of ycode's): the files changed and not
+/* J58: a report's git facts, on the GIT lane (30 s, GIT_OPTIONAL_LOCKS=0 as every git of rcode's): the files changed and not
  * committed, the commits since its worktree started */
 #define FACTS_OUT (1u << 20)   /* git status's output read at most: past it counted as far as read (the count then is a floor) */
 typedef struct { int64_t thread; unsigned gen; char *cwd, *base; git_facts g; } facts_job;

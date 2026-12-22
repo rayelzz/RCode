@@ -242,7 +242,7 @@ static char *write_message(job *j, char **summary) {
     fclose(f);
     free(diff);
     char *out = NULL;
-    /* run in an empty folder of ycode's (the diff is in the prompt): not the repository's CLAUDE.md, AGENTS.md (TR9) */
+    /* run in an empty folder of rcode's (the diff is in the prompt): not the repository's CLAUDE.md, AGENTS.md (TR9) */
     char *dd = yc_data_dir(), *cwd = yc_printf("%s/agents/commit-message", dd);
     free(dd);
     int rc = yc_mkdirs(cwd) ? yc_run_stdin(cwd, j->argv, path, &out, 64u << 10) : -1;
@@ -255,9 +255,9 @@ static char *write_message(job *j, char **summary) {
     return NULL;
 }
 
-/* who writes a commit message: YCODE_TEXT_CMD (tests), else Claude Code with its cheapest model, else Codex; NULL none */
+/* who writes a commit message: RCODE_TEXT_CMD (tests), else Claude Code with its cheapest model, else Codex; NULL none */
 static char **message_writer(void) {
-    const char *test = getenv("YCODE_TEXT_CMD");
+    const char *test = getenv("RCODE_TEXT_CMD");
     char **argv = calloc(12, sizeof(char *));
     if (!argv) abort();
 #ifdef _WIN32   /* (the tests' stand-in: Git for Windows' sh, found on the PATH) */
@@ -381,7 +381,7 @@ void yc_job_git(int kind, int64_t project, int64_t root, const char *path, const
     j->flags = flags;
     j->path = yc_strdup(path);
     /* amending with no message keeps the last one's */
-    j->message = message && *message ? yc_strdup(message) : (flags & GIT_COMMIT_AMEND) ? NULL : yc_strdup("Changes from ycode");
+    j->message = message && *message ? yc_strdup(message) : (flags & GIT_COMMIT_AMEND) ? NULL : yc_strdup("Changes from rcode");
     j->a = paths && *paths ? yc_strdup(paths) : NULL;
     if (kind == CMD_GIT_MESSAGE) j->argv = message_writer();
     bool net = uses_network(j);
@@ -455,7 +455,7 @@ void yc_job_checkpoint(yc_thread *t, int turn, void (*done)(int64_t thread, void
 
 /* ---- after a turn: its checkpoint, then what it changed ---- */
 
-/* lint step 3: the problems a turn brought into its files: ycode's checks of the file after the turn, less those its
+/* lint step 3: the problems a turn brought into its files: rcode's checks of the file after the turn, less those its
  * text had before (a problem is the same when its rule and its line's text are: lines move). LINT_FILES files at most,
  * LINT_SECONDS of the pool together; YC_REVIEW_LIST_MAX listed ("path \t line \t rule \t level \t arg \t code") */
 #define LINT_FILES 50
@@ -553,7 +553,7 @@ static void count_turn_file(void *u, const char *path, char status, const char *
 static void turn_end_work(job *j) {
     checkpoint_work(j);
     if (j->err || j->turn < 1) return;
-    char *before = checkpoint_ref(j, j->turn - 1);
+    const char *before = j->b;
     turn_count c = { 0 };
     c.t0 = yc_now();
     c.root = j->path;
@@ -564,7 +564,6 @@ static void turn_end_work(job *j) {
         char *e = yc_git_changes_between(j->path, before, j->a, count_turn_file, &c);
         free(e);   /* not counted: nothing waits for review */
     }
-    free(before);
     j->flags = c.files;
     j->seq = c.added;
     j->kind = c.removed;   /* (its problems: lint_work's, on BULK) */
@@ -623,6 +622,7 @@ void yc_job_turn_end(yc_thread *t, int turn) {
     job *j = job_new(turn_end_work, turn_end_after);
     j->thread = t->id;
     j->ns = yc_checkpoint_prefix(t);
+    if (turn > 0) j->b = yc_checkpoint_ref(t, turn - 1);
     j->turn = turn;
     j->path = yc_strdup(yc_thread_cwd(t));
     job_start(j, YC_LANE_GIT, YC_PRIO_BACKGROUND, YC_TASK_KEEP, NULL, SNAPSHOT_SECONDS);
@@ -646,8 +646,7 @@ void yc_job_restore(yc_thread *t, int turn) {
     j->thread = t->id;
     j->turn = turn;
     j->path = yc_strdup(yc_thread_cwd(t));
-    j->ns = yc_checkpoint_prefix(t);
-    j->a = checkpoint_ref(j, turn);
+    j->a = yc_checkpoint_ref(t, turn);
     job_start(j, YC_LANE_GIT, YC_PRIO_VISIBLE, YC_TASK_KEEP, NULL, SNAPSHOT_SECONDS);
 }
 
@@ -656,8 +655,10 @@ void yc_job_restore(yc_thread *t, int turn) {
 static void drop_refs_work(job *j) {
     char *list = NULL;
     char *prefix = yc_printf("%s/", j->ns);
-    char *ls[] = { "git", "for-each-ref", "--format=delete %(refname)", prefix, NULL };
+    char *old = yc_legacy_checkpoint_ref(prefix);
+    char *ls[] = { "git", "for-each-ref", "--format=delete %(refname)", prefix, old, NULL };
     int rc = yc_run(j->path, ls, NULL, &list, 4u << 20);
+    free(old);
     free(prefix);
     if (rc == 0 && list && *list) {   /* one transaction: all of them or none */
         char *tmp = yc_printf("%s/drop-refs-%lld.txt", CORE.data_dir, (long long)j->thread);

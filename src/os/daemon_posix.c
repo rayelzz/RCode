@@ -22,7 +22,7 @@
 #include <mach-o/dyld.h>
 #include <libproc.h>
 /* private, in libsystem since macOS 10.14: the child answers for its own privacy access (TCC), not the app that
- * started it; probed on macOS 26.6 (research/ycode-core拆分设计.html 2.1). Weak: absent, it is skipped */
+ * started it; probed on macOS 26.6 (research/rcode-core拆分设计.html 2.1). Weak: absent, it is skipped */
 extern int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *attrs, int disclaim) __attribute__((weak_import));
 #endif
 
@@ -62,9 +62,9 @@ bool yc_spawn_detached(const char *exe, const char *arg, const char *data_dir, c
 #ifdef __APPLE__
     /* Its own privacy permissions, not the app's (research 2.1): only for the packaged app. A bare executable (a build,
      * the tests) answering for itself is asked again for every protected place, removable volumes among them, and
-     * blocks in open() on its own file until someone answers a prompt (2026-11-28: build-s2/ycode on /Volumes/WorkSpace).
-     * YCODE_CORE_DISCLAIM=0 / 1 decides otherwise. */
-    const char *dc = getenv("YCODE_CORE_DISCLAIM");
+     * blocks in open() on its own file until someone answers a prompt (2026-11-28: build-s2/rcode on /Volumes/WorkSpace).
+     * RCODE_CORE_DISCLAIM=0 / 1 decides otherwise. */
+    const char *dc = getenv("RCODE_CORE_DISCLAIM");
     bool disclaim = dc ? *dc == '1' : strstr(exe, ".app/Contents/MacOS/") != NULL;
     if (disclaim && responsibility_spawnattrs_setdisclaim) responsibility_spawnattrs_setdisclaim(&a, 1);
 #endif
@@ -169,7 +169,7 @@ bool yc_pid_kill(int64_t pid) {
 const char *yc_build_id(void) {
     static char id[64];
     if (id[0]) return id;
-    if (getenv("YCODE_BUILD_ID")) { yc_snprintf(id, sizeof id, "%s", getenv("YCODE_BUILD_ID")); return id; }   /* a test: another build */
+    if (getenv("RCODE_BUILD_ID")) { yc_snprintf(id, sizeof id, "%s", getenv("RCODE_BUILD_ID")); return id; }   /* a test: another build */
     char *exe = yc_self_exe();
     uv_fs_t st;
     if (exe && uv_fs_stat(NULL, &st, exe, NULL) == 0) yc_snprintf(id, sizeof id, "%llu-%lld", (unsigned long long)st.statbuf.st_size, (long long)st.statbuf.st_mtim.tv_sec);

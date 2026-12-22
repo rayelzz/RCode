@@ -1,7 +1,7 @@
 /* The window's state kept across runs, each root's own, and the way back.
  *
  * The window: the sidebar's width and whether it shows, and the root it is on. A root (a project's
- * folder or a worktree, research/ycode-界面形态.html 4.4): its tabs, which one is active, its panes and
+ * folder or a worktree, research/rcode-界面形态.html 4.4): its tabs, which one is active, its panes and
  * the sidebar's view. Its threads share them, so selecting another thread on the same folder changes
  * nothing; the window coming to another root (a thread of another project or worktree selected, the
  * project menu) keeps the one left and brings back the one come to; a root never visited opens its

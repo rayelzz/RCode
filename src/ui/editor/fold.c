@@ -309,8 +309,8 @@ void folds_edited(size_t l0, size_t l1, long delta) {
     }
 }
 
-/* lint step 2: the problems shown: the file's as the core checked it on disk (a checker's with ycode's) while the
- * document is as on disk, else the document's own (ycode's checks of its text now).
+/* lint step 2: the problems shown: the file's as the core checked it on disk (a checker's with rcode's) while the
+ * document is as on disk, else the document's own (rcode's checks of its text now).
  * Not cached in D: either source is freed under a kept pointer, D.probs by the next analysis result (ed_an_collect,
  * which any pane's build or the symbols run) and RK_PROBLEMS' data by its next version; a copy kept in D from the
  * editor's build was read by the status bar after that (a use after free, 2026-12-03) */

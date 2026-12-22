@@ -12,7 +12,7 @@
  * start) is reconciled as not the owner's.
  *
  * M4, tidying up (a switch a home, each night at TIDY_HOUR, or now from the dialog): the numbered lines shown to the
- * bot in a thread of its home, its answer's operations (drop these, add those) checked and made by ycode, the owner's
+ * bot in a thread of its home, its answer's operations (drop these, add those) checked and made by rcode, the owner's
  * lines untouched; one row of history, undone like any. A line a tidy-up took out that a turn not the owner's writes
  * back within TIDY_GUARD_DAYS goes to memory/archive.md instead. Three failures in a row turn the switch off. */
 #include "core/core_internal.h"
@@ -343,11 +343,11 @@ static void run(mem_job *j) {
 
 /* ---- M4: tidying up ---- */
 static const char TIDY_PROMPT[] =
-    "[ycode: tidy your memory] These are the lines of your MEMORY.md, numbered. Those marked * are your owner's (rules, preferences, "
+    "[rcode: tidy your memory] These are the lines of your MEMORY.md, numbered. Those marked * are your owner's (rules, preferences, "
     "decisions): leave them. Take out lines that are repeated, out of date or no longer useful, and merge lines that say the same "
     "thing into one. Aim for at most 60 lines. Do not edit any file and do not use tools: answer with only one JSON object, "
     "{\"drop\": [the numbers of the lines to take out], \"add\": [at most 6 new lines, each \"Fact: ...\" or \"Lesson(scope): ...\", "
-    "such as a merge of lines you drop]}. ycode makes the change.\n\n";
+    "such as a merge of lines you drop]}. rcode makes the change.\n\n";
 
 static int tidy_find(int64_t bot, int64_t thread) {
     for (int i = 0; i < TIDY_RUNS; i++) if (tidies[i].bot && (bot ? tidies[i].bot == bot : tidies[i].thread == thread)) return i;

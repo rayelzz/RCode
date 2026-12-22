@@ -1,4 +1,4 @@
-/* The settings' Storage page (worktree step 6, docs/design/worktree/delete-restore.md): every worktree ycode made, by
+/* The settings' Storage page (worktree step 6, docs/design/worktree/delete-restore.md): every worktree rcode made, by
  * project (removed projects' too), with its branch, its state, when it was last worked in and its size on disk (asked
  * for the rows built, RK_DIRSIZE on the BULK lane); keep it (the auto clean leaves it), show it, delete it (its snapshot
  * kept 30 days) or restore a deleted one; and the folders under the worktrees' root that are not registered, each with

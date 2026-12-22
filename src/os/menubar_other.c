@@ -1,4 +1,4 @@
-/* os/menubar.h where the window has no system menu bar (Windows and Linux: ycode's own title bar and palette): none. */
+/* os/menubar.h where the window has no system menu bar (Windows and Linux: rcode's own title bar and palette): none. */
 #ifndef __APPLE__
 #include "os/menubar.h"
 #include <stddef.h>

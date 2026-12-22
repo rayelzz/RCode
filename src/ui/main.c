@@ -65,7 +65,7 @@ static void drain(cui_ctx *ui) {
     }
     if (n > drained_most) drained_most = n;
     if (pending) cui_request_wakeup(ui, 0);   /* the rest next frame, at once */
-#if !defined(__APPLE__) && !defined(_WIN32) && !defined(YCODE_X11_WAKE)
+#if !defined(__APPLE__) && !defined(_WIN32) && !defined(RCODE_X11_WAKE)
     /* no cross-thread wake on this backend: poll while an agent works */
     for (int i = 0; i < M.nthreads; i++)
         if (M.threads[i]->status == TH_RUNNING || M.threads[i]->status == TH_STARTING) { cui_request_wakeup(ui, 0.05f); break; }
@@ -104,7 +104,7 @@ static void set_env(const char *name, const char *value) {
 /* Single instance (plan 11 step 4): the window holds <data>/run/window.lock for as long as it runs. A second launch
  * finds it held: it says hello to the core as "raise" (not greeted, not a window), asks it to bring the window to the
  * front with what it was started for (CMD_RAISE, EV_RAISE to that window), says goodbye and ends. Only with a core of
- * its own process; not for the self tests (two windows on one core: tests/run.sh), unless YCODE_SINGLE_INSTANCE. */
+ * its own process; not for the self tests (two windows on one core: tests/run.sh), unless RCODE_SINGLE_INSTANCE. */
 static bool another_window(const char *arg) {
     char *dir = yc_data_dir(), *run = yc_printf("%s/run", dir), *lock = yc_printf("%s/window.lock", run);
     yc_mkdirs(run);
@@ -122,7 +122,7 @@ static bool another_window(const char *arg) {
         r->s1 = arg ? yc_strdup(arg) : NULL;
         yc_core_send(r);
         yc_core_send(yc_msg_new(CMD_BYE));
-        fprintf(stderr, "ycode: a window is open for this data folder: brought to the front\n");
+        fprintf(stderr, "rcode: a window is open for this data folder: brought to the front\n");
     }
     yc_core_stop();   /* (the link writes what was sent before it closes) */
     return true;
@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--core")) return ui_tray_wanted() ? ui_tray_resident() : yc_core_serve();
     /* a copy of this program the core started as it ended (os/selfupdate.h): the new app put in place, nothing else */
     if (argc > 1 && !strcmp(argv[1], "--apply-update")) return yc_selfupdate_apply();
-    double started = yc_now();   /* YCODE_BENCH=start: to the first frame built */
+    double started = yc_now();   /* RCODE_BENCH=start: to the first frame built */
     /* from the tray (ui/tray/tray.c), or a second launch's (EV_RAISE): a thread to show, or the settings */
     const char *arg = argc > 1 ? argv[1] : NULL;
     int64_t open_thread = arg && !strncmp(arg, "--open-thread=", 14) ? atoll(arg + 14) : 0;
@@ -153,21 +153,21 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     const char *win_tool=arg && !strncmp(arg,"--open-tool=",12) ? arg+12 : NULL;
 #endif
-    /* the link (research/ycode-core拆分设计.html 3, 5): a core of its own process, which keeps working with the window
+    /* the link (research/rcode-core拆分设计.html 3, 5): a core of its own process, which keeps working with the window
      * closed (the resident process with its tray); in process for the self tests and benchmarks (they count on a core
      * of their own each run). Where there is no tray (Linux until its StatusNotifierItem, plan 11 step 8) the core is a
      * process of its own too, so that a second launch finds this window (another_window) instead of opening a second
-     * one on a second core; it ends with the window (CMD_QUIT at the end). YCODE_LINK (socket, inproc) decides otherwise */
-    const char *link = getenv("YCODE_LINK");
-    bool test = selftest_enabled() || getenv("YCODE_BENCH");
+     * one on a second core; it ends with the window (CMD_QUIT at the end). RCODE_LINK (socket, inproc) decides otherwise */
+    const char *link = getenv("RCODE_LINK");
+    bool test = selftest_enabled() || getenv("RCODE_BENCH");
     bool remote = getenv("RCODE_REMOTE_ENV") != NULL;
     char *desktop = yc_self_exe();
     if (desktop) { set_env("RCODE_DESKTOP_EXE", desktop); free(desktop); }
     bool sock = remote || (link ? !strcmp(link, "socket") : !test);
     /* a self test's core gets no menu bar item (the person's menu bar is not the tests'), but the tray test's */
-    if (test && !getenv("YCODE_TRAY_TEST")) set_env("YCODE_NO_TRAY", "1");
+    if (test && !getenv("RCODE_TRAY_TEST")) set_env("RCODE_NO_TRAY", "1");
     if (sock) yc_link_use(&YC_LINK_SOCKET);
-    if (sock && !remote && (!test || getenv("YCODE_SINGLE_INSTANCE")) && another_window(arg)) return 0;
+    if (sock && !remote && (!test || getenv("RCODE_SINGLE_INSTANCE")) && another_window(arg)) return 0;
     yc_core_start(yc_wake_ui);
     ui_res_hooks(yc_core_send);
     model_res_kinds();
@@ -178,12 +178,12 @@ int main(int argc, char **argv) {
     double t_core = yc_now();
     /* 主窗口默认按桌面可用区域最大化，保留普通窗口的还原尺寸。 */
     int win_w = 1360, win_h = 860;
-    const char *window_size = getenv("YCODE_WINDOW");
+    const char *window_size = getenv("RCODE_WINDOW");
     bool sized = window_size && sscanf(window_size, "%dx%d", &win_w, &win_h) == 2;
     const cui_window_placement maximized = { .state = CUI_WINDOW_MAXIMIZED };
     char title[192] = RCODE_APP_NAME;
     if (remote) yc_snprintf(title, sizeof title, RCODE_APP_NAME " · SSH · %s", ui_remote_label());
-    const char *show = selftest_enabled() ? getenv("YCODE_SELFTEST_SHOW") : NULL;
+    const char *show = selftest_enabled() ? getenv("RCODE_SELFTEST_SHOW") : NULL;
     cui_app *app = cui_app_create(&(cui_app_desc){ .title = title, .width = win_w, .height = win_h, .min_width = 720, .min_height = 480,
                                                    .placement = test || sized ? NULL : &maximized,
                                                    .follow_system_theme = !selftest_enabled(), .accent = CUI_ACCENT_NEUTRAL,
@@ -194,17 +194,17 @@ int main(int argc, char **argv) {
                                                    .titlebar_height = 2 * UI_MARGIN + UI_TOP_BAR,
 #endif
                                                    .titlebar_buttons_left = UI_TRAFFIC_LEFT,
-                                                   .theme = getenv("YCODE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT,
+                                                   .theme = getenv("RCODE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT,
                                                    .app_id = RCODE_BUNDLE_ID,
                                                    /* the platform's GPU renderer (Metal on macOS); CUI_RENDERER=opengl|software overrides */
                                                    .renderer = getenv("CUI_RENDERER") ? CUI_RENDERER_AUTO : CUI_RENDERER_GPU,
-                                                   /* self tests run without a window on screen (YCODE_SELFTEST_SHOW=1 shows it) */
+                                                   /* self tests run without a window on screen (RCODE_SELFTEST_SHOW=1 shows it) */
                                                    .hidden = selftest_enabled() && !show,
                                                    .background = show && !strcmp(show, "background") });
     yc_core_settle();   /* a core started for this window came up while it was made, or the core runs in process */
     if (!app) { yc_core_stop(); return 1; }
-    bool timing = getenv("YCODE_BENCH") && !strcmp(getenv("YCODE_BENCH"), "start");   /* where the start goes */
-    bool restore = getenv("YCODE_BENCH") && !strcmp(getenv("YCODE_BENCH"), "restore");   /* a restart's things, as they come */
+    bool timing = getenv("RCODE_BENCH") && !strcmp(getenv("RCODE_BENCH"), "start");   /* where the start goes */
+    bool restore = getenv("RCODE_BENCH") && !strcmp(getenv("RCODE_BENCH"), "restore");   /* a restart's things, as they come */
     double t_app = yc_now();
     ui_look_install(cui_app_ui(app));
     double t_look = yc_now();

@@ -1,15 +1,15 @@
-# CUI in ycode
+# CUI in RCode
 
 - Upstream: https://github.com/yappologistic/CUI (MIT, see `LICENSE`).
-- Vendored from release 1.4 (2026-11-11, "instruments"), then changed here in place. There is no patch series: ycode's changes are in the source, each with a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
-- The upstream clone's last commit is `e0124ea` ("README: a Buy Me a Coffee button under the showcase image"). Its git history is kept outside the repository, in `tmp/cui.git` (since 2026-11-27 ycode's repository holds these files as its own): `git --git-dir=tmp/cui.git --work-tree=third_party/cui diff` shows ycode's changes against it.
+- Vendored from release 1.4 (2026-11-11, "instruments"), then changed here in place. There is no patch series: local changes are in the source, each with a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
+- The upstream clone's last commit is `e0124ea` ("README: a Buy Me a Coffee button under the showcase image"). Its git history is kept outside the repository, in `tmp/cui.git` (since 2026-11-27 the source is vendored here): `git --git-dir=tmp/cui.git --work-tree=third_party/cui diff` shows the local changes.
 - Moved from `sources/CUI` to `third_party/cui` on 2026-11-25. Its own tests build on their own: `cmake -S third_party/cui -B build-cui && cmake --build build-cui -j8 && ctest --test-dir build-cui` (`cui_test_window_state` fails on the development Mac for its window manager, not for a change).
 
-## What ycode added
+## Local changes
 
 To take a newer upstream: diff upstream 1.4 against this folder for the changes below, apply them to the new release, and keep the CHANGELOG lines.
 
-| Change | Why ycode needs it |
+| Change | Why RCode needs it |
 |---|---|
 | `cui_theme.glass_controls`、`cui_draw_data.glass` | 标记前景与底板的绘制区间，macOS 26 的 Metal 渲染器通过系统材质合成局部前景。其他后端仍使用完整命令。 |
 | `cui_scroll_get` | rows built only in view |
@@ -18,8 +18,8 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `.line_marks` on the code editor | git changes and review notes in the gutter |
 | `cui_font_load_memory_face` | one face of a `.ttc` (system CJK fonts) |
 | `cui_missing_glyphs` | per-character system font fallback |
-| `cui_syntax_span`, `.spans`, `.code_spans`, `cui_theme.syntax[]`, 13 more built-in languages | ycode's own highlighter and colors |
-| twelve finer `cui_syntax_kind`s (`BUILTIN` … `WARNING`), `cui_theme.syntax[CUI_SYNTAX_SLOTS]` | a theme colors each of ycode's 21 token kinds on its own (docs/design/editor/custom-syntax.md, Y1) |
+| `cui_syntax_span`, `.spans`, `.code_spans`, `cui_theme.syntax[]`, 13 more built-in languages | RCode's own highlighter and colors |
+| twelve finer `cui_syntax_kind`s (`BUILTIN` … `WARNING`), `cui_theme.syntax[CUI_SYNTAX_SLOTS]` | a theme colors each of RCode's 21 token kinds on its own (docs/design/editor/custom-syntax.md, Y1) |
 | `cui_app_desc.custom_titlebar`, `cui_app_drag_window` (Cocoa, Win32, X11) | the app's own title bar (macOS transparent titlebar; Windows borderless `WM_NCCALCSIZE` + `HTCAPTION` drag + Win11 rounded corners; X11 Motif borderless + `_NET_WM_MOVERESIZE` drag/edge resize) |
 | `cui_set_theme_builder` | the app's theme animating with light/dark |
 | `cui_font_set_plain_advances` | text widths like the editor it follows |
@@ -47,7 +47,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | macOS: the view never lets AppKit move the window (`mouseDownCanMoveWindow` NO) (fix) | a press on a top bar button that moves a little no longer drags (and unzooms) the window |
 | `cui_canvas_opts.unclipped`: a canvas painting past its own box | the conversation's open tool runs: one guide line through the gaps between their rows |
 | `cui_app_clipboard_image`, `cui_app_clipboard_files`, `CUI_COMPOSER_PASTE` | pictures and files pasted into the composer become the message's attachments |
-| `cui_app_clipboard_image_raw`, `cui_clipboard_image_png`, `CUI_CLIP_*` | the same picture in two halves: the clipboard's bytes as they are (UI thread), made PNG on any thread (macOS TIFF, Windows CF_DIB), so a big screenshot's conversion leaves the UI thread (ycode U19) |
+| `cui_app_clipboard_image_raw`, `cui_clipboard_image_png`, `CUI_CLIP_*` | the same picture in two halves: the clipboard's bytes as they are (UI thread), made PNG on any thread (macOS TIFF, Windows CF_DIB), so a big screenshot's conversion leaves the UI thread (U19) |
 | `cui_composer_opts.button_size`, `.round_buttons` | the composer's attach and send buttons small and round |
 | `cui_composer_opts.send_while_busy`, `CUI_COMPOSER_ALT` | follow-ups while the agent works: queued or steered into its turn |
 | `CUI_COMPOSER_PREV` / `_NEXT`, `cui_composer_opts.caret_end` | Up and Down in the composer go through the thread's earlier messages |
@@ -88,7 +88,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_scroll_hold` keeps its room for three seconds at most (fix) | a tool row folded by hand, or a running conversation reopened, no longer leaves a screen of empty room until the turn ends |
 | a trailing new line is one empty line in a text area, not two (fix) | Shift+Enter at the end of the composer no longer leaves a blank line above the caret |
 | `cui_app_quit_asked`, `cui_app_keep_running`, `cui_app_activate` | ⌘Q quits everything (the background too, asking first when it works) while closing the window only closes it; a second launch brings the window to the front |
-| `cui_dock_opts.steady` / `.max_width` / `.scroll`, `cui_dock_item_opts.paint` | the project Dock along the status bar (batch 14): icons that grow by their place at rest, within the window, scrolling past the smallest size, each a project tile ycode paints |
+| `cui_dock_opts.steady` / `.max_width` / `.scroll`, `cui_dock_item_opts.paint` | the project Dock along the status bar (batch 14): icons that grow by their place at rest, within the window, scrolling past the smallest size, each a project tile RCode paints |
 | `cui_dock_opts.hold` / `.hold_x` | the bottom Dock with a tile's right-click menu open (2026-12-10): the tiles stay grown about the tile clicked while the pointer is on the menu |
 | a text field's input method composition wraps, grows the field and scrolls into view as typed text does; the input method is told the composition's caret (fix) | a Chinese composition at the end of a full composer line was drawn past the edge and cut off |
 | wheel input given in the middle of a frame goes to the innermost scroll area that can move, not to one that fits its content (fix) | the self tests' wheel over a conversation with a short code block in it (code blocks scroll sideways now) |
@@ -99,7 +99,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | a `nonactivating_panel` put above the menu bar's level may cover the menu bar (fix, macOS) | AppKit moved the screenshot overlay below the menu bar and the frozen screen was drawn squeezed |
 | a hover popover stays open while the pointer is on a popover opened from inside it (fix) | the bottom project Dock (a hover popover) with a tile's hover card over it: moving onto the card closed the Dock |
 | `cui_draw_border_beam` (the spotlight card's beam on any rectangle; the card calls it, shots byte-identical) | the composer's running light and the project tiles' drawn as that beam |
-| `cui_app_desc.fixed_dt` (time advances a fixed step per frame, frames at that rate) | the website's recordings (`YCODE_RECORD`): animations at their true speed while every frame is read back |
+| `cui_app_desc.fixed_dt` (time advances a fixed step per frame, frames at that rate) | the website's recordings (`RCODE_RECORD`): animations at their true speed while every frame is read back |
 | `cui_set_zoom`, `cui_zoom`, `cui_app_set_zoom` (the whole interface larger or smaller: fewer points, more pixels a point, pointer and drop positions divided, the text input rectangle multiplied; the window's minimum size and the macOS window buttons follow) | the interface size setting (80–150 %, ⌘= / ⌘- / ⇧⌘0) |
 | `cui_markdown_opts.html` (a README's HTML: aligned `<div>`/`<p>`, `<table>` cells side by side, `<details>` that open and close, `<ul>`/`<ol>`, a bold `<th>`, `<img width>`; `cui_strings.details`, tags among words; comments and other tags hidden) | READMEs with HTML in the Markdown preview showed their tags as text |
 | `cui_scroll_opts.strip` (a sideways strip: the up and down wheel moves it sideways, no scroll bar), `cui_scroll_to_x` | the tab strip with more tabs than fit scrolls smoothly by the pixel, its "⋯" menu and the ＋ after it staying put |

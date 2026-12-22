@@ -1,6 +1,6 @@
-/* Logging the CLIs in from the window (research/ycode-多账号与多供应商设计.html 8): each subscription agent (Claude Code,
+/* Logging the CLIs in from the window (research/rcode-多账号与多供应商设计.html 8): each subscription agent (Claude Code,
  * Codex, and each account of theirs with a folder of its own) has a state here, sent to every window as EV_AGENT_AUTH,
- * changed by CMD_AGENT_AUTH. The CLIs do the logging in themselves; ycode only drives their own interfaces:
+ * changed by CMD_AGENT_AUTH. The CLIs do the logging in themselves; rcode only drives their own interfaces:
  *
  *   Claude Code  `claude auth status --json` (on the pool); `claude auth login [--claudeai|--console|--sso]` as a child
  *                in the agent's environment: it opens the browser itself (a localhost callback finishes it) and prints
@@ -10,7 +10,7 @@
  *                the person opens from the window), chatgptDeviceCode (a code to enter at a URL) or apiKey; account/login/completed when
  *                done; account/logout; account/login/cancel.
  *
- * No credential passes through ycode but a Codex API key typed for apiKey login, handed to codex and not kept. */
+ * No credential passes through rcode but a Codex API key typed for apiKey login, handed to codex and not kept. */
 #include "core/core_internal.h"
 #include "core/sched.h"
 #include "core/agent/acp.h"
@@ -337,8 +337,8 @@ static void codex_start(auth *a, const yc_agent *ag, int op, const char *method,
     if (op == CX_LOGIN) a->started = yc_now();
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *p = yyjson_mut_obj(d), *info = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, info, "name", "ycode");
-    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays ycode: an identifier) */
+    yyjson_mut_obj_add_str(d, info, "name", "rcode");
+    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays rcode: an identifier) */
     yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
     yyjson_mut_obj_add_val(d, p, "clientInfo", info);
     a->init_id = yc_rpc_request(a->rpc, "initialize", d, p);

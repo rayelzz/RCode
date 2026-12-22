@@ -1,4 +1,4 @@
-/* MCP servers (batch 8 step 5, docs/design/roles/mcp.md): ycode's library (<data dir>/mcp.json, 0600) and the ones a
+/* MCP servers (batch 8 step 5, docs/design/roles/mcp.md): rcode's library (<data dir>/mcp.json, 0600) and the ones a
  * CLI configured itself (Claude's .claude.json), read for showing and importing. Pure (fuzz_mcpimport): text in,
  * records out; mcp.c's state and the files are elsewhere (mcpstate.c). */
 #ifndef YC_MCPLIB_H
@@ -27,7 +27,7 @@ typedef struct {
     bool from_claude;              /* imported from Claude's own (J46): not given to Claude, which loads its own */
 } yc_mcp_server;
 
-/* J43: a CLI's own servers turned off in ycode's sessions (its files not written), by name; YC_MCP_CLI_* */
+/* J43: a CLI's own servers turned off in rcode's sessions (its files not written), by name; YC_MCP_CLI_* */
 enum { YC_MCP_CLI_CLAUDE, YC_MCP_CLI_CODEX, YC_MCP_CLIS };
 #define YC_MCP_OWN_OFF_MAX 64   /* per CLI; past it a new one is refused (said) */
 typedef struct { yc_mcp_server s[YC_MCP_LIB_MAX]; int n; char own_off[YC_MCP_CLIS][YC_MCP_OWN_OFF_MAX][YC_MCP_NAME_MAX + 1]; int noff[YC_MCP_CLIS]; } yc_mcp_lib;

@@ -1,5 +1,5 @@
-/* The link to a core of its own process (proto/link.h; research/ycode-core拆分设计.html 5, 9, 11): a transport thread
- * with a libuv loop of its own holds the connection to `ycode --core` over the data folder's endpoint (os/daemon.h).
+/* The link to a core of its own process (proto/link.h; research/rcode-core拆分设计.html 5, 9, 11): a transport thread
+ * with a libuv loop of its own holds the connection to `rcode --core` over the data folder's endpoint (os/daemon.h).
  * Commands from the UI thread go into a queue the transport writes out as frames (proto/wire.c); frames read become
  * events in the queue the UI drains each frame, as in process. Starting: connect; nothing there, start the core and
  * return at once: it comes up while the window is made (tried each 20 ms), the commands meanwhile held and sent after
@@ -24,7 +24,7 @@
 #define BACKOFF_MAX 10.0            /* the longest wait between reconnects, seconds */
 #define SPAWN_FAST 3.0              /* seconds after starting a core: connecting is tried each 20 ms */
 #define PING_EVERY 5000             /* ms: a CMD_PING each (with how long events have waited for the window: core/clients.c
-                                     * tells the tray when it does not take them); YCODE_LINK_PING_MS in tests */
+                                     * tells the tray when it does not take them); RCODE_LINK_PING_MS in tests */
 #define LINK_STUCK_AFTER 15.0       /* seconds with nothing from the core although asked: it does not answer */
 #define SHUT_WAIT_MS 500            /* at the window's end: what is written (its goodbye, its state) has this long to go */
 
@@ -229,7 +229,7 @@ static void on_connected(uv_connect_t *c, int status) {
         if ((!S.spawned || now_s() - S.spawned_at > SPAWN_FAST) && S.exe) {
             S.spawned = true;
             char *log = yc_printf("%s/core.log", S.data_dir), *err = NULL;
-            if (!yc_spawn_core(S.exe, S.data_dir, log, &err)) { fprintf(stderr, "ycode: the core could not be started: %s\n", err ? err : "?"); start_result(false); }
+            if (!yc_spawn_core(S.exe, S.data_dir, log, &err)) { fprintf(stderr, "rcode: the core could not be started: %s\n", err ? err : "?"); start_result(false); }
             else { S.spawned_at = now_s(); start_result(true); }   /* it comes up while the window is made (research 9.1): not waited for */
             free(err);
             free(log);
@@ -319,7 +319,7 @@ static bool sock_start(yc_wake_fn wake) {
     free(run);
     S.endpoint = yc_core_endpoint(S.data_dir);
     S.remote = getenv("RCODE_REMOTE_ENV") != NULL;
-    const char *exe = getenv("YCODE_CORE_EXE");   /* ("": what this is linked to is started by others, the toolbox's service) */
+    const char *exe = getenv("RCODE_CORE_EXE");   /* ("": what this is linked to is started by others, the toolbox's service) */
     S.exe = S.remote || (exe && !*exe) ? NULL : exe ? yc_strdup(exe) : yc_self_exe();
     S.state = YC_LINK_CONNECTING;
     uv_mutex_init(&S.lock);
@@ -330,7 +330,7 @@ static bool sock_start(yc_wake_fn wake) {
     uv_timer_init(&S.loop, &S.retry);
     uv_timer_init(&S.loop, &S.ping);
     uv_timer_init(&S.loop, &S.shut_late);
-    const char *pe = getenv("YCODE_LINK_PING_MS");
+    const char *pe = getenv("RCODE_LINK_PING_MS");
     uint64_t every = pe && atoi(pe) > 0 ? (uint64_t)atoi(pe) : PING_EVERY;
     uv_timer_start(&S.ping, on_ping, every, every);
     uv_thread_create(&S.thread, transport_main, NULL);
@@ -350,7 +350,7 @@ static bool sock_start(yc_wake_fn wake) {
         uv_thread_join(&S.thread);
         yc_msg *rest = yc_queue_take_all(S.out);
         for (yc_msg *m = rest, *n; m; m = n) { n = m->next; yc_msg_free(m); }
-        fprintf(stderr, "ycode: no core process (%s): the core runs in this one\n", S.endpoint);
+        fprintf(stderr, "rcode: no core process (%s): the core runs in this one\n", S.endpoint);
     }
     return ok;
 }
@@ -376,7 +376,7 @@ static bool sock_settle(yc_msg **held) {
     if (S.held) { *tail = S.held; tail = &S.held_tail->next; S.held = S.held_tail = NULL; S.nheld = 0; }
     *tail = yc_queue_take_all(S.out);   /* sent after the transport's last look */
     *held = list;
-    fprintf(stderr, "ycode: the core process did not answer (%s): the core runs in this one\n", S.endpoint);
+    fprintf(stderr, "rcode: the core process did not answer (%s): the core runs in this one\n", S.endpoint);
     return false;
 }
 

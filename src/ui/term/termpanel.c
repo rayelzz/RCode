@@ -11,7 +11,7 @@
  * the terminals of the root of the thread whose tab is in front (a project's browse thread for its
  * files); they end when the folder has no project or thread any more (ui_term_reclaim).
  *
- * Run configurations come from the core (runconfig.c: .ycode/run.json, else what the project's files
+ * Run configurations come from the core (runconfig.c: .rcode/run.json, else what the project's files
  * show). A configuration runs in a tab of its own, at most one each: running it again replaces it;
  * the tab stays when it ends, with its output. Commands from a repository are not trusted: each is
  * confirmed before it first runs and again when it changes (its command, folder or environment); the
@@ -350,7 +350,7 @@ static void parse_runs(panel_state *s, const ui_res *res) {
     free(problems);
 }
 
-void ui_term_run_configs_edited(int64_t root) { ui_tab_open_file(root, ".ycode/run.json", false); }
+void ui_term_run_configs_edited(int64_t root) { ui_tab_open_file(root, ".rcode/run.json", false); }
 
 /* ---- the header ---- */
 

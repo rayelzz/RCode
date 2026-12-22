@@ -239,7 +239,7 @@ static void file_op(file_job *j) {
         m->s1 = yc_strdup(j->rel);
     } else if (j->req == FILE_OP_TRASH) {
         char why[512] = "";
-        const char *test_trash = getenv("YCODE_TRASH_DIR");   /* tests: never the user's own trash */
+        const char *test_trash = getenv("RCODE_TRASH_DIR");   /* tests: never the user's own trash */
         if (test_trash && *test_trash) {
             const char *slash = strrchr(path, '/');
             char *to = yc_printf("%s/%s", test_trash, slash ? slash + 1 : path);
@@ -646,11 +646,11 @@ char *yc_res_image(const char *root, yc_rkey key, const char *extra, size_t *n, 
 }
 
 /* RK_PROJECT_ICON (batch 14 D6): a project's picture for its Dock tile. extra "folder \t choice": choice "-" none (its
- * initials), a whole path the person picked, or empty: .ycode/icon.png in its folder, else the first of PROJECT_ICONS there
+ * initials), a whole path the person picked, or empty: .rcode/icon.png in its folder, else the first of PROJECT_ICONS there
  * that is a picture (only these: no walk of the folder). A file of PROJECT_ICON_MAX at most; past it, the next one */
 #define PROJECT_ICON_MAX (2u << 20)
 static const char *const PROJECT_ICONS[] = {
-    ".ycode/icon.png", "icon.png", "logo.png", "assets/icon.png", "assets/logo.png", "public/favicon.png", "public/logo.png",
+    ".rcode/icon.png", ".ycode/icon.png", "icon.png", "logo.png", "assets/icon.png", "assets/logo.png", "public/favicon.png", "public/logo.png",
     "static/favicon.png", "docs/logo.png", ".github/logo.png", "packaging/icons/icon.png", "resources/icon.png",
 };
 
@@ -841,7 +841,7 @@ char *yc_res_netimage(const char *root, yc_rkey key, const char *extra, size_t *
     if (strncmp(url, "https://", 8) || strlen(url) > 2048 || strpbrk(url, " \n\r\t\"")) { *err = yc_strdup(YC_T("core-image-unsupported")); return NULL; }
     char maxf[32];
     yc_snprintf(maxf, sizeof maxf, "%u", NETIMAGE_MAX);
-    const char *curl = getenv("YCODE_CURL_CMD") && *getenv("YCODE_CURL_CMD") ? getenv("YCODE_CURL_CMD") : "curl";   /* (tests: a fake) */
+    const char *curl = getenv("RCODE_CURL_CMD") && *getenv("RCODE_CURL_CMD") ? getenv("RCODE_CURL_CMD") : "curl";   /* (tests: a fake) */
     char *argv[] = { "sh", (char *)curl, "-sS", "-f", "-L", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https", "--max-time", "30",
                      "--max-filesize", maxf, "--", (char *)url, NULL };
     size_t cl = strlen(curl);

@@ -26,7 +26,7 @@ static const char *AGENTS = "[{\"id\":\"fz-acp\",\"name\":\"A\",\"command\":\"/b
 static void init_once(void) {
     static int done;
     if (done++) return;
-    char dir[] = "/tmp/ycode-fuzz-XXXXXX";
+    char dir[] = "/tmp/rcode-fuzz-XXXXXX";
     if (!mkdtemp(dir)) abort();
     CORE.data_dir = yc_strdup(dir);
     char *path = yc_printf("%s/agents.json", dir);

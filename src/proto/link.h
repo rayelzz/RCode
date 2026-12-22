@@ -1,6 +1,6 @@
-/* The client's link to a core: the only way the UI reaches it (research/ycode-core拆分设计.html 3). Two kinds:
+/* The client's link to a core: the only way the UI reaches it (research/rcode-core拆分设计.html 3). Two kinds:
  * in process (core/core.c: the core on a thread of its own with a libuv loop; tests, benchmarks, the fallback) and a
- * socket to `ycode --core` (ui/link_socket.c: a core of its own process, which outlives the window). main.c picks
+ * socket to `rcode --core` (ui/link_socket.c: a core of its own process, which outlives the window). main.c picks
  * one with yc_link_use before yc_core_start; the five calls go to it. */
 #ifndef YC_LINK_H
 #define YC_LINK_H
@@ -28,7 +28,7 @@ typedef struct {
 
 extern const yc_link_impl YC_LINK_INPROC;       /* core/core.c */
 extern const yc_link_impl YC_LINK_SOCKET;       /* ui/link_socket.c */
-/* core/core.c: the resident process's (batch 11): `ycode --core` with the tray. start() takes the data folder's lock and
+/* core/core.c: the resident process's (batch 11): `rcode --core` with the tray. start() takes the data folder's lock and
  * serves the windows on the core's thread; the caller (the tray, ui/tray/tray.c) is a client in process, id 1. start()
  * false: not started, yc_core_resident_status() the exit status (3: another core has the data folder). stop() asks the
  * core to quit (when it has not) and waits for it. EV_LINK YC_LINK_DOWN when the core ended by itself. */
@@ -46,6 +46,6 @@ yc_msg *yc_core_take_events(void);       /* core -> UI; a list linked by next, o
 void yc_core_queue_stats(yc_queue_stats *events, yc_queue_stats *commands);   /* either may be NULL */
 int yc_link_state(void);                 /* YC_LINK_* */
 void yc_link_end_core(void);             /* a socket link: the core that does not answer ended (its pid), another started */
-int yc_core_serve(void);                 /* core/core.c: `ycode --core`, a core of its own process; its exit status */
+int yc_core_serve(void);                 /* core/core.c: `rcode --core`, a core of its own process; its exit status */
 
 #endif

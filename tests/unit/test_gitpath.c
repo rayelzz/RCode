@@ -40,8 +40,8 @@ void test_gitpath(void) {
     CHECK(yc_git_ignored_list(up, sizeof up - 1, "outer", in_src, 3, ig3, &whole) == 0 && !whole);   /* (only a name's start) */
 
     /* where worktrees go (base/util.c): <project>/.worktrees by default, <root>/<repo>-<hash> when a root is set */
-    char *saved = getenv("YCODE_WORKTREES_DIR") ? yc_strdup(getenv("YCODE_WORKTREES_DIR")) : NULL;
-    unit_unsetenv("YCODE_WORKTREES_DIR");
+    char *saved = getenv("RCODE_WORKTREES_DIR") ? yc_strdup(getenv("RCODE_WORKTREES_DIR")) : NULL;
+    unit_unsetenv("RCODE_WORKTREES_DIR");
     yc_worktrees_dir_set(NULL);
     char *wd = yc_worktrees_dir(), *par = yc_worktree_parent("/w/proj");
     CHECK(!wd && !strcmp(par, "/w/proj/.worktrees"));
@@ -54,5 +54,5 @@ void test_gitpath(void) {
     free(par);
     CHECK(yc_worktree_ours("/r/proj-abcdef/t1") && !yc_worktree_ours("/rr/x"));
     yc_worktrees_dir_set(NULL);
-    if (saved) { unit_setenv("YCODE_WORKTREES_DIR", saved); free(saved); }
+    if (saved) { unit_setenv("RCODE_WORKTREES_DIR", saved); free(saved); }
 }

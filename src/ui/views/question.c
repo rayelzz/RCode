@@ -6,6 +6,7 @@
  * them. The keys, while no field has them: 1-9 choose, Return goes on (or answers), Esc skips them all.
  * Long text scrolls in the card (at most half the pane, ui_ask_body_most); the head and the buttons stay seen.
  * The answer goes as "answers:" and {question id: [labels, or the typed text]} (core/state.c yc_question_answers). */
+#include "proto/questions.h"
 #include "ui/ui_internal.h"
 #include <cui/cui_app.h>
 #include <yyjson.h>
@@ -76,7 +77,7 @@ static q_form *form_of(const ui_thread *t) {
     f->used = ++clock_;
     size_t i, n;
     yyjson_val *q;
-    yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(f->doc), YC_QUESTIONS_KEY), i, n, q) {
+    yyjson_arr_foreach(yc_form_questions(f->doc), i, n, q) {
         if (f->nq == YC_QUESTIONS) break;
         q_question *x = &f->q[f->nq];
         x->id = yyjson_get_str(yyjson_obj_get(q, "id"));

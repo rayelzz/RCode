@@ -1,5 +1,5 @@
 /* A CLI's own account asked for its plan's windows (docs/design/product/usage.md Q7, batch 13 step 4), the CLI's own way,
- * never with its credentials (CLAUDE.md: ycode does not touch the CLIs' logins):
+ * never with its credentials (CLAUDE.md: rcode does not touch the CLIs' logins):
  *   Claude Code  stream-json, initialize then the control request get_usage (skip_behaviors): answered with no turn
  *   Codex        app-server, initialize then account/rateLimits/read
  *   agy          `agy -p /usage --output-format json`: a slash command run by the CLI itself, no turn
@@ -59,8 +59,8 @@ int yc_qcli_kind(const yc_agent *a) {
         yyjson_doc_free(d);
         if (k >= 0) return k;
     }
-    const char *st = getenv("YCODE_SELFTEST");   /* the self tests never ask the person's own CLIs: only the mocks that say so */
-    if (st && *st && !getenv("YCODE_QUOTA_REAL")) return YC_QCLI_NONE;   /* (YCODE_QUOTA_REAL: by hand, docs/testing.md) */
+    const char *st = getenv("RCODE_SELFTEST");   /* the self tests never ask the person's own CLIs: only the mocks that say so */
+    if (st && *st && !getenv("RCODE_QUOTA_REAL")) return YC_QCLI_NONE;   /* (RCODE_QUOTA_REAL: by hand, docs/testing.md) */
     if (a->driver == &YC_DRIVER_CLAUDE) return YC_QCLI_CLAUDE;
     if (a->driver == &YC_DRIVER_CODEX) return YC_QCLI_CODEX;
     const char *b = base_name(a->cmd);
@@ -190,7 +190,7 @@ static bool spawn_rpc(qjob *j, const yc_agent *a) {
         argv[n++] = "--setting-sources=";   /* (none of the person's hooks run for a question about the plan) */
     }
     argv[n] = NULL;
-    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=ycode", "YCODE_QUOTA_RUN=1", NULL };   /* (the tests' mocks tell it from a session) */
+    char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=rcode", "RCODE_QUOTA_RUN=1", NULL };   /* (the tests' mocks tell it from a session) */
     char **env = yc_agent_env(a, extra, &err);
     j->rpc = env ? yc_rpc_spawn(&CORE.loop, argv, yc_home_dir(), env, &HANDLERS, j, &err) : NULL;
     yc_env_free_list(env);
@@ -208,8 +208,8 @@ static bool spawn_rpc(qjob *j, const yc_agent *a) {
         yc_rpc_set_bare(j->rpc, true);
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
         yyjson_mut_val *p = yyjson_mut_obj(d), *info = yyjson_mut_obj(d);
-        yyjson_mut_obj_add_str(d, info, "name", "ycode");
-        yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays ycode: an identifier) */
+        yyjson_mut_obj_add_str(d, info, "name", "rcode");
+        yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays rcode: an identifier) */
         yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
         yyjson_mut_obj_add_val(d, p, "clientInfo", info);
         j->init_id = yc_rpc_request_by(j->rpc, "initialize", d, p, QCLI_SECONDS);

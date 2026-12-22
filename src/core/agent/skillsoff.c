@@ -1,4 +1,4 @@
-/* Skills turned off and a role's own (batch 8 step 4, docs/design/roles/skills.md J32, J33). ycode keeps the names
+/* Skills turned off and a role's own (batch 8 step 4, docs/design/roles/skills.md J32, J33). rcode keeps the names
  * turned off in <data dir>/skills-off.json ({"off": [names]}: read at start, written on the IO lane) and, from a scan
  * on the IO lane (at start, after an install or a removal), the catalog: each skill's name and folder in the folders
  * the agents read, and the roles that have <data dir>/roles/<id>/skills (for Claude a plugin folder is made there:
@@ -178,7 +178,7 @@ static void make_plugin(const char *role_dir) {   /* Claude's plugin folder over
     yc_mkdirs(meta);
     if (!yc_file_exists(pj)) {
         FILE *f = fopen(pj, "wb");
-        if (f) { fputs("{\"name\": \"ycode-role\", \"version\": \"1.0.0\", \"description\": \"The skills of a ycode role\"}\n", f); fclose(f); }
+        if (f) { fputs("{\"name\": \"rcode-role\", \"version\": \"1.0.0\", \"description\": \"The skills of a rcode role\"}\n", f); fclose(f); }
     }
     uv_fs_t lr;
     bool there = uv_fs_lstat(NULL, &lr, ln, NULL) == 0;

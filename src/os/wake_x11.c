@@ -22,7 +22,7 @@ void yc_wake_ui(void) {
     e.xclient.type = ClientMessage;
     e.xclient.window = g_win;
     e.xclient.format = 32;
-    e.xclient.message_type = XInternAtom(g_dpy, "YCODE_WAKE", False);
+    e.xclient.message_type = XInternAtom(g_dpy, "RCODE_WAKE", False);
     uv_mutex_lock(&g_lock);
     XSendEvent(g_dpy, g_win, False, NoEventMask, &e);
     XFlush(g_dpy);

@@ -84,7 +84,7 @@ void test_proc(void) {
     out = NULL;
     /* A6: a file written whole: through a link (the link stays, the file it names changes), its mode kept */
     {
-        char tmpl[] = "/tmp/ycode-unit-atomic.XXXXXX";
+        char tmpl[] = "/tmp/rcode-unit-atomic.XXXXXX";
         char *dir = mkdtemp(tmpl);
         char *file = yc_printf("%s/real.txt", dir), *link = yc_printf("%s/link.txt", dir);
         FILE *f = fopen(file, "w");
@@ -107,7 +107,7 @@ void test_proc(void) {
     }
     /* A2: in the folder asked for (pwd -P: the real path, /tmp is a link on macOS); one that is not there fails */
     {
-        char tmpl[] = "/tmp/ycode-unit-cwd.XXXXXX";
+        char tmpl[] = "/tmp/rcode-unit-cwd.XXXXXX";
         char *dir = mkdtemp(tmpl);
         char real[1024] = "";
         CHECK(dir && realpath(dir, real));
@@ -115,7 +115,7 @@ void test_proc(void) {
         CHECK(yc_run(dir, pwd, NULL, &out, 4096) == 0 && out && !strncmp(out, real, strlen(real)) && out[strlen(real)] == '\n');
         free(out);
         out = NULL;
-        CHECK(yc_run("/nonexistent/ycode-unit", pwd, NULL, &out, 4096) != 0);
+        CHECK(yc_run("/nonexistent/rcode-unit", pwd, NULL, &out, 4096) != 0);
         free(out);
         out = NULL;
         if (dir) rmdir(dir);

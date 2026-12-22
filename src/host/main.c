@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
         return yc_html_preview(atoi(argv[2]), argv[3], argc == 5 ? argv[4] : NULL);
 #endif
     if (argc == 2 && !strcmp(argv[1], "--version")) {
-        puts("rcode-host " YCODE_VERSION_TEXT);
+        puts("rcode-host " RCODE_VERSION_TEXT);
         return 0;
     }
     if (argc != 2 || (strcmp(argv[1], "serve") && strcmp(argv[1], "--core"))) {

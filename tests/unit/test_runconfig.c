@@ -1,5 +1,5 @@
 /* Run configurations (core/term/runconfig.c): recognized from a project's files, and read from
- * .ycode/run.json; Winc's rules (https://github.com/DEEIX-AI/Winc, crates/winc-config/src/run). */
+ * .rcode/run.json; Winc's rules (https://github.com/DEEIX-AI/Winc, crates/winc-config/src/run). */
 #include "unit.h"
 #include "core/term/runconfig.h"
 #include "base/util.h"
@@ -30,7 +30,7 @@ static void gone(const char *dir, const char *name) {
 
 void test_runconfig(void) {
     char dir[1024];
-    if (!unit_tmpdir(dir, sizeof dir, "ycode-run")) { CHECK(false); return; }
+    if (!unit_tmpdir(dir, sizeof dir, "rcode-run")) { CHECK(false); return; }
     put(dir, "package.json", "{ \"scripts\": { \"lint\": \"x\", \"weird name\": \"x\", \"dev\": \"x\", \"build\": \"x\", \"-bad\": \"x\" } }");
     put(dir, "pnpm-lock.yaml", "");
     put(dir, "Makefile", "VAR := 1\n.PHONY: all\nall: build\nbuild:\n\tcc x.c\ntest: build\n");
@@ -47,10 +47,19 @@ void test_runconfig(void) {
     free(lines);
     free(problems);
 
+    /* 旧项目可直接运行；新旧两份同时存在时，以新文件为准。 */
+    char *legacy = yc_printf("%s/.ycode", dir);
+    yc_mkdirs(legacy);
+    put(dir, YC_RUN_LEGACY_PATH, "{\"configurations\":[{\"name\":\"old\",\"command\":\"echo old\"}]}");
+    lines = yc_run_configs(dir, &detected, &problems);
+    CHECK(!detected && !problems && strstr(lines, "echo old"));
+    free(lines);
+    free(problems);
+
     /* the file wins: args quoted for the shell, cwd and env kept; bad entries reported */
-    char *ydir = yc_printf("%s/.ycode", dir);
+    char *ydir = yc_printf("%s/.rcode", dir);
     yc_mkdirs(ydir);
-    put(dir, ".ycode/run.json",
+    put(dir, ".rcode/run.json",
         "{\n  // comments allowed\n  \"configurations\": [\n"
         "    { \"name\": \"serve\", \"command\": \"python3 -m http.server\", \"args\": [\"8000\", \"it's\"], \"cwd\": \"web\", \"env\": { \"A\": \"1\", \"B\": \"two\" } },\n"
         "    { \"name\": \"serve\", \"command\": \"again\" },\n"
@@ -67,12 +76,15 @@ void test_runconfig(void) {
 
     free(lines);
     free(problems);
-    put(dir, ".ycode/run.json", "not json");
+    put(dir, ".rcode/run.json", "not json");
     lines = yc_run_configs(dir, &detected, &problems);
     CHECK(!lines[0] && problems && strstr(problems, YC_T("core-run-not-json")));
     free(lines);
     free(problems);
-    gone(dir, ".ycode/run.json");
+    gone(dir, ".rcode/run.json");
+    gone(dir, YC_RUN_LEGACY_PATH);
+    rmdir(legacy);
+    free(legacy);
 
     char *t = yc_run_template(dir);   /* what was recognized, every field written out */
     CHECK(strstr(t, "\"name\": \"dev\",\n      \"command\": \"pnpm run dev\",\n      \"args\": [],\n      \"cwd\": \".\",\n      \"env\": {}") != NULL);

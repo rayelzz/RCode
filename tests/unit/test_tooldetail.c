@@ -38,7 +38,7 @@ void test_tooldetail(void) {
     CHECK(d && path_str(d, "/files/0/diff") && !strncmp(path_str(d, "/files/0/diff"), "@@ -10,2 +10,2 @@\n int a;\n-int b;\n+int c;\n", 40));
     yyjson_doc_free(d); yyjson_doc_free(in); free(asked); free(result); free(both);
 #ifdef _WIN32
-    /* Windows: the agent names "C:\\w\\src\\a.c" (drive letter's case its own) in a project ycode keeps as "C:/w": relative, "/" */
+    /* Windows: the agent names "C:\\w\\src\\a.c" (drive letter's case its own) in a project rcode keeps as "C:/w": relative, "/" */
     in = parse("{\"file_path\":\"c:\\\\w\\\\src\\\\a.c\",\"content\":\"x\\n\"}");
     d = made(yc_detail_claude_use("Write", root(in), "C:/w"));
     CHECK(d && !strcmp(path_str(d, "/files/0/path"), "src/a.c"));

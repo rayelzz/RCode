@@ -1,7 +1,7 @@
 // 数据只写入临时 HOME。真实驱动解析模型目录、额度和用量记录，页面通过网关订阅。
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 function seed({dir,data,project,otherProject,fixture}){
-  Object.assign(fixture,{YCODE_USAGE_DELAY_MS:'150',YCODE_IMPORT_HOME:dir});
+  Object.assign(fixture,{RCODE_USAGE_DELAY_MS:'150',RCODE_IMPORT_HOME:dir});
   const agents=JSON.parse(fs.readFileSync(path.join(data,'agents.json')));
   const codex=(id,displayName,levels,def)=>({
     id,model:id,displayName,isDefault:id==='gpt-6.3-astra',defaultReasoningEffort:def,

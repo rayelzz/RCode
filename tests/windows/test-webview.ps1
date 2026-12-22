@@ -15,7 +15,7 @@ try {
         $info.RedirectStandardInput=$info.RedirectStandardOutput=$true
         $info.StandardInputEncoding=$info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
         $info.EnvironmentVariables['RCODE_DATA_DIR']=$work
-        $info.EnvironmentVariables['YCODE_UPDATE']='off'
+        $info.EnvironmentVariables['RCODE_UPDATE']='off'
         $p=[Diagnostics.Process]::Start($info)
         $reader=$p.StandardOutput.ReadToEndAsync()
         $p.StandardInput.Write($page)

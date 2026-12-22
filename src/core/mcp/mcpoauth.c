@@ -1,4 +1,4 @@
-/* J45: an MCP server's OAuth login, done by the CLI that keeps the credentials (ycode never sees or stores them,
+/* J45: an MCP server's OAuth login, done by the CLI that keeps the credentials (rcode never sees or stores them,
  * CLAUDE.md). Codex: its app-server started for the while in the agent's environment: initialize, then
  * mcpServer/oauth/login {name}; the authorizationUrl goes to the MCP page, where the person opens it themselves (the
  * window does not open it); mcpServer/oauthLogin/completed ends it (success, or its error said), the app-server then
@@ -111,8 +111,8 @@ void yc_mcp_oauth_start(const char *agent, const char *name) {
     uv_timer_start(&OA.timer, on_timeout, (uint64_t)OAUTH_SECONDS * 1000 + 30000, 0);
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *p = yyjson_mut_obj(d), *info = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, info, "name", "ycode");
-    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays ycode: an identifier) */
+    yyjson_mut_obj_add_str(d, info, "name", "rcode");
+    yyjson_mut_obj_add_str(d, info, "title", "RCode");   /* (the name stays rcode: an identifier) */
     yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
     yyjson_mut_obj_add_val(d, p, "clientInfo", info);
     OA.init_id = yc_rpc_request_by(OA.rpc, "initialize", d, p, 30);

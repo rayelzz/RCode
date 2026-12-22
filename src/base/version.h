@@ -1,5 +1,5 @@
 /* Version numbers (SemVer 2.0.0: MAJOR.MINOR.PATCH, an optional -prerelease, an optional +build that does not count):
- * ycode's own (YCODE_VERSION_TEXT) and an update manifest's (core/update). Pure; parses outside input, so
+ * rcode's own (RCODE_VERSION_TEXT) and an update manifest's (core/update). Pure; parses outside input, so
  * tests/fuzz/fuzz_update.c runs it. */
 #ifndef YC_VERSION_H
 #define YC_VERSION_H

@@ -6,7 +6,7 @@
  * being written out and read back (proto/wire.h): no pointers, binary data with
  * its length (CLAUDE.md R2).
  *
- * Data the UI shows comes as resources (research/ycode-异步资源设计.html 4-7): the
+ * Data the UI shows comes as resources (research/rcode-异步资源设计.html 4-7): the
  * UI subscribes to a key (CMD_SUB) while it uses it, the core answers with
  * EV_RES and keeps the subscriber up to date; commands that change things stay
  * plain CMD_*. */
@@ -30,7 +30,7 @@ enum {
     EV_PROJECT_GONE,   /* project */
     EV_THREAD,         /* seq 为 -1 侧聊、-2 正式分叉，blob 末尾附来源。thread, project, s1 title, s2 agent id, i1 status, s3 branch, s4 worktree path, i2 last saved (Unix seconds as a uint32: to 2106),
                           i3 its folder's root: threads on one folder share its resources; ver its parent thread, seq the parent's
-                          row (a sub-agent's own conversation, research/ycode-对话页优化设计.html 8), 0 none: not a thread of the list; base the thread that started it (G44, MCP), 0 the person */
+                          row (a sub-agent's own conversation, research/rcode-对话页优化设计.html 8), 0 none: not a thread of the list; base the thread that started it (G44, MCP), 0 the person */
     EV_THREAD_GONE,    /* thread */
     EV_STATUS,         /* thread, i1 status, s1 error text or NULL, i2 1: it did not stop when asked (YC_STOP_GRACE): it can be
                           stopped by force (CMD_FORCE_STOP) */
@@ -68,7 +68,7 @@ enum {
     EV_UI_STATE,       /* s1 the JSON the UI saved last time (CMD_UI_STATE_SAVE), after the projects and threads; not sent when there is none */
     EV_FILE_OP,        /* thread the root, i1 FILE_OP_*, i2 1 done, s1 the path (the new one for a rename), s2 the error when not */
     EV_REPLACED,       /* thread the root, i1 matches replaced, i2 files written, s1 an error, or NULL */
-    EV_RUN_CONFIGS,    /* thread the root: CMD_RUN_CONFIGS's edit is done, .ycode/run.json is there to open (the list is RK_RUNCONFIGS) */
+    EV_RUN_CONFIGS,    /* thread the root: CMD_RUN_CONFIGS's edit is done, .rcode/run.json is there to open (the list is RK_RUNCONFIGS) */
     EV_FORMATTED,      /* thread the root, seq the CMD_FORMAT's, s1 path, s2 the formatted text (NULL when it failed), s3 why not */
     EV_RES,            /* a resource: the key (i1 RK_*, thread its id, i2 its n, s1 its path), i3 RES_*, ver its version, base the
                           version a RES_DELTA applies to, blob its data (RES_ERROR: the reason); seq 1 on a RES_ERROR: tried again;
@@ -149,7 +149,7 @@ enum {
                               s4 the draft's choices of the agent's options, JSON {"model": "opus", ...}, in effect from the first turn:
                               the UI's draft becomes a thread when its first message is sent (no s2: only made); "bot_home": true in
                               them, in a bot's home without a main conversation: it becomes that (docs/design/bot/page.md P1) */
-    CMD_DELETE_THREAD,     /* thread; i1 1: its worktree too, when ycode made it and no other thread uses it (RK_WTSUMMARY):
+    CMD_DELETE_THREAD,     /* thread; i1 1: its worktree too, when rcode made it and no other thread uses it (RK_WTSUMMARY):
                               snapshotted, removed, its branch deleted only when it has nothing of its own; i1 2: the
                               branch deleted even so (the dialog's "and its branch", its commits with it) */
     CMD_SET_AGENT,         /* thread, s1 agent id; one that has talked gets it as its next message's (G20: EV_AGENT_NEXT; the
@@ -172,7 +172,7 @@ enum {
     CMD_GIT_PULL,          /* thread the root: pull (fast-forward only); EV_GIT_DONE */
     CMD_GIT_FETCH,         /* thread the root: fetch every remote; EV_GIT_DONE */
     CMD_GIT_MESSAGE,       /* thread the root, s2 the files (as CMD_GIT_COMMIT's): a commit message written by an installed agent
-                              (Claude Code's haiku, else Codex; YCODE_TEXT_CMD in tests) from their diff; EV_GIT_DONE s1 it */
+                              (Claude Code's haiku, else Codex; RCODE_TEXT_CMD in tests) from their diff; EV_GIT_DONE s1 it */
     CMD_GIT_PR,            /* thread the root: `gh pr create --fill --web`, the pull request's page opened to confirm; EV_GIT_DONE */
     CMD_GIT_STAGE,         /* thread the root, s1 path, s2 the staging area's new text for it (NULL: out of the staging area) */
     CMD_TERM_OPEN,         /* thread: the root the shell is for (a project's folder or a worktree: its threads share its shells), not a
@@ -181,7 +181,7 @@ enum {
                               instead of the shell (a run configuration), s2 its folder (relative), s3 its environment (as EV_RUN_CONFIGS);
                               ver the offset of its output the client holds. A shell running there already is not opened again: the
                               client is attached to it and sent what it lacks of the last YC_TERM_RING bytes (core/term/termhost.c) */
-    CMD_RUN_CONFIGS,       /* thread the root: to edit them, .ycode/run.json written first when there is none; EV_RUN_CONFIGS */
+    CMD_RUN_CONFIGS,       /* thread the root: to edit them, .rcode/run.json written first when there is none; EV_RUN_CONFIGS */
     CMD_TERM_INPUT,        /* thread the root, i3, s1 bytes (i1 of them) */
     CMD_TERM_ACK,          /* thread the root, i3, seq the generation, ver: the UI has taken the output up to this offset. The core stops
                               reading a shell that is YC_TERM_CREDIT ahead and goes on once it is half that; the UI answers
@@ -223,7 +223,7 @@ enum {
                               i1 2: a provider added or changed: s1 its entry, JSON {id (none: a new one), name, base, url, key
                               (none or empty: the one it has), wire, models_url, models}; i1 0: s1 a profile of agents.json
                               removed; i1 3: an agent, s1 {id (a built-in's: its switch, args, env; a custom one's; none: a new ACP agent),
-                              name, command, args, env, enabled}. i1 4: 预览导入 YCode 供应商，确认时 s1 携带指纹，s2 为 keys 才复制密钥。
+                              name, command, args, env, enabled}. i1 4: 预览导入 RCode 供应商，确认时 s1 携带指纹，s2 为 keys 才复制密钥。
                               i1 5: 单独修改 s1 的开关，i2 为 1 开启、0 关闭。RK_AGENTS changes (core/agent/accounts.c) */
     CMD_AGENT_AUTH,        /* s1 a subscription agent (Claude Code, Codex, an account of theirs): i1 0 its state, 1 log in (s2 how:
                               Claude "claudeai" / "console" / "sso", Codex "chatgpt" / "chatgptDeviceCode" / "apiKey" with s3 the key),
@@ -257,8 +257,8 @@ enum {
     CMD_MCP,               /* batch 8 step 5: i1 YC_MCP_*: SET blob a server's JSON (a value "•••": kept); DELETE / ENABLE s1 its
                               name, i2 on; IMPORT s1 a server of Claude's own, s2 its file, s3 its project (NULL the top) */
     CMD_SKILL,             /* batch 8 step 4 (J31): i1 YC_SKILL_*: STAGE s1 a git URL or a folder, i2 1 the project's (ver its root);
-                              INSTALL / DISCARD s1 the staged folder; REMOVE s1 a name ycode installed */
-    CMD_DIRECT,            /* batch 8 J12: thread, s1 a role's (or agent's) id, s2 the task: its thread started by ycode itself */
+                              INSTALL / DISCARD s1 the staged folder; REMOVE s1 a name rcode installed */
+    CMD_DIRECT,            /* batch 8 J12: thread, s1 a role's (or agent's) id, s2 the task: its thread started by rcode itself */
     CMD_TAKEOVER,          /* batch 8 J18: thread, a thread sent out taken by the person: its composer back, its driver told */
     CMD_ROLE,              /* batch 8: i1 YC_ROLE_*: SET blob a role's JSON object; DELETE s1 its id; AGENT s1 an agent, s2 its
                               "good at", i2 may be called */
@@ -266,7 +266,7 @@ enum {
     CMD_BG_STOP,           /* thread, s1 a background task's id (EV_SUMMARY's lines; one marked stoppable): stopped by its agent (F5) */
     CMD_BYE,               /* batch 11: the window goes (closed, not crashed); its connection ends after it (core/clients.c) */
     CMD_RAISE,             /* batch 11: s1 as EV_RAISE's: the windows connected are asked to come to the front */
-    CMD_CONTINUE,          /* batch 12 J50: thread, cut off when ycode quit: its session resumed and told to go on */
+    CMD_CONTINUE,          /* batch 12 J50: thread, cut off when rcode quit: its session resumed and told to go on */
     CMD_INTERRUPTED,       /* batch 12 J50, the core's own (deferred until its items are in): a thread found cut off at start */
     CMD_BOT_LIMITS,        /* batch 12 J51: ver the bot, s1 its home's unattended settings, JSON {auto, still_ask [..], resume, turns, minutes,
                               tokens_k} (0: the setting's); EV_BOT's blob has them back */
@@ -341,16 +341,16 @@ enum { YC_WT_NONE = 0, YC_WT_PREPARING, YC_WT_READY, YC_WT_FAILED, YC_WT_MISSING
 enum { YC_WT_RETRY = 1, YC_WT_IN_PROJECT = 2, YC_WT_RECREATE = 3, YC_WT_APPLY = 4, YC_WT_UPDATE = 5, YC_WT_MERGE_ABORT = 6,
        YC_WT_SETUP_AGAIN = 7, YC_WT_SETUP_SKIP = 8 /* step 6: its setup run again; or the message goes without it */ };
 #define YC_QUEUE 16            /* messages a thread queues; past it, refused with a toast */
-#define YC_STOP_GRACE 15.0     /* seconds a stop may take before the thread is called unresponsive (YCODE_STOP_GRACE in tests) */
+#define YC_STOP_GRACE 15.0     /* seconds a stop may take before the thread is called unresponsive (RCODE_STOP_GRACE in tests) */
 /* An agent's usage limits as it last said (RK_AGENTOPTS "limits:<agent>", kept across runs): JSON [{name, used, resets}],
  * name "5h", "week" or another window's ("6h", "2d", Claude's own key), used percent, resets Unix seconds (0 not known).
  * A turn that hit one ends with an error item whose input is {"continue_at": unix} (or {"continue_at": 0} when it
  * was called off or done): at that time, if nothing was sent since, it goes on by itself */
 #define YC_PASTE_ATTACH (8u << 10)   /* text pasted into a composer from this long goes as an attached file, not in the message */
-#define YC_LIMIT_MARGIN 60     /* seconds after the reset before going on (YCODE_LIMIT_MARGIN in tests) */
+#define YC_LIMIT_MARGIN 60     /* seconds after the reset before going on (RCODE_LIMIT_MARGIN in tests) */
 /* An agent that can resume its session (Claude Code, Codex) is ended after this long idle with nothing waiting
  * (no request, no background task, no sub-agent, no queue); the next message starts it again on the same session
- * (Orca's agent hibernation). YCODE_HIBERNATE_SECONDS in tests */
+ * (Orca's agent hibernation). RCODE_HIBERNATE_SECONDS in tests */
 #define YC_HIBERNATE_SECONDS 1800
 
 #define YC_ATTACH_MAX ((size_t)20 << 20)   /* a pasted picture's bytes; a larger one is refused (the clipboard read stops there too) */
@@ -372,11 +372,11 @@ enum { YC_BG_END_LEFT, YC_BG_END_DONE, YC_BG_END_FAILED, YC_BG_END_TIMEOUT, YC_B
 #define YC_SUBAGENTS 16     /* EV_SUMMARY's sub-agents of a turn; past them, not listed (their rows are still there) */
 #define YC_ASK_DETAIL 400   /* EV_SUMMARY s3: the rest of a long command is cut (the thread has it whole) */
 /* A request that asks questions (Claude's AskUserQuestion, Codex's request_user_input): its detail is
- *   {"ycode.questions":[{"id","header","question","multi":bool,"other":bool,"secret":bool,"options":[{"label","description"}]}]}
+ *   {"rcode.questions":[{"id","header","question","multi":bool,"other":bool,"secret":bool,"options":[{"label","description"}]}]}
  * (core/state.c yc_ev_question), the same for every driver; the UI draws it as a form (ui/views/question.c). Its answer is
  * the option "answers:" and a JSON object, each question's id to its answers (strings: the labels chosen, or what was typed),
  * or "answer:" and one label (the first question's, from the thread list's row), or YC_QUESTION_SKIP */
-#define YC_QUESTIONS_KEY "ycode.questions"
+#define YC_QUESTIONS_KEY "rcode.questions"
 #define YC_QUESTIONS 8            /* questions in one request; the rest dropped */
 #define YC_QUESTION_OPTIONS 16    /* a question's options; the rest dropped */
 #define YC_ASK_QUESTIONS 32768    /* EV_SUMMARY s3 of a request with questions: the form whole (descriptions dropped, then the last
@@ -432,7 +432,7 @@ enum {
                           EV_APPEND / EV_TRUNCATE as they change. RES_SAME: the version the UI holds is current */
     RK_PAGE,           /* id a thread, n a page: the content of its items n*YC_PAGE_ITEMS on (proto/items.h), long outputs cut */
     RK_TOOLOUT,        /* id a thread, n an item's seq: its tool output whole (the item's EV_ITEM has it cut) */
-    RK_RUNCONFIGS,     /* id a root: "d" or "f" (recognized, or .ycode/run.json) \n, the file's problems \x1e, then a configuration a
+    RK_RUNCONFIGS,     /* id a root: "d" or "f" (recognized, or .rcode/run.json) \n, the file's problems \x1e, then a configuration a
                           line: name \t command line \t cwd \t env (NAME=value, \x1f between) (runconfig.h) */
     RK_DIR,            /* id a root, path a folder ("" the root): its entries, folders first, a line each: "d" or "f", a symbolic link "l" (to a folder), "k" (to a file), "b" (its target not there),
                         * capitals when git ignores it, \t, the name */
@@ -463,12 +463,12 @@ enum {
                           sent, scaled down to n; as in the file) and a newline, then RGBA8, w*h*4 bytes (core/fs/files.c, decoded with
                           media/image.c). A new version is a change on disk. RES_ERROR: not there, not a picture shown, too large */
     RK_PERMS,          /* the system's permissions for what the core and its programs touch (os/perms.h), a line each: "system \t mac|windows|linux",
-                          "owner \t app" (whose they are when not ycode's; empty: ycode's), "full \t state" (Full Disk Access, YC_PERM_*) */
+                          "owner \t app" (whose they are when not rcode's; empty: rcode's), "full \t state" (Full Disk Access, YC_PERM_*) */
     RK_WTSUMMARY,      /* id a thread: what deleting its worktree would take (core/git/worktree.c), a line each: "deletable \t 0|1"
-                          (1: ycode made it and no other thread uses it), "changed \t N" (uncommitted files: in the snapshot),
+                          (1: rcode made it and no other thread uses it), "changed \t N" (uncommitted files: in the snapshot),
                           "ahead \t M" (commits past where it started: the branch stays), "ignored \t K \t bytes" (not in the snapshot:
                           gone with it), then up to 5 of those paths */
-    RK_PROBLEMS,       /* id a root, path a file: its problems on disk (core/fs/checkers.c: ycode's checks and an installed checker),
+    RK_PROBLEMS,       /* id a root, path a file: its problems on disk (core/fs/checkers.c: rcode's checks and an installed checker),
                           a line each: "line \t col \t len \t level \t rule \t source \t text" (syntax/lint.h's; 0-based), by line */
     RK_THREADSEARCH,   /* path 查询词。n = 1 时 id 是项目，否则 id 是会话或 0（全部）。
                           每条命中为 "thread \t seq \t snippet" */
@@ -517,7 +517,7 @@ enum {
                           balance [{amount, currency, kind}], expires, at, stale, error {kind (auth, transient, unsupported,
                           need_cred, shape), text}}; {"source": "none"} when it has no way to tell */
     RK_PROJECT_ICON,   /* batch 14 D6: id a project, n the longest side wanted: its picture, as RK_IMAGE's: the person's (CMD_PROJECT_ICON),
-                          else .ycode/icon.png in its folder, else the first of a fixed list there (core/fs/files.c, PROJECT_ICONS);
+                          else .rcode/icon.png in its folder, else the first of a fixed list there (core/fs/files.c, PROJECT_ICONS);
                           RES_ERROR: none (its initials), or "-" chosen */
     RK_BGCMD,          /* id a thread, path a background task's id: its command whole as its agent started it (EV_SUMMARY's line has
                           the first YC_BG_WHAT bytes), at most YC_BG_CMD_MAX bytes (longer: cut, " …" after it); "" not known */

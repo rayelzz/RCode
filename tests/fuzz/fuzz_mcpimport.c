@@ -1,4 +1,4 @@
-/* MCP servers' JSON (core/mcp/mcplib.c, batch 8 step 5): any bytes as ycode's mcp.json, as Claude's .claude.json
+/* MCP servers' JSON (core/mcp/mcplib.c, batch 8 step 5): any bytes as rcode's mcp.json, as Claude's .claude.json
  * (its servers and a project's), as one server: what parses keeps the rules, the library written and read back is the
  * same; the connection test's answers (JSON or server-sent events) and its session header. */
 #include "core/mcp/mcplib.h"

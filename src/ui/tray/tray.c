@@ -1,7 +1,7 @@
-/* The tray of the resident process (docs/design/product/tray-resident.md, plan 11): `ycode --core` is the core and
+/* The tray of the resident process (docs/design/product/tray-resident.md, plan 11): `rcode --core` is the core and
  * this menu bar item together, the tray on the main thread (AppKit's status item needs its event loop), the core on a
  * thread of its own with its own loop (proto/link.h YC_LINK_RESIDENT), the windows other processes connecting to it.
- * The item shows that the core is there and what it does, opens the window, and stops everything ("Quit ycode").
+ * The item shows that the core is there and what it does, opens the window, and stops everything ("Quit rcode").
  *
  * Client-side code in the core's process: base, proto, os, the interface's text (ui/lang); never CUI, never core's
  * headers (tools/check-deps.sh). It is a client in process (id 1): the core sends it only the kinds its menu shows
@@ -9,13 +9,13 @@
  * keeps the few fields its menu needs and builds the menu again when they change. It lives as long as the core: the
  * core ending (a complete quit, an update retiring it) ends it; its "Quit" quits the core (and the windows, EV_BYE).
  *
- * The windows: "Open ycode" starts `ycode` (this program; a window already there comes to the front instead, ui/main.c).
+ * The windows: "Open rcode" starts `rcode` (this program; a window already there comes to the front instead, ui/main.c).
  * One that went without its goodbye while the core worked: the warning icon, a row saying so with "Reopen", a system
  * notification, and it is opened again once by itself (not a second time: no crash loop). One that does not answer:
  * a row with "Restart the window" (it is killed, then started).
  *
- * YCODE_TRAY_TEST=<file>: no menu bar item; the menu written to the file as text each time it changes, a click read
- * from <file>.click (a row's id or the start of its label), an alert answered by YCODE_TRAY_TEST_CONFIRM (yes/no), the
+ * RCODE_TRAY_TEST=<file>: no menu bar item; the menu written to the file as text each time it changes, a click read
+ * from <file>.click (a row's id or the start of its label), an alert answered by RCODE_TRAY_TEST_CONFIRM (yes/no), the
  * windows it would open, the notifications and the windows' states logged to <file>.log, <file>.stop quits (the self
  * tests TRAY, TRAYLOST). */
 #include "base/util.h"
@@ -78,7 +78,7 @@ static int thread_slot(int64_t id, const bool *taken) {
     return k;
 }
 
-static void test_log(const char *fmt, const char *text) {   /* YCODE_TRAY_TEST: what it did, for the self test */
+static void test_log(const char *fmt, const char *text) {   /* RCODE_TRAY_TEST: what it did, for the self test */
     char *log = yc_printf("%s.log", test_file);
     FILE *f = fopen(log, "a");
     if (f) { fprintf(f, fmt, text ? text : ""); fputc('\n', f); fclose(f); }
@@ -112,7 +112,7 @@ static void settings(const char *json) {
     const char *lang = yyjson_get_str(yyjson_obj_get(root, "ui.language"));
     int locale = -1;
     if (lang && strcmp(lang, "auto")) locale = yc_tr_match(lang);
-    else if (getenv("YCODE_LANG")) locale = yc_tr_match(getenv("YCODE_LANG"));
+    else if (getenv("RCODE_LANG")) locale = yc_tr_match(getenv("RCODE_LANG"));
     else { char tag[64]; yc_os_language(tag, sizeof tag); locale = yc_tr_match(tag); }
     yc_tr_set_locale(locale < 0 ? YC_TR_EN_US : locale);
     paused_all = yyjson_get_bool(yyjson_obj_get(root, "bots.paused"));
@@ -338,7 +338,7 @@ static void build(void) {
 static void open_window(const char *arg) {
     if (test_file) { test_log("open: %s", arg ? arg : "-"); return; }
     char *err = NULL;
-    if (!yc_spawn_detached(window_exe, arg, data_dir, NULL, &err)) fprintf(stderr, "ycode tray: the window not started: %s\n", err ? err : "?");
+    if (!yc_spawn_detached(window_exe, arg, data_dir, NULL, &err)) fprintf(stderr, "rcode tray: the window not started: %s\n", err ? err : "?");
     free(err);
 }
 
@@ -354,9 +354,9 @@ static void window_lost(int work) {
     else {
         static bool ready, tried;
         if (!tried) { tried = true; ready = yc_notify_init(TR(tray_reopen), TR(tray_cancel)); }
-        if (ready) yc_notify_post("ycode-window-lost", "ycode", text, false);
+        if (ready) yc_notify_post("rcode-window-lost", RCODE_APP_NAME, text, false);
     }
-    if (!win.reopened && !getenv("YCODE_TRAY_NO_REOPEN")) { win.reopened = true; open_window(NULL); }
+    if (!win.reopened && !getenv("RCODE_TRAY_NO_REOPEN")) { win.reopened = true; open_window(NULL); }
 }
 
 /* "Restart the window": the one that does not answer killed (when it is this program), then another started */
@@ -376,7 +376,7 @@ static bool confirm(const char *title, const char *text) {
     FILE *f = fopen(log, "a");
     if (f) { fprintf(f, "confirm: %s\n", text); fclose(f); }
     free(log);
-    const char *a = getenv("YCODE_TRAY_TEST_CONFIRM");
+    const char *a = getenv("RCODE_TRAY_TEST_CONFIRM");
     return a && !strcmp(a, "yes");
 }
 
@@ -482,8 +482,8 @@ static void test_loop(void) {
 }
 
 bool ui_tray_wanted(void) {
-    if (getenv("YCODE_TRAY_TEST") && *getenv("YCODE_TRAY_TEST")) return true;
-    return yc_tray_available() && !getenv("YCODE_NO_TRAY");
+    if (getenv("RCODE_TRAY_TEST") && *getenv("RCODE_TRAY_TEST")) return true;
+    return yc_tray_available() && !getenv("RCODE_NO_TRAY");
 }
 
 int ui_tray_resident(void) {
@@ -491,13 +491,13 @@ int ui_tray_resident(void) {
     window_exe = yc_self_exe();   /* the window is this program without --core */
     if (!window_exe) return yc_core_serve();
     settings(NULL);   /* the system's language until the core says */
-    test_file = getenv("YCODE_TRAY_TEST") && *getenv("YCODE_TRAY_TEST") ? getenv("YCODE_TRAY_TEST") : NULL;
+    test_file = getenv("RCODE_TRAY_TEST") && *getenv("RCODE_TRAY_TEST") ? getenv("RCODE_TRAY_TEST") : NULL;
 #ifdef _WIN32   /* (no template images there: the colored one, on a light or a dark taskbar) */
     if (!test_file && !yc_tray_init(yc_tray_color, 36, 36, false, clicked)) {
 #else
     if (!test_file && !yc_tray_init(yc_tray_template, 36, 36, true, clicked)) {
 #endif
-        fprintf(stderr, "ycode core: no tray on this system: the core alone\n");
+        fprintf(stderr, "rcode core: no tray on this system: the core alone\n");
         return yc_core_serve();
     }
     if (!lk->start(test_file ? NULL : yc_tray_wake)) return yc_core_resident_status();   /* another core has the data folder: 3 */

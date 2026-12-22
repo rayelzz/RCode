@@ -1,5 +1,5 @@
 /* A bot's automations (docs/design/bot/bot.md, "定时", step 2): a schedule (5 fields of cron, text/cron.c, in the
- * machine's time zone), a prompt, a grace. The loop looks every YC_AUTO_TICK seconds (YCODE_BOT_TICK) at which are due:
+ * machine's time zone), a prompt, a grace. The loop looks every YC_AUTO_TICK seconds (RCODE_BOT_TICK) at which are due:
  * on time it runs; past due (the core was not running, the machine slept, triggers were paused) only the latest time is
  * caught up, once, within the grace (12 hours by default), else a "missed" run is recorded (yc_auto_decide). After a long
  * gap between looks (the machine woke) it waits 2 minutes first: timers come before the system says it woke.
@@ -118,7 +118,7 @@ static void chain_check(int i, bool waking) {
         if (!turns) turns = yc_setting_int("agents.runTurns", 40);
         if (!minutes) minutes = yc_setting_int("agents.runMinutes", 120);
         if (!tokens_k) tokens_k = yc_setting_int("agents.runTokensK", 0);
-        const char *secs_env = getenv("YCODE_RUN_SECS");   /* (self tests: a cap in seconds) */
+        const char *secs_env = getenv("RCODE_RUN_SECS");   /* (self tests: a cap in seconds) */
         double limit_secs = secs_env && atof(secs_env) > 0 ? atof(secs_env) : minutes * 60.0;
         int used_turns = chains[i].turns;
         int64_t used_tokens = yc_spent_with_kids(t) - chains[i].tokens0;
@@ -158,9 +158,9 @@ static void local(int64_t t, struct tm *out) { yc_localtime(t, out); }
 static int64_t from_local(struct tm *tm) { return (int64_t)mktime(tm); }
 static const yc_cron_clock CLOCK = { local, from_local };
 
-int64_t yc_bot_now(void) {   /* YCODE_NOW_OFFSET (seconds): the self tests' clock moved on */
+int64_t yc_bot_now(void) {   /* RCODE_NOW_OFFSET (seconds): the self tests' clock moved on */
     static int64_t offset = -1;
-    if (offset < 0) { const char *o = getenv("YCODE_NOW_OFFSET"); offset = o ? atoll(o) : 0; if (offset < 0) offset = 0; }
+    if (offset < 0) { const char *o = getenv("RCODE_NOW_OFFSET"); offset = o ? atoll(o) : 0; if (offset < 0) offset = 0; }
     return (int64_t)time(NULL) + offset;
 }
 
@@ -212,7 +212,7 @@ void yc_autos_load(void) {
         }
     }
     int unknown = yc_store_runs_unknown();
-    if (unknown) fprintf(stderr, "ycode core: %d automation run(s) left running last time: outcome unknown, not run again\n", unknown);
+    if (unknown) fprintf(stderr, "rcode core: %d automation run(s) left running last time: outcome unknown, not run again\n", unknown);
     yc_store_load_autos(on_row, NULL);
 }
 
@@ -287,7 +287,7 @@ static void start(yc_auto *a, int64_t due) {
     strftime(when, sizeof when, "%Y-%m-%dT%H:%M%z", &tm);
     char late[64] = "";
     if (now - due >= 120) yc_snprintf(late, sizeof late, " · caught up, %lld min late", (long long)((now - due) / 60));
-    char *text = yc_printf("[ycode event: schedule · %s · %s%s]\n\n%s", a->name, when, late, a->prompt);
+    char *text = yc_printf("[rcode event: schedule · %s · %s%s]\n\n%s", a->name, when, late, a->prompt);
     yc_thread *t = a->runs_in == 1 ? yc_bot_home_thread(a->bot) : NULL;
     int turn_before = t ? t->turn : 0;   /* J51: the run's message begins a turn now (or later, queued: counted when it does) */
     if (t) yc_bot_send(t, text, YC_FROM_AUTO);   /* its main conversation: in it, queued while it works */
@@ -374,10 +374,10 @@ void yc_autos_tick(void) {
     static int64_t last, wait_until;
     static int tick = 0;
     chains_tick();   /* J51 */
-    if (!tick) { const char *s = getenv("YCODE_BOT_TICK"); tick = s && atoi(s) > 0 ? atoi(s) : YC_AUTO_TICK; }
+    if (!tick) { const char *s = getenv("RCODE_BOT_TICK"); tick = s && atoi(s) > 0 ? atoi(s) : YC_AUTO_TICK; }
     int64_t now = yc_bot_now();
     if (last && now - last < tick) return;
-    if (last && now - last > 3 * tick + 60) { wait_until = now + YC_AUTO_WAKE_WAIT; fprintf(stderr, "ycode core: woke after %lld s: automations wait 2 min\n", (long long)(now - last)); }
+    if (last && now - last > 3 * tick + 60) { wait_until = now + YC_AUTO_WAKE_WAIT; fprintf(stderr, "rcode core: woke after %lld s: automations wait 2 min\n", (long long)(now - last)); }
     last = now;
     if (now < wait_until) return;
     yc_memory_tick();
@@ -443,7 +443,7 @@ void yc_auto_set(int64_t id, const char *json) {
     if (yyjson_is_int(am)) { int64_t v = yyjson_get_sint(am); a->auto_mode = v < 0 ? -1 : v ? 1 : 0; }
     if (yyjson_is_bool(en)) { bool was = a->enabled; a->enabled = yyjson_get_bool(en); when_changed |= a->enabled && !was; }
     if (when_changed) a->next_at = yc_cron_next(&a->cron, yc_bot_now(), &CLOCK);   /* from now: what was due before is not caught up */
-    if (tn && yyjson_is_int(tn) && getenv("YCODE_SELFTEST")) a->next_at = yc_bot_now() + yyjson_get_sint(tn);   /* self tests: due when they say */
+    if (tn && yyjson_is_int(tn) && getenv("RCODE_SELFTEST")) a->next_at = yc_bot_now() + yyjson_get_sint(tn);   /* self tests: due when they say */
     save(a);
     changed(a->bot);
     yyjson_doc_free(d);

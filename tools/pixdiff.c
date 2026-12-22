@@ -1,5 +1,5 @@
-/* pixdiff: compares a screenshot of ycode with Winc's reference shot of the
- * same state (research/ycode-ade-设计.html, section 8) at three levels:
+/* pixdiff: compares a screenshot of rcode with Winc's reference shot of the
+ * same state (research/rcode-ade-设计.html, section 8) at three levels:
  *
  *   L2 color      a pixel flat in both images (its 3x3 neighbourhood one
  *                 color) whose colors differ. 0 allowed.

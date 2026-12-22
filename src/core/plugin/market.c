@@ -15,8 +15,8 @@
 #include <uv.h>
 #include <yyjson.h>
 
-#ifndef YCODE_VERSION_TEXT
-#define YCODE_VERSION_TEXT "0.0.0-dev"
+#ifndef RCODE_VERSION_TEXT
+#define RCODE_VERSION_TEXT "0.0.0-dev"
 #endif
 #ifdef __APPLE__
 #define CURL "/usr/bin/curl"
@@ -45,7 +45,7 @@ static struct {
 } M;
 
 const char *yc_market_ca(void) {
-    const char *ca = getenv("YCODE_UPDATE_CACERT");
+    const char *ca = getenv("RCODE_UPDATE_CACERT");
     return ca && *ca ? ca : NULL;
 }
 
@@ -55,7 +55,7 @@ static const char *source(const char **key) {
 #ifndef RCODE_RELEASE
     if (getenv("RCODE_MARKET_URL")) { *key = getenv("RCODE_MARKET_PUBKEY"); return *key ? getenv("RCODE_MARKET_URL") : NULL; }
 #endif
-    if (getenv("YCODE_SELFTEST")) return NULL;
+    if (getenv("RCODE_SELFTEST")) return NULL;
     return **key ? RCODE_MARKET_URL : NULL;
 }
 
@@ -86,7 +86,7 @@ static void market_work(void *u) {
     j->why = YC_T("core-plugin-market-unreachable");
     if (j->fetch) {
         const char *ca = yc_market_ca();
-        char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", "-A", "rcode/" YCODE_VERSION_TEXT,
+        char *argv[] = { CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", "-A", "rcode/" RCODE_VERSION_TEXT,
                          j->url, ca ? "--cacert" : NULL, (char *)ca, NULL };
         bool cut = false;
         if (yc_run_bytes_head(NULL, argv, &text, &n, FILE_MAX, &cut) != 0 || cut) { free(text); return; }
@@ -103,7 +103,7 @@ static void market_work(void *u) {
     if (yc_upd_pubkey(j->key, strlen(j->key), keyid, pk) && yc_plug_signed_split(text, n, &nsig) &&
         yc_upd_verify(keyid, pk, text + nsig, n - nsig, text, nsig, &why)) {   /* (nothing of it is read before this) */
         char mine[YC_VERSION_MAX + 1];
-        yc_snprintf(mine, sizeof mine, "%.*s", (int)strcspn(YCODE_VERSION_TEXT, "-+"), YCODE_VERSION_TEXT);
+        yc_snprintf(mine, sizeof mine, "%.*s", (int)strcspn(RCODE_VERSION_TEXT, "-+"), RCODE_VERSION_TEXT);
         j->ok = yc_plug_index_parse(text + nsig, n - nsig, YC_PLUGIN_PLATFORM, mine, &j->idx);
         j->same = j->ok && j->idx.serial <= j->have;
         if (j->ok && !j->same && j->fetch) {
@@ -111,7 +111,7 @@ static void market_work(void *u) {
             if (yc_mkdirs(dir)) yc_write_atomic(j->path, text, n);
             free(dir);
         }
-    } else fprintf(stderr, "ycode plugins: the marketplace's index: %s\n", why ? why : "not signed");
+    } else fprintf(stderr, "rcode plugins: the marketplace's index: %s\n", why ? why : "not signed");
     free(text);
 }
 

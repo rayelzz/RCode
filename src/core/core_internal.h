@@ -31,8 +31,8 @@
  *     roles_json.c    roles.json parsed and written (pure: fuzz_roles)
  *     skills.c        batch 8 step 4: RK_SKILLS, the skills on disk and who sees them
  *     skillmd.c       a SKILL.md's frontmatter (pure: fuzz_skillmd)
- *     (mcp/) mcplib.c ycode's MCP library and Claude's own servers parsed (pure: fuzz_mcpimport); mcpstate.c the library's state,
- *                     RK_MCP, CMD_MCP, what a session gets; mcptest.c "test connection" (ycode as an MCP client once);
+ *     (mcp/) mcplib.c rcode's MCP library and Claude's own servers parsed (pure: fuzz_mcpimport); mcpstate.c the library's state,
+ *                     RK_MCP, CMD_MCP, what a session gets; mcptest.c "test connection" (rcode as an MCP client once);
  *                     mcpoauth.c a Codex server's OAuth login through its app-server (J45)
  *     skillsoff.c     J32, J33: skills turned off (skills-off.json), the catalog, a role's own; what a session gets
  *     skillinstall.c  J31: skills staged (cloned, copied), confirmed, installed with links, removed; skills.json
@@ -48,7 +48,7 @@
  *   remote/requests.c 远程命令权限、状态校验与跨连接回执
  *   clients.c         the clients and where each event goes (proto/route.h): in process, one; a core process's
  *                     connections, and the tray in the resident process (batch 11); EV_CLIENTS, EV_RAISE, EV_BYE
- *   mcp/              ycode's MCP service for the agents it runs
+ *   mcp/              rcode's MCP service for the agents it runs
  *     http.c          just enough HTTP/1.1: requests from a connection's bytes (fuzz_http)
  *     mcp.c           the service on 127.0.0.1: a token per thread, list / read / start / wait threads
  *   plugin/           plugins (docs in the marketplace's repository, rcode-plugins)
@@ -85,7 +85,7 @@
  *     attach.c        pictures pasted into the composer, kept in the data dir
  *     search.c        search across the folder, RK_SEARCH streamed from the pool (matching: text/searchmatch.c); replace all
  *     refs.c          lint step 5: a file's relative references looked for on disk (includes, imports, links, anchors)
- *     checkers.c      a file's problems on disk: ycode's checks and an installed checker (RK_PROBLEMS, lint step 2)
+ *     checkers.c      a file's problems on disk: rcode's checks and an installed checker (RK_PROBLEMS, lint step 2)
  *     format.c        formatting a document with its language's installed formatter (formatters.c: which, by extension)
  *     perms.c         the system's permissions for what the core's programs touch (RK_PERMS; os/perms.h): whose they are, Full Disk Access
  *   usage/            batch 13: the usage statistics (docs/design/product/usage.md; usage.h has the files' table)
@@ -99,8 +99,8 @@
  *     qsign.c         SigV4 request signing (AWS's and Volcengine's), for Volcengine's control plane (pure)
  *   term/             shells
  *     termhost.c      a root's shells (up to YC_TERMS, the terminal panel's tabs), each on a PTY; shared by its threads
- *     runconfig.c     a project's run configurations: .ycode/run.json, or commands recognized from its files
- *   update/           the in-app update (research/ycode-发布与更新设计.html, docs/releasing.md)
+ *     runconfig.c     a project's run configurations: .rcode/run.json, or commands recognized from its files
+ *   update/           the in-app update (research/rcode-发布与更新设计.html, docs/releasing.md)
  *     manifest.c      the signed manifest: minisign (Monocypher) and the JSON, for this platform (pure)
  *     update.c        RK_UPDATE, CMD_UPDATE: the daily check, the download and its checks, putting it in place at the end
  *
@@ -221,7 +221,7 @@ typedef struct yc_thread {
                                             * from: YC_FROM_*; cards: J60's, a JSON array, one per message from another thread in it */
     int nqueue, queue_ids;
     bool queue_held, queue_due;
-    bool rename_pending;                   /* renamed in ycode while its agent was not running: told the agent when its session is
+    bool rename_pending;                   /* renamed in rcode while its agent was not running: told the agent when its session is
                                             * ready (yc_driver.rename); till then the agent's own name for it is not taken. Not kept */
     double cancel_at;                      /* when a stop was asked (yc_now), 0 none; unresponsive past YC_STOP_GRACE */
     int revert_turn;                       /* G8: a rollback asked of the agent, applied when it answers; -1 none */
@@ -255,7 +255,7 @@ typedef struct yc_thread {
     bool facts_waiting;                    /* J58: its report waits for them (at most YC_FACTS_WAIT) */
     void *held_report;                     /* J58: that report, made as its turn ended (mcp.c), NULL none */
     double facts_until;
-    char mcp_tok[33];                      /* its token for ycode's MCP service (mcp.c), "" none yet */
+    char mcp_tok[33];                      /* its token for rcode's MCP service (mcp.c), "" none yet */
     char *agent_next, *agent_next_model;   /* G20: the agent (and model) chosen for the next message, switched to when it is sent */
     char *agent_next_config;               /* the choices for that agent (JSON {id: value}), its session's start takes them; NULL none */
     char *pref_pending;                    /* the person's picks its agent has not taken yet (catalog.c), JSON {id: value}; not kept */
@@ -270,8 +270,8 @@ typedef struct yc_thread {
     unsigned named_started;                /* J12: the named ones started this turn (start_thread with their role) */
     char *named_text;                      /* J12: the person's message that named them (the task when sent directly) */
     char *named_note;                      /* J10: appended to the next message the agent gets (taken by cmd_prompt) */
-    char *refs_ns;                         /* B1: its checkpoint refs' install id ("refs/ycode/<it>/checkpoints/<thread>"); NULL: an
-                                            * older thread's "refs/ycode/checkpoints/<thread>" */
+    char *refs_ns;                         /* B1: its checkpoint refs' install id ("refs/rcode/<it>/checkpoints/<thread>"); NULL: an
+                                            * older thread's "refs/rcode/checkpoints/<thread>" */
     int wt_state;                          /* its worktree's YC_WT_* (worktree.c), YC_WT_NONE: none (the project's folder) */
     char *wt_error;                        /* why it could not be made (git's words), or NULL */
     int64_t wt_id;                         /* its row in the worktrees table, 0 none */
@@ -449,11 +449,11 @@ void yc_autos_approved(const yc_thread *t);       /* J51: a request answered by 
 void yc_queue_hold(yc_thread *t);                 /* J51: its queue waits (it is not woken by what comes) */
 int64_t yc_spent_with_kids(const yc_thread *t);   /* J51: tokens it and the threads it started spent in all */
 bool yc_permission_auto(yc_thread *t, yc_item *it);   /* J51: answered by its bot's auto mode (allowed once); false asked as before */
-extern const char *yc_answer_reason;   /* J52: set around a driver's answer: why ycode refused it (the agent is told, where it can be) */
+extern const char *yc_answer_reason;   /* J52: set around a driver's answer: why rcode refused it (the agent is told, where it can be) */
 void yc_auto_set(int64_t id, const char *json); /* CMD_AUTOMATION_SET */
 void yc_auto_delete(int64_t id);                /* CMD_AUTOMATION_DELETE */
 void yc_auto_run_now(int64_t id);               /* CMD_AUTOMATION_RUN */
-int64_t yc_bot_now(void);                       /* the bots' clock (YCODE_NOW_OFFSET moves it on, for the self tests) */
+int64_t yc_bot_now(void);                       /* the bots' clock (RCODE_NOW_OFFSET moves it on, for the self tests) */
 void yc_conflict_take_cmd(int64_t root, const char *rel, int which, int how);
 void yc_forge_cmd(int64_t root, const char *folder, const yc_msg *c);   /* git/forge.c: CMD_FORGE */
 void yc_stash_cmd(int64_t root, int op, const char *s1);   /* git/history.c: CMD_GIT_STASH */
@@ -506,14 +506,14 @@ bool yc_role_skills_listed(const yc_thread *t);   /* roles.c */
 bool yc_role_skill_allowed(const yc_thread *t, const char *name);
 const char *yc_role_id_of(const yc_thread *t);
 bool yc_role_exists(const char *id);
-void yc_skills_sweep(void);                      /* at start: .ycode-tmp-* left */
+void yc_skills_sweep(void);                      /* at start: .rcode-tmp-* left */
 /* mcp/mcpstate.c (batch 8 step 5) */
 void yc_mcp_lib_load(void);
 void yc_mcp_lib_stop(void);
 void yc_mcp_command(int op, const char *s1, const char *s2, const char *s3, int i2, const char *blob, size_t nblob);
 char *yc_mcp_extra(const char *root);
 char *yc_mcp_lib_claude_config(const yc_thread *t, bool *strict);   /* Claude: its library servers' --mcp-config file, NULL none; *strict: --strict-mcp-config (J43, J44) */
-bool yc_mcp_own_off(int cli, const char *name);   /* J43: that CLI's own server turned off in ycode's sessions (YC_MCP_CLI_*) */
+bool yc_mcp_own_off(int cli, const char *name);   /* J43: that CLI's own server turned off in rcode's sessions (YC_MCP_CLI_*) */
 bool yc_mcp_own_off_any(int cli);
 void yc_mcp_own_refresh(void);   /* J43: Claude's own servers read again (IO lane) */
 void yc_mcp_oauth_start(const char *agent, const char *name);   /* J45 (mcpoauth.c): a Codex server's login, its URL to the page */
@@ -702,7 +702,7 @@ struct yc_driver {
     bool (*steer)(yc_thread *t, const char *text, const yc_files *files);
     /* F5: stops a background task of its (the id as yc_ev_background listed it); false when it cannot. NULL: no way */
     bool (*bg_stop)(yc_thread *t, const char *task);
-    /* tells the agent the thread's new name (renamed in ycode), so its own list shows the same; false when it cannot now
+    /* tells the agent the thread's new name (renamed in rcode), so its own list shows the same; false when it cannot now
      * (not running, the session not ready): the core sets rename_pending and the driver sends it once ready
      * (yc_rename_flush). NULL: the agent has no names */
     bool (*rename)(yc_thread *t, const char *title);
@@ -717,7 +717,7 @@ extern const yc_driver YC_DRIVER_ACP, YC_DRIVER_CLAUDE, YC_DRIVER_CODEX;
 
 #define YC_AGENT_ENV 16   /* a profile's own variables; more are left out */
 
-/* An agent ycode can start: a built-in CLI, or a profile of agents.json (research/ycode-多账号与多供应商设计.html 2):
+/* An agent rcode can start: a built-in CLI, or a profile of agents.json (research/rcode-多账号与多供应商设计.html 2):
  * another of them (`base`) with a config folder of its own (an account), variables (a provider's endpoint, `${NAME}`
  * taken from the login shell's), its models */
 typedef struct {
@@ -855,7 +855,7 @@ typedef struct {
 #define YC_CARD_TASK "task"
 #define YC_CARD_MORE "more"
 #define YC_CARD_TAKEN "taken"
-#define YC_CARD_CONTINUE "continue"         /* J50: ycode's word to go on after the app went (no thread it is from) */
+#define YC_CARD_CONTINUE "continue"         /* J50: rcode's word to go on after the app went (no thread it is from) */
 #define YC_CARD_INTERRUPTED "interrupted"   /* J50: a thread it drives was cut off when the app went */
 #define YC_CARD_SAID "said"                 /* J53: what the person said to a thread it drives */
 #define YC_CARD_BACK "back"                 /* J53: a thread the person took over, given back */
@@ -895,7 +895,7 @@ void yc_wt_back(yc_thread *t, int what, bool with_changes);
 bool yc_side_valid_path(const char *root, const char *p);
 void yc_sidebar_task(const char *folder, const yc_msg *request);
 void yc_git_changed_at(const char *repo);   /* jobs.c: a folder's git resources computed again (it changed) */   /* step 5: YC_WT_APPLY, _UPDATE, _MERGE_ABORT */   /* opts: JSON (worktree.c), NULL the defaults; message: the branch's name from it */
-void yc_wt_branch_name(const char *prefix, const char *message, int64_t thread, char *out, size_t cap);   /* <prefix (ycode/)><words>-<thread> */
+void yc_wt_branch_name(const char *prefix, const char *message, int64_t thread, char *out, size_t cap);   /* <prefix (rcode/)><words>-<thread> */
 bool yc_wt_prefix_ok(const char *prefix);   /* worktree step 3: a prefix git takes */
 void yc_wt_cancel(yc_thread *t);        /* a stop while it is made */
 void yc_wt_command(yc_thread *t, int what);   /* CMD_WORKTREE: YC_WT_RETRY, YC_WT_IN_PROJECT */
@@ -904,7 +904,7 @@ void yc_wt_delete(yc_thread *t, bool force_branch);   /* CMD_DELETE_THREAD i1 1 
 bool yc_wt_deletable(const yc_thread *t);
 char *yc_wt_summary_extra(int64_t thread);
 char *yc_wt_paths_extra(void);          /* RK_REPOS's: the threads' worktree folders, a line each, at most YC_WT_PATHS_MAX (loop) */
-void yc_wt_missing(yc_thread *t);       /* its folder is not there any more: "missing" (recreate, or the project's folder) */   /* RK_WTSUMMARY's: "deletable \t base oid" (loop) */   /* ycode made it, it is there, no other thread uses it */               /* rows left being made by the last run: rolled back, their threads failed */
+void yc_wt_missing(yc_thread *t);       /* its folder is not there any more: "missing" (recreate, or the project's folder) */   /* RK_WTSUMMARY's: "deletable \t base oid" (loop) */   /* rcode made it, it is there, no other thread uses it */               /* rows left being made by the last run: rolled back, their threads failed */
 void yc_wt_forget(yc_thread *t);        /* the thread goes: one being made is cancelled (and rolled back) */
 void yc_emit_worktree(yc_thread *t);
 void yc_thread_branch_later(yc_thread *t);   /* the branch of its folder, from the pool (EV_THREAD when known) */
@@ -913,6 +913,7 @@ size_t yc_clients_backlog(void);        /* clients.c: bytes waiting to go to the
 const char *yc_install_id(void);        /* core.c: this data folder's own (8 hex, kept in it): refs of two data folders never meet */
 char *yc_checkpoint_prefix(const yc_thread *t);    /* its checkpoint refs' prefix, without the "/<turn>" (malloc'd) */
 char *yc_checkpoint_ref(const yc_thread *t, int turn);
+char *yc_legacy_checkpoint_ref(const char *ref);
 void yc_job_drop_refs(yc_thread *t, const char *repo);   /* jobs.c: its checkpoint refs deleted, in one transaction (B1) */
 void yc_thread_delete(yc_thread *t);
 #define YC_SUB_KEEP 64                  /* sub-agent conversations a thread keeps; older ones go (B9) */
@@ -923,7 +924,7 @@ void yc_config_keep(yc_thread *t);   /* G7, J59: its options in effect (config_n
 void yc_config_now_clear(yc_thread *t);   /* J59: another agent now: the options the old one had in effect forgotten */
 char *yc_want_get(const yc_thread *t, const char *id);   /* J59: a choice made before the session, left in want_config; NULL none */
 char *yc_want_take(yc_thread *t, const char *id);   /* a choice made before the session, taken out of want_config; NULL none */
-/* catalog.c (research/ycode-agent选择与能力探测.html 4) */
+/* catalog.c (research/rcode-agent选择与能力探测.html 4) */
 void yc_catalog_put(const char *agent, const char *models_json, const char *effort, const char *cli);   /* NULL: kept */
 bool yc_catalog_has(const char *agent);
 void yc_catalog_defaults(const char *agent, const char *model, const char *effort);   /* what it uses when none is chosen (Codex's config) */
@@ -1122,7 +1123,7 @@ char *yc_image_base64(const char *path);
 
 const char *yc_jstr(yyjson_val *o, const char *key);
 int yc_jcount(double v);   /* a count from an agent, kept in 0..INT_MAX */
-const char *yc_effort_name(const char *level);   /* "low" -> its YC_T name; NULL for a level ycode does not know */
+const char *yc_effort_name(const char *level);   /* "low" -> its YC_T name; NULL for a level rcode does not know */
 char *yc_jwrite(yyjson_val *v);                /* pretty, or NULL */
 
 #endif

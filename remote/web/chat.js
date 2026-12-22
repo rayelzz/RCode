@@ -383,7 +383,10 @@ function renderAsk(force=false){
     }
   };
   let form;
-  try{form=JSON.parse(ask.detail)['ycode.questions']}catch{}
+  try{
+    const data=JSON.parse(ask.detail);
+    form=data['rcode.questions']??data['ycode.questions']
+  }catch{}
   if(Array.isArray(form)){
     const rows=form.map((q,i)=>{
       const group=stack(el('strong','',q.question));

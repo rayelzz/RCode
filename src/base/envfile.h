@@ -1,5 +1,5 @@
 /* The login shell's environment kept on disk (os/env.c, V11 of docs/design/performance/resource-layer.md), so a core
- * starts with the last one at once instead of waiting 1-5 s for the shell: "ycode-env 2", the shell, the Unix second it
+ * starts with the last one at once instead of waiting 1-5 s for the shell: "rcode-env 2", the shell, the Unix second it
  * was written, then NAME=value entries, each ended by a NUL. Pure (test_envfile, fuzz_envfile). */
 #ifndef YC_ENVFILE_H
 #define YC_ENVFILE_H

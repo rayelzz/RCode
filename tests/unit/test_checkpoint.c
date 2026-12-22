@@ -81,7 +81,7 @@ static void changes(const char *dir) {
 void test_checkpoint(void) {
 #ifndef _WIN32
     if (!yc_env_ready()) { yc_env_prepare(); yc_env_init(); }   /* git found through PATH, as the core's (the process' own from a terminal) */
-    char tmpl[] = "/tmp/ycode-unit-cp.XXXXXX";
+    char tmpl[] = "/tmp/rcode-unit-cp.XXXXXX";
     char *dir = mkdtemp(tmpl);
     CHECK(dir != NULL);
     if (!dir) return;
@@ -96,7 +96,7 @@ void test_checkpoint(void) {
         snprintf(cmd, sizeof cmd, "echo turn %d > a.txt && echo new%d > src/n%d.txt", turn, turn, turn);
         CHECK(sh(repo, cmd));
         char ref[64];
-        snprintf(ref, sizeof ref, "refs/ycode-test/cp/%d", turn);
+        snprintf(ref, sizeof ref, "refs/rcode-test/cp/%d", turn);
         char *err = yc_git_checkpoint(repo, ref, idx, true);
         CHECK(err == NULL);
         if (err) fprintf(stderr, "  checkpoint: %s\n", err);
@@ -105,7 +105,7 @@ void test_checkpoint(void) {
     CHECK(yc_git_checkpoint_rebuilds() == before);   /* the kept index went on: none made again */
     CHECK(yc_file_exists(idx));
     /* the last checkpoint's tree: what a fresh index of the working tree makes */
-    char *tree = line(repo, "git rev-parse 'refs/ycode-test/cp/3^{tree}'");
+    char *tree = line(repo, "git rev-parse 'refs/rcode-test/cp/3^{tree}'");
     char *fresh = line(repo, "cp .git/index ../fresh.index && GIT_INDEX_FILE=../fresh.index git add -A -- . && GIT_INDEX_FILE=../fresh.index git write-tree");
     CHECK(tree && fresh && !strcmp(tree, fresh));
     char *after_index = line(repo, "git ls-files -s | git hash-object --stdin");

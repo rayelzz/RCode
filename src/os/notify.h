@@ -1,4 +1,4 @@
-/* System notifications, from the UI thread: notify_mac.m (UNUserNotificationCenter, only when ycode runs
+/* System notifications, from the UI thread: notify_mac.m (UNUserNotificationCenter, only when rcode runs
  * as an app bundle), notify_win.c on Windows, notify_other.c elsewhere. A notification can
  * carry two actions (allow once, reject) for a request waiting; what the person does on it is queued (any
  * thread may add to it, under a lock) and taken by the UI thread each frame. */
@@ -18,7 +18,7 @@ void yc_notify_remove(const char *id);
 /* the oldest answer given on one: its id, YC_NOTIFY_*; false none */
 bool yc_notify_take(char *id, size_t cap, int *action);
 
-/* whether ycode may show them (the settings' permissions page): as last read; refresh reads it again (the UI
+/* whether rcode may show them (the settings' permissions page): as last read; refresh reads it again (the UI
  * is woken when it has), request asks the system's question when it has not been asked yet */
 enum { YC_NOTIFY_NONE /* none here */, YC_NOTIFY_UNDECIDED, YC_NOTIFY_DENIED, YC_NOTIFY_ALLOWED };
 int yc_notify_status(void);

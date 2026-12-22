@@ -22,7 +22,7 @@ static void partial(void *user,const char *text,bool done) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==2 && getenv("YCODE_SELFTEST"));
+    assert(argc==2 && getenv("RCODE_SELFTEST"));
     for (int i=0;i<2;i++) {
         phase=0; cancel=i==1;
         yc_speech_stream *stream=yc_speech_open("fixture-project",cancel ? "Bearer fake" : "AIza-test","chirp_3","cmn-Hans-CN",atoi(argv[1]));

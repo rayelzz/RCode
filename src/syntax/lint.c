@@ -18,7 +18,7 @@
 static const char *const RELIABLE[] = { "c", "cpp", "rust", "go", "java", "csharp", "kotlin", "swift", "dart", "scala",
                                         "lua", "zig", NULL };   /* (not JavaScript, TypeScript: templates and regular expressions
                                         * their lexer does not always see; not CSS: quotes in selectors; each made a bracket wrong
-                                        * on right code, test_lint's gate with YCODE_LINT_GATE=all) */
+                                        * on right code, test_lint's gate with RCODE_LINT_GATE=all) */
 
 bool yc_lint_reliable(const yc_language *lang) {
     if (!lang || !lang->id) return false;

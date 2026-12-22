@@ -1,5 +1,5 @@
 /* A yc_msg as bytes and back: what a remote core and its client will exchange (CLAUDE.md R2, R3).
- * In process the queues pass the struct itself; YCODE_WIRE=1 sends every message through
+ * In process the queues pass the struct itself; RCODE_WIRE=1 sends every message through
  * yc_wire_roundtrip as well, so the self tests show that each one survives it.
  *
  * A frame: its length (u32, of what follows), then kind (i32), project, thread (i64), seq (i32),
@@ -19,7 +19,7 @@ char *yc_wire_encode(const yc_msg *m, size_t *n);
 /* The first frame in buf: 1 with *out a new message and *used its bytes; 0 when buf holds only part
  * of it (read more); -1 when it is malformed (the stream cannot go on). */
 int yc_wire_decode(const char *buf, size_t n, yc_msg **out, size_t *used);
-/* m written out and read back: a new message, m freed (YCODE_WIRE). Aborts when m does not survive it. */
+/* m written out and read back: a new message, m freed (RCODE_WIRE). Aborts when m does not survive it. */
 yc_msg *yc_wire_roundtrip(yc_msg *m);
 
 /* Frames from a byte stream (a socket's reads, any sizes): feed it what came; each whole frame is decoded and handed to
@@ -27,6 +27,6 @@ yc_msg *yc_wire_roundtrip(yc_msg *m);
 typedef struct { char *p; size_t len, cap; } yc_wire_reader;
 bool yc_wire_read(yc_wire_reader *r, const char *data, size_t n, void (*on)(void *u, yc_msg *m), void *u);
 void yc_wire_reader_free(yc_wire_reader *r);
-bool yc_wire_on(void);   /* YCODE_WIRE is set */
+bool yc_wire_on(void);   /* RCODE_WIRE is set */
 
 #endif

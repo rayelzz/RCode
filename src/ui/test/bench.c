@@ -1,5 +1,5 @@
 /* The performance budgets (design 15), measured in the app itself and driven like
- * the self tests: tests/bench.sh runs a Release build with YCODE_BENCH=<what>.
+ * the self tests: tests/bench.sh runs a Release build with RCODE_BENCH=<what>.
  *
  * A frame's cost is the UI thread's work between cui_app_frame returning and the
  * next call (the model, the events, building every component); drawing on the GPU
@@ -18,16 +18,16 @@
  *   restore  a restart: from the process' start, when each thing the restored window shows was asked for
  *            (its key first used) and when it was in, and the frames by then (ui_bench_restore; the self
  *            test's steps do not run)
- *   tree       (T6) the files view with YCODE_BENCH_DIRS folders "big/dN" expanded: frames, and the keys in use
+ *   tree       (T6) the files view with RCODE_BENCH_DIRS folders "big/dN" expanded: frames, and the keys in use
  *   mention    the composer's @ list open, its query changed every frame (each frame ranks the folder's index again)
  *   quickopen  ⌘P open, its query changed every frame
- *   difftab    the diff tab of YCODE_SELFTEST_FILE (both sides large): frames
+ *   difftab    the diff tab of RCODE_SELFTEST_FILE (both sides large): frames
  *   gitlist    the Git view with the folder's changes (many untracked files): frames
  *   threads    the thread list searched for what every thread's title has: frames
  *   mdpreview  the open Markdown file in preview, scrolled: frames
  *   checkpoint a message sent: from it to the agent's turn running (its "before" checkpoint in between)
  *   wtcreate   a thread with a worktree: from it asked for to its worktree ready
- *   busy       YCODE_BENCH_AGENTS (0..8) new threads whose mock agents stream (a chunk every 30 ms each), and meanwhile
+ *   busy       RCODE_BENCH_AGENTS (0..8) new threads whose mock agents stream (a chunk every 30 ms each), and meanwhile
  *              the files view's src folder opened and closed every 12 frames: each frame's build, the time between
  *              frames (what is seen), the events a frame applied
  *   contention (V3) data asked for afresh (its copy dropped, and RES_FRESH: the core computes it, not its kept one): git status, the working tree's
@@ -177,7 +177,7 @@ static void ct_load(ui_thread *t, double now) {
         ui_cmd(CMD_PROMPT, 0, t->id, "bench contention: tools", NULL, 0, 0);
         CT.turns++;
     }
-    const char *proj = getenv("YCODE_SELFTEST");
+    const char *proj = getenv("RCODE_SELFTEST");
     if (proj && now - CT.last_write >= 0.25) {   /* (the bench's own project: a test may write it, R1 is the views') */
         CT.last_write = now;
         char path[1024];
@@ -242,7 +242,7 @@ static bool busy_step(cui_ctx *ui, double now) {
         }
     }
     if (phase == 0) {
-        want = getenv("YCODE_BENCH_AGENTS") ? atoi(getenv("YCODE_BENCH_AGENTS")) : 0;
+        want = getenv("RCODE_BENCH_AGENTS") ? atoi(getenv("RCODE_BENCH_AGENTS")) : 0;
         if (want > 8) want = 8;
         M.sidebar_view = VIEW_FILES; M.sidebar_shown = true;
         for (int i = 0; i < want; i++) ui_cmd(CMD_NEW_THREAD, t->project, 0, "mock", "bench busy: stream", 0, 0);
@@ -270,9 +270,9 @@ static bool busy_step(cui_ctx *ui, double now) {
     return true;
 }
 
-/* one step of the bench in YCODE_BENCH; true once it has reported */
+/* one step of the bench in RCODE_BENCH; true once it has reported */
 bool ui_bench_step(cui_ctx *ui) {
-    const char *what = getenv("YCODE_BENCH");
+    const char *what = getenv("RCODE_BENCH");
     if (!what) return true;
     double now = yc_now();
     if (!strcmp(what, "scroll")) {
@@ -334,8 +334,8 @@ bool ui_bench_step(cui_ctx *ui) {
     } else if (!strcmp(what, "maxterm") || !strcmp(what, "maxpanel")) {
         bool term = !strcmp(what, "maxterm");
         static unsigned long resizes0;
-        /* YCODE_BENCH_TERM: the terminal shown (in C: the panel's), a long scrollback printed in it first (40,000 lines) */
-        bool with_term = term || getenv("YCODE_BENCH_TERM");
+        /* RCODE_BENCH_TERM: the terminal shown (in C: the panel's), a long scrollback printed in it first (40,000 lines) */
+        bool with_term = term || getenv("RCODE_BENCH_TERM");
         if (B.phase == 0) {
             if (!term) {
                 M.panel_open = true;
@@ -383,7 +383,7 @@ bool ui_bench_step(cui_ctx *ui) {
             if (!strcmp(what, "tree")) {
                 M.sidebar_view = VIEW_FILES; M.sidebar_shown = true;
                 ui_files_expand(t->root, "big");
-                int dirs = getenv("YCODE_BENCH_DIRS") ? atoi(getenv("YCODE_BENCH_DIRS")) : 300;
+                int dirs = getenv("RCODE_BENCH_DIRS") ? atoi(getenv("RCODE_BENCH_DIRS")) : 300;
                 for (int i = 0; i < dirs; i++) { char p[32]; yc_snprintf(p, sizeof p, "big/d%d", i); ui_files_expand(t->root, p); }
             } else if (!strcmp(what, "mention")) {
                 ui_select_thread(t->id);
@@ -398,7 +398,7 @@ bool ui_bench_step(cui_ctx *ui) {
                 ui_load_root_changes(t->root);
             } else if (!strcmp(what, "threads")) {
                 M.sidebar_shown = true; M.bench_threads_closed = false;
-                ui_thread_list_test_search(getenv("YCODE_BENCH_QUERY") ? getenv("YCODE_BENCH_QUERY") : "Synthetic");   /* inflate.py's titles */
+                ui_thread_list_test_search(getenv("RCODE_BENCH_QUERY") ? getenv("RCODE_BENCH_QUERY") : "Synthetic");   /* inflate.py's titles */
             } else if (!strcmp(what, "mdpreview")) {
                 ui_tab *tab = ui_tab_active();
                 if (tab && tab->kind == TAB_FILE) tab->mode = FILE_MODE_PREVIEW;
@@ -408,7 +408,7 @@ bool ui_bench_step(cui_ctx *ui) {
         if (B.phase == 1) {
             if (!strcmp(what, "difftab") && M.ndiff && now - B.t0 > 1.5 && B.step == 0) {   /* the big file's diff tab */
                 for (int i = 0; i < M.ndiff; i++)
-                    if (getenv("YCODE_SELFTEST_FILE") && !strcmp(M.diff_files[i].path, getenv("YCODE_SELFTEST_FILE"))) ui_git_open_file(i);
+                    if (getenv("RCODE_SELFTEST_FILE") && !strcmp(M.diff_files[i].path, getenv("RCODE_SELFTEST_FILE"))) ui_git_open_file(i);
                 B.step = 1;
             }
             if (now - B.t0 < 3.0) return false;
@@ -484,7 +484,7 @@ bool ui_bench_step(cui_ctx *ui) {
         double drawing = resident_mb();
         uv_sleep(2500);
         fprintf(stderr, "bench: memory %.1f MB\nbench: memory-drawing %.1f MB\n", resident_mb(), drawing);
-        if (getenv("YCODE_BENCH_HOLD")) { fprintf(stderr, "bench: holding pid %d\n", (int)getpid()); uv_sleep((unsigned)atoi(getenv("YCODE_BENCH_HOLD")) * 1000); }   /* K10: looked at from outside (footprint) */
+        if (getenv("RCODE_BENCH_HOLD")) { fprintf(stderr, "bench: holding pid %d\n", (int)getpid()); uv_sleep((unsigned)atoi(getenv("RCODE_BENCH_HOLD")) * 1000); }   /* K10: looked at from outside (footprint) */
     } else if (!strcmp(what, "open")) {   /* from the tab opening (selftest.c) to the editor having its lines */
         if (!ui_editor_shows()) return false;
         fprintf(stderr, "bench: open %.0f ms\n", (now - opening_started) * 1000);

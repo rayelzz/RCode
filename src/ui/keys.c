@@ -1,4 +1,4 @@
-/* The shortcut table (ui_internal.h UI_K_*): one place for every shortcut ycode shows and handles, so a menu, the command
+/* The shortcut table (ui_internal.h UI_K_*): one place for every shortcut rcode shows and handles, so a menu, the command
  * palette, a tooltip and the key itself agree. Each command has its default (a modifier set and a CUI key) and, when the
  * person chose another in the settings (F4, Shortcuts page: record, reset), its own: the setting "keys.bindings", a JSON
  * object {"newThread": "cmd+shift+n", ...} ("" for none). ui_key (a view's shortcut) and ui_key_match (the editor's keys)

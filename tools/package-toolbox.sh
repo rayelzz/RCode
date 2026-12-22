@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B="$ROOT/build-dev/toolbox"
 LIMIT=6000000
-cmake -S "$ROOT" -B "$B" -DRCODE_CHANNEL=dev -DRCODE_HOST_ONLY=OFF -DCMAKE_BUILD_TYPE=Release -DYCODE_ASAN=OFF -DYCODE_MACOS_BUNDLE=OFF -DRCODE_TOOLBOX=ON
+cmake -S "$ROOT" -B "$B" -DRCODE_CHANNEL=dev -DRCODE_HOST_ONLY=OFF -DCMAKE_BUILD_TYPE=Release -DRCODE_ASAN=OFF -DRCODE_MACOS_BUNDLE=OFF -DRCODE_TOOLBOX=ON
 cmake --build "$B" -j8 --target RCodeToolbox RCodeTranslation
 STAGING=$(mktemp -d "$B/.package.XXXXXX")
 trap 'rm -rf "$STAGING"' EXIT
@@ -27,8 +27,8 @@ find "$P" -exec touch -t 202601010000 {} +
 (cd "$P" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | TZ=UTC zip -q -X -9 "$STAGING/$ZIP" -@)
 SIZE=$(stat -f %z "$STAGING/$ZIP")
 if [ "$SIZE" -gt $LIMIT ]; then echo "$ZIP 共 $SIZE 字节，超出 6 MB" >&2; exit 1; fi
-if [ -x "$ROOT/build-dev/debug/ycode" ]; then python3 "$ROOT/tests/rcode-toolbox-package.py" "$STAGING/$ZIP"   # 由 RCode 装一遍
-else echo "没有 build-dev/debug/ycode，跳过由 RCode 安装的检查"; fi
+if [ -x "$ROOT/build-dev/debug/rcode" ]; then python3 "$ROOT/tests/rcode-toolbox-package.py" "$STAGING/$ZIP"   # 由 RCode 装一遍
+else echo "没有 build-dev/debug/rcode，跳过由 RCode 安装的检查"; fi
 mv -f "$STAGING/$ZIP" "$B/$ZIP"
 echo "$B/$ZIP"
 echo "大小 $SIZE  SHA-256 $(shasum -a 256 "$B/$ZIP" | cut -d' ' -f1)"

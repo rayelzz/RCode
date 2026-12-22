@@ -8,7 +8,7 @@
  * or err_kind "api" (no plan's windows), "spent" (it cost something: not asked this way again), "unsupported", "shape",
  * "transient" and err_text (owned). yc_qcli_ask false: not now (none to ask, or QCLI_RUNNING already) */
 typedef void (*yc_qcli_done)(const char *agent, char *body, const char *err_kind, char *err_text);
-int yc_qcli_kind(const yc_agent *a);       /* YC_QCLI_* (qparse.h), NONE: not a CLI ycode can ask */
+int yc_qcli_kind(const yc_agent *a);       /* YC_QCLI_* (qparse.h), NONE: not a CLI rcode can ask */
 bool yc_qcli_ask(const yc_agent *a, yc_qcli_done done);
 void yc_qcli_stop(void);
 

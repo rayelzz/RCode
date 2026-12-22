@@ -1,4 +1,4 @@
-/* "Import sessions" (research/ycode-竞品差距与借鉴.html 8): the sessions Claude Code and Codex kept
+/* "Import sessions" (research/rcode-竞品差距与借鉴.html 8): the sessions Claude Code and Codex kept
  * themselves (RK_IMPORTS, the core reads the files), newest first, searchable by title and folder; one
  * imported becomes a thread whose next message goes on with that session. A session whose folder is no
  * project yet asks for the folder's trust first (actions.c), as adding a project does. */

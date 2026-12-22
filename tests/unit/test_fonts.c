@@ -88,7 +88,7 @@ void test_fonts(void) {
 
     /* character maps: the fuzz seed has a format 4 segment U+4E00-4E2F and
      * format 12 groups U+1F600-1F64F and U+20000-2000F */
-    FILE *f = fopen(YCODE_SOURCE_DIR "/tests/fuzz/corpus/fontface/seed-cmap", "rb");
+    FILE *f = fopen(RCODE_SOURCE_DIR "/tests/fuzz/corpus/fontface/seed-cmap", "rb");
     CHECK(f != NULL);
     if (f) {
         unsigned char cm[1024];

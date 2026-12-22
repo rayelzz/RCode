@@ -296,7 +296,7 @@ static void capture(work *j) {
     bool fromClip=!strcmp(op,"editClip") || !strcmp(op,"ocrClip");
     if (!strcmp(op,"stitch")) {
         if (!yc_tool_stitch(j->root,j->cmd,path)) { free(path); return; }
-    } else if (fromClip || (!strcmp(op,"testImage") && getenv("YCODE_SELFTEST"))) {
+    } else if (fromClip || (!strcmp(op,"testImage") && getenv("RCODE_SELFTEST"))) {
         size_t n=0;
         if (fromClip && !yc_clip_file(j->root,j->cmd->s2)) { free(path); return; }
         char *bytes=yc_read_file(fromClip ? j->cmd->s2 : getenv("RCODE_C99_FIXTURE"),24u<<20,&n);
@@ -512,9 +512,9 @@ void tb_command(const yc_msg *m) {
         bool pause=!strcmp(op,"clipPause");
         tb_set(pause ? "toolbox.clipboard" : "toolbox.clipList",(pause ? !m->i1 : m->i1) ? "true" : "false");
     }
-    else if (!strcmp(op,"testText") && getenv("YCODE_SELFTEST")) translate(m,true);
-    else if (!strcmp(op,"testSet") && desk && m->s2 && getenv("YCODE_SELFTEST")) tb_set(m->s2,m->s3);
-    else if (!strcmp(op,"testImport") && desk && m->s2 && getenv("YCODE_SELFTEST"))   /* 代替系统的选择文件窗口 */
+    else if (!strcmp(op,"testText") && getenv("RCODE_SELFTEST")) translate(m,true);
+    else if (!strcmp(op,"testSet") && desk && m->s2 && getenv("RCODE_SELFTEST")) tb_set(m->s2,m->s3);
+    else if (!strcmp(op,"testImport") && desk && m->s2 && getenv("RCODE_SELFTEST"))   /* 代替系统的选择文件窗口 */
         tb_command(&(yc_msg){.kind=CMD_TOOLBOX,.from=TB_HOST,.s1="importModel",.s2=m->s2});
     else if (!strcmp(op,"process") && tool) translate(m,false);
     else if (!strcmp(op,"cancel")) {
@@ -529,7 +529,7 @@ void tb_command(const yc_msg *m) {
         else open_panel(op,op,NULL,NULL);
     } else if (!strcmp(op,"versions") && id==find_panel("notes")->id) schedule(m,false,false);
     else if (!strcmp(op,"newNote")) open_panel("notes",op,m->s2,m->s3);
-    else if ((!strcmp(op,"clipFiles") || !strcmp(op,"clipImage")) && (desk || getenv("YCODE_SELFTEST")) &&
+    else if ((!strcmp(op,"clipFiles") || !strcmp(op,"clipImage")) && (desk || getenv("RCODE_SELFTEST")) &&
              !yc_setting_bool("toolbox.plain",false)) schedule(m,false,true);
     else if (id==find_panel("notes")->id && !strcmp(op,"importMarkdown")) schedule(m,false,true);
     else if (id==find_panel("notes")->id && !strcmp(op,"exportNotes")) schedule(m,false,false);
@@ -554,11 +554,11 @@ void tb_command(const yc_msg *m) {
     else if ((!strcmp(op,"editClip") || !strcmp(op,"ocrClip") || !strcmp(op,"stitch")) && id==find_panel("clipboard")->id && m->s2) schedule(m,true,false);
     else if (!strcmp(op,"clipPreview") && id==find_panel("clipboard")->id && m->s2) schedule(m,true,false);
     else if ((!strcmp(op,"render") || !strcmp(op,"preview")) && id==find_panel("capture")->id) schedule(m,true,false);
-    else if (yc_shot_native() && !getenv("YCODE_SELFTEST") && (!strcmp(op,"shot") || !strcmp(op,"full") ||
+    else if (yc_shot_native() && !getenv("RCODE_SELFTEST") && (!strcmp(op,"shot") || !strcmp(op,"full") ||
              !strcmp(op,"shotAsk") || !strcmp(op,"ocr") || !strcmp(op,"shotTranslate")))
         open_for("capture",op,NULL,NULL,m);
     else if (!strcmp(op,"shot") || !strcmp(op,"scroll") || !strcmp(op,"full") || !strcmp(op,"shotAsk") || !strcmp(op,"ocr") ||
-             !strcmp(op,"shotTranslate") || (!strcmp(op,"testImage") && getenv("YCODE_SELFTEST") && getenv("RCODE_C99_FIXTURE")))
+             !strcmp(op,"shotTranslate") || (!strcmp(op,"testImage") && getenv("RCODE_SELFTEST") && getenv("RCODE_C99_FIXTURE")))
         schedule(m,true,false);
     else error(id,YC_T("core-tools-engine"));
 }

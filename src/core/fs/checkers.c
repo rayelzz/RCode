@@ -1,4 +1,4 @@
-/* RK_PROBLEMS (checkers.h): the file read (at most YC_LINT_MAX_BYTES), ycode's checks, then the first installed checker
+/* RK_PROBLEMS (checkers.h): the file read (at most YC_LINT_MAX_BYTES), rcode's checks, then the first installed checker
  * for its extension, YC_CHK_SECONDS at most (the BULK lane's task: the pool). A line the checker has an error on keeps
  * only the checker's (it knows the language better). The blob: "line \t col \t len \t level \t rule \t source \t text",
  * a problem a line, sorted by line. */
@@ -215,7 +215,7 @@ char *yc_res_problems(const char *root, yc_rkey key, const char *extra, size_t *
             yc_problem tool[64];
             int t = out ? yc_checker_parse(CHECKERS[c].kind, out, strlen(out), CHECKERS[c].name, tool, 64) : 0;
             free(out);
-            int w = 0;   /* ycode's errors on a line the tool has one on: the tool's kept */
+            int w = 0;   /* rcode's errors on a line the tool has one on: the tool's kept */
             for (int i = 0; i < own; i++) {
                 bool dup = false;
                 for (int j = 0; j < t && !dup; j++) dup = tool[j].line == p[i].line && tool[j].level == YC_PROB_ERROR && p[i].level == YC_PROB_ERROR;

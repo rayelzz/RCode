@@ -16,7 +16,7 @@
 #define MSG_BODY_SHUT 200.0f   /* a body's height folded (about 10 lines); a longer one has "Show all" */
 #define MSG_BODY_OPEN 560.0f   /* opened: at most this, the rest in its own scroll */
 #define MSG_OPEN_MAX 64        /* bodies opened (and raw texts shown), by item and card; past it the oldest closes */
-#define YC_REPORT_HEAD "[A report from ycode:"   /* the first line of a report made before J60 (mcp.c): left off */
+#define YC_REPORT_HEAD "[A report from rcode:"   /* the first line of a report made before J60 (mcp.c): left off */
 
 typedef struct {
     int64_t thread;
@@ -246,7 +246,7 @@ bool ui_msgcard_item(cui_ctx *ui, ui_thread *t, const ui_item *it) {
         if (cc) {
             for (int k = 0; k < cc->n; k++) card(ui, t, it, &cc->c[k], k);
             cards_drawn = cc->n;
-        } else {   /* a report from before J60: its first line (ycode's words to the agent) left off, the rest as markdown */
+        } else {   /* a report from before J60: its first line (rcode's words to the agent) left off, the rest as markdown */
             const char *body = it->text.p;
             size_t n = it->text.len;
             if (n >= sizeof YC_REPORT_HEAD - 1 && !strncmp(body, YC_REPORT_HEAD, sizeof YC_REPORT_HEAD - 1)) {

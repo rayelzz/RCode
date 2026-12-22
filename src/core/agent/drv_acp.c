@@ -103,8 +103,8 @@ static yc_item *current_tool(yc_thread *t, const char *id) {
 static bool builtin_visual(yyjson_val *input, const char *title) {
     const char *tool = yc_jstr(input, "toolName");
     yyjson_val *args = yyjson_obj_get(input, "args");
-    return title && !strncmp(title, "ycode: ", 7) && yc_html_tool(tool) && !strcmp(title + 7, tool) &&
-           yyjson_equals_str(yyjson_obj_get(input, "providerIdentifier"), "ycode") &&
+    return title && !strncmp(title, "rcode: ", 7) && yc_html_tool(tool) && !strcmp(title + 7, tool) &&
+           yyjson_equals_str(yyjson_obj_get(input, "providerIdentifier"), "rcode") &&
            yyjson_is_str(yyjson_obj_get(args, "html")) && !yyjson_obj_get(args, "path");
 }
 
@@ -189,9 +189,9 @@ static const char *visual_permission(yc_thread *t, yyjson_val *params, yc_item *
     it->acp_visual = false;
     yyjson_val *call = yyjson_obj_get(params, "toolCall");
     if (!yyjson_equals_str(yyjson_obj_get(call, "kind"), "other") || yyjson_obj_get(call, "rawInput")) return NULL;
-    const char *tool = it->title + strlen("ycode: ");
+    const char *tool = it->title + strlen("rcode: ");
     char expected[80];
-    yc_snprintf(expected, sizeof expected, "ycode-%s: %s", tool, tool);
+    yc_snprintf(expected, sizeof expected, "rcode-%s: %s", tool, tool);
     yyjson_val *title = yyjson_obj_get(call, "title");
     if (!yyjson_equals_str(title, expected) && !yyjson_equals_str(title, it->title)) return NULL;
     size_t i, count;
@@ -278,7 +278,7 @@ static void open_session(yc_thread *t) {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *p = yyjson_mut_obj(d);
     yyjson_mut_obj_add_strcpy(d, p, "cwd", yc_thread_cwd(t));
-    /* F6: ycode's own MCP service (core/mcp/mcp.c: other threads' tools), as an HTTP server with this thread's token, to an
+    /* F6: rcode's own MCP service (core/mcp/mcp.c: other threads' tools), as an HTTP server with this thread's token, to an
      * agent that said it takes HTTP ones (agentCapabilities.mcpCapabilities.http); none to any other */
     yyjson_mut_val *servers = yyjson_mut_arr(d);
     const char *token = s->mcp_http && yc_mcp_port() ? yc_mcp_token(t->id) : NULL;
@@ -286,7 +286,7 @@ static void open_session(yc_thread *t) {
         yyjson_mut_val *srv = yyjson_mut_arr_add_obj(d, servers);
         char *url = yc_printf("http://127.0.0.1:%d/mcp", yc_mcp_port()), *auth = yc_printf("Bearer %s", token);
         yyjson_mut_obj_add_str(d, srv, "type", "http");
-        yyjson_mut_obj_add_str(d, srv, "name", "ycode");
+        yyjson_mut_obj_add_str(d, srv, "name", "rcode");
         yyjson_mut_obj_add_strcpy(d, srv, "url", url);
         yyjson_mut_val *hs = yyjson_mut_arr(d), *h = yyjson_mut_arr_add_obj(d, hs);
         yyjson_mut_obj_add_str(d, h, "name", "Authorization");
@@ -295,7 +295,7 @@ static void open_session(yc_thread *t) {
         free(url);
         free(auth);
     }
-    yc_mcp_lib_acp(t, d, servers, s->mcp_http);   /* batch 8 J41: ycode's library (its role's whitelist) */
+    yc_mcp_lib_acp(t, d, servers, s->mcp_http);   /* batch 8 J41: rcode's library (its role's whitelist) */
     yyjson_mut_obj_add_val(d, p, "mcpServers", servers);
     const char *method = "session/new";
     if (t->session && s->can_resume) method = "session/resume";
@@ -476,7 +476,7 @@ static int64_t initialize(yc_rpc *r) {
     yyjson_mut_obj_add_bool(d, caps, "terminal", false);
     yyjson_mut_obj_add_val(d, p, "clientCapabilities", caps);
     yyjson_mut_val *info = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, info, "name", "ycode");
+    yyjson_mut_obj_add_str(d, info, "name", "rcode");
     yyjson_mut_obj_add_str(d, info, "version", "0.2.0");
     yyjson_mut_obj_add_val(d, p, "clientInfo", info);
     return yc_rpc_request_by(r, "initialize", d, p, 30);   /* G5 */
@@ -529,7 +529,7 @@ bool yc_acp_probe(const yc_agent *a, const char *cwd) {
     char **argv = yc_agent_argv(a, NULL);
     if (!argv) return false;
     char *err = NULL;
-    char *extra[] = { "YCODE_PROBE_RUN=1", NULL };
+    char *extra[] = { "RCODE_PROBE_RUN=1", NULL };
     char **env = yc_agent_env(a, extra, &err);
     acp_probe *p = calloc(1, sizeof *p);
     if (!p) abort();
@@ -649,7 +649,7 @@ const yc_driver YC_DRIVER_ACP = {
     "acp", drv_prompt, drv_cancel, drv_answer, drv_set_config, drv_shutdown, drv_can_rollback, drv_rollback,
 };
 
-/* J12: whether this thread's ACP agent takes ycode's MCP service over HTTP (F6); not known before its session: yes */
+/* J12: whether this thread's ACP agent takes rcode's MCP service over HTTP (F6); not known before its session: yes */
 bool yc_acp_takes_mcp(const yc_thread *t) {
     const acp_sess *s = t && t->driver && !strcmp(t->driver->id, "acp") ? t->drv : NULL;
     return !s || s->phase < PH_SESSION || s->mcp_http;

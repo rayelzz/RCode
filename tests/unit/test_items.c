@@ -4,6 +4,7 @@
 #include "unit.h"
 #include "proto/items.h"
 #include "proto/msg.h"
+#include "proto/questions.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -44,6 +45,15 @@ static void reviews(void) {
 }
 
 void test_items(void) {
+    /* 旧会话的提问和新消息共用同一套表单渲染与回答逻辑。 */
+    const char *forms[] = { "{\"ycode.questions\":[{\"id\":\"a\"}]}", "{\"rcode.questions\":[{\"id\":\"a\"}]}" };
+    for (int i = 0; i < 2; ++i) {
+        yyjson_doc *doc = yyjson_read(forms[i], strlen(forms[i]), 0);
+        CHECK(yc_is_question_form(forms[i]) && yyjson_arr_size(yc_form_questions(doc)) == 1);
+        yyjson_doc_free(doc);
+    }
+    CHECK(!yc_is_question_form("{\"other.questions\":[]}"));
+
     reviews();
     /* short: whole */
     CHECK(yc_out_cut("abc", 3) == NULL);

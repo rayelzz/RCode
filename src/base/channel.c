@@ -41,11 +41,28 @@ static bool isolated(const char *path) {
 #endif
 
 bool yc_channel_init(void) {
+    /* 只兼容旧启动脚本的已知选项，不从旧环境导入数据目录、凭据或服务身份。 */
+    static const char *const options[] = {
+        "WORKTREES_DIR", "NO_TRAY", "LINK", "LANG", "DARK", "WINDOW", "NO_ENV_CACHE",
+        "PROBE", "UPDATE", "UPDATE_NO_APPLY", "SYSTEM_FONTS", "CJK_FONT", "CJK_FACE"
+    };
+    for (size_t i = 0; i < sizeof options / sizeof *options; i++) {
+        char old[48], key[48];
+        yc_snprintf(old, sizeof old, "YCODE_%s", options[i]);
+        yc_snprintf(key, sizeof key, "RCODE_%s", options[i]);
+        const char *value = getenv(old);
+        if (!value || getenv(key)) continue;
+#ifdef _WIN32
+        if (_putenv_s(key, value)) return false;
+#else
+        if (setenv(key, value, 0)) return false;
+#endif
+    }
 #ifndef _WIN32
     char *dir = yc_data_dir();
     char *tmp = yc_printf("%s/tmp", dir);
     bool ok = isolated(dir) && isolated(tmp) && isolated(getenv("RCODE_LOCAL_DATA")) &&
-              isolated(getenv("YCODE_WORKTREES_DIR"));
+              isolated(getenv("RCODE_WORKTREES_DIR"));
     const char *const paths[] = {"state.sqlite","visuals","run","remote","remote.key","remote.sqlite","toolbox","toolbox/data","update","usage.db","core.log"};
     for (size_t i = 0; ok && i < sizeof paths / sizeof *paths; i++) {
         char *path = yc_printf("%s/%s",dir,paths[i]);
@@ -66,7 +83,7 @@ bool yc_channel_init(void) {
     char *dir = yc_data_dir();
     bool ok = *dir && yc_windows_channel_path(dir) &&
               yc_windows_channel_path(getenv("RCODE_LOCAL_DATA")) &&
-              yc_windows_channel_path(getenv("YCODE_WORKTREES_DIR"));
+              yc_windows_channel_path(getenv("RCODE_WORKTREES_DIR"));
     const char *const paths[] = {
         "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "visuals", "run",
         "run/core.lock", "run/core.pid", "run/core.token", "remote", "remote.key",

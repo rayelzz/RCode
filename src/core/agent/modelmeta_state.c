@@ -1,5 +1,5 @@
 /* The models.dev table in use (modelmeta.c parses and looks up): the cache under <data dir>/cache, the fetch on the
- * NET lane, and the options ycode offers from it. Everything here is the core's: the table is touched on the loop
+ * NET lane, and the options rcode offers from it. Everything here is the core's: the table is touched on the loop
  * only, counted so that a caller holding it is never left with a freed one, and a failed fetch keeps the old table. */
 #include "core/core_internal.h"
 #include "core/sched.h"
@@ -51,7 +51,7 @@ void yc_meta_stats_get(yc_meta_stats *out) {
 }
 
 /* The table and the provider of an agent profile, counted (yc_meta_unref when done with it). NULL: not a provider
- * profile, or one ycode cannot place in models.dev: nothing to say, and nothing to let go. */
+ * profile, or one rcode cannot place in models.dev: nothing to say, and nothing to let go. */
 yc_meta *yc_meta_agent(const yc_agent *a, const yc_meta_provider **provider) {
     *provider = NULL;
     if (!a || !a->url) return NULL;
@@ -64,7 +64,7 @@ yc_meta *yc_meta_agent(const yc_agent *a, const yc_meta_provider **provider) {
 }
 
 /* A model's thinking levels as a configOption (JSON, malloc'd), the levels models.dev lists for it; NULL when it has
- * none to offer (a toggle, a token budget, nothing said, or a model ycode does not know). `current` is kept when it
+ * none to offer (a toggle, a token budget, nothing said, or a model rcode does not know). `current` is kept when it
  * is one of them, else the option has no value in effect. */
 char *yc_meta_thought_option(const yc_meta *m, const yc_meta_provider *p, const char *model_id, const char *current) {
     const char *levels[YC_META_EFFORTS_MAX];
@@ -95,7 +95,7 @@ char *yc_meta_thought_option(const yc_meta *m, const yc_meta_provider *p, const 
 }
 
 /* Why a model has no thinking levels to offer (a localized line, NULL when it has some or nothing is known about
- * it): ycode does not put a toggle or a token budget behind a levels menu. */
+ * it): rcode does not put a toggle or a token budget behind a levels menu. */
 const char *yc_meta_levels_why(const yc_meta *m, const yc_meta_provider *p, const char *model_id) {
     if (!m || !p) return NULL;
     if (!yc_meta_model_of(m, p, model_id, NULL)) return YC_T("core-meta-unknown-model");
@@ -107,7 +107,7 @@ const char *yc_meta_levels_why(const yc_meta *m, const yc_meta_provider *p, cons
 }
 
 /* The context window of an agent profile's model as models.dev has it, 0 when it does not say (not a provider
- * profile, one ycode cannot place, or a model it does not know): what a driver falls back to before its own guess */
+ * profile, one rcode cannot place, or a model it does not know): what a driver falls back to before its own guess */
 int yc_meta_window(const yc_agent *a, const char *model) {
     const yc_meta_provider *p = NULL;
     yc_meta *m = yc_meta_agent(a, &p);

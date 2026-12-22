@@ -5,7 +5,7 @@ if(RCODE_BUILD_WINDOWS_REMOTE)
     if(NOT RCODE_GO)
         message(FATAL_ERROR "Go 1.25+ is needed to build the Windows remote helper")
     endif()
-    set(_ld "-s -w -X main.channel=${RCODE_CHANNEL} -X main.version=${YCODE_VERSION_FULL}")
+    set(_ld "-s -w -X main.channel=${RCODE_CHANNEL} -X main.version=${RCODE_VERSION_FULL}")
     if(RCODE_WINDOWS_REMOTE_BUNDLE)
         set(_manifest "${RCODE_WINDOWS_REMOTE_BUNDLE}/manifest.json")
         if(NOT RCODE_CHANNEL STREQUAL "dev" OR NOT EXISTS "${_manifest}" OR
@@ -25,7 +25,7 @@ if(RCODE_BUILD_WINDOWS_REMOTE)
         string(LENGTH "${_revision}" _rev_len)
         if(NOT _key_len EQUAL 44 OR NOT _rev_len EQUAL 16 OR
            NOT _public MATCHES "^[A-Za-z0-9+/]+=$" OR
-           NOT _remote_version STREQUAL YCODE_VERSION_FULL OR NOT _remote_channel STREQUAL "dev")
+           NOT _remote_version STREQUAL RCODE_VERSION_FULL OR NOT _remote_channel STREQUAL "dev")
             message(FATAL_ERROR "The optional DEV remote installation set does not match this build")
         endif()
         string(APPEND _ld " -X main.publicKey=${_public} -X main.revision=${_revision}")
@@ -47,7 +47,7 @@ if(RCODE_BUILD_WINDOWS_REMOTE)
         DEPENDS ${_remote_inputs} ${RCODE_WINDOWS_REMOTE_BUNDLE_FILES}
         VERBATIM)
     add_custom_target(rcode-windows-remote DEPENDS "${RCODE_WINDOWS_HELPER}")
-    add_dependencies(ycode rcode-windows-remote)
-    add_custom_command(TARGET ycode POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${RCODE_WINDOWS_HELPER}" "$<TARGET_FILE_DIR:ycode>/rcode-remote.exe")
+    add_dependencies(rcode rcode-windows-remote)
+    add_custom_command(TARGET rcode POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${RCODE_WINDOWS_HELPER}" "$<TARGET_FILE_DIR:rcode>/rcode-remote.exe")
 endif()

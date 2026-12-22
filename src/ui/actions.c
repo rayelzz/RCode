@@ -1,5 +1,6 @@
 /* User actions: each one becomes a CMD_* message to the core, sometimes after
  * a confirmation dialog. The dialogs live here with the actions that open them. */
+#include "proto/questions.h"
 #include "proto/link.h"
 #include "ui/term/term.h"
 #include "ui/res.h"
@@ -128,7 +129,7 @@ static void draft_default(ui_thread *d) {
 }
 
 /* a session in a folder that is no project yet: the folder's trust, then the import (CMD_ADD_PROJECT first) */
-/* "Quit completely" (research/ycode-core拆分设计.html 8.3): the window and the core both end, the agents and shells with
+/* "Quit completely" (research/rcode-core拆分设计.html 8.3): the window and the core both end, the agents and shells with
  * them; asked once when something runs (a turn, a queued message waiting its turn), at once otherwise */
 void ui_quit_all(void) {
     if (ui_remote()) { M.quit_all = true; return; }
@@ -474,8 +475,7 @@ void ui_ask_answer(ui_thread *t, const char *option) {
 }
 
 bool ui_ask_is_form(const ui_thread *t) {
-    static const char head[] = "{\"" YC_QUESTIONS_KEY "\"";
-    return t->ask_detail && !strncmp(t->ask_detail, head, sizeof head - 1);
+    return yc_is_question_form(t->ask_detail);
 }
 
 /* the threads panel at the sidebar's foot: shown (with the sidebar), or put away */

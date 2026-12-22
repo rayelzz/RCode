@@ -46,7 +46,7 @@ typedef struct {
 } ui_config;
 
 /* one of the agent's commands (EV_COMMANDS), "/name" in the composer */
-enum { UI_CMD_YCODE = 0, UI_CMD_BUILTIN, UI_CMD_PROJECT, UI_CMD_USER, UI_CMD_SKILL, UI_CMD_PLUGIN, UI_CMD_OTHER, UI_CMD_GROUPS };
+enum { UI_CMD_RCODE = 0, UI_CMD_BUILTIN, UI_CMD_PROJECT, UI_CMD_USER, UI_CMD_SKILL, UI_CMD_PLUGIN, UI_CMD_OTHER, UI_CMD_GROUPS };
 typedef struct { char *name, *description, *hint; int group; } ui_command;
 
 /* a sub-agent of the current turn, as EV_SUMMARY lists it (its row is the item seq) */
@@ -223,10 +223,10 @@ typedef struct {
     char *id, *name, *detail;
     bool available;
     char *brand;                  /* whose mark it shows: a profile its base's */
-    char *base, *home;            /* a profile's (research/ycode-多账号与多供应商设计.html 2): what it is of, its config folder */
+    char *base, *home;            /* a profile's (research/rcode-多账号与多供应商设计.html 2): what it is of, its config folder */
     char *missing;                /* a variable it uses that the login shell lacks (it is not available), NULL none */
     bool user;                    /* from agents.json: removable */
-    char *url, *wire, *models_url;   /* a provider's (research/ycode-多账号与多供应商设计.html 7): its API, how Codex speaks it */
+    char *url, *wire, *models_url;   /* a provider's (research/rcode-多账号与多供应商设计.html 7): its API, how Codex speaks it */
     char *provider;               /* whose API (a preset's name), NULL: guessed from url (providerview.c) */
     char *quota;                  /* batch 13: agents.json's "quota" (JSON text), NULL: asked by its URL */
     bool quota_cred_set;          /* it has another credential for its quota (the value stays in the core) */
@@ -486,7 +486,7 @@ int64_t model_root_by_path(const char *path);   /* 0: no project or thread is on
 ui_project *model_root_project(int64_t root);
 bool model_root_in_use(int64_t root);          /* a project's folder or a thread's (its terminals are kept for it) */
 const char *model_root_branch(int64_t root);
-/* a project's draft (research/ycode-root与会话草稿设计.html 2): a thread of the UI's own (id 0) whose
+/* a project's draft (research/rcode-root与会话草稿设计.html 2): a thread of the UI's own (id 0) whose
  * composer is written in until its first message makes it a real one; make: one when it has none */
 #define UI_DRAFTS 64   /* drafts kept; past them a new project's is not made */
 ui_thread *model_draft(int64_t project, bool make);

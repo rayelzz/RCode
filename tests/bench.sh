@@ -1,5 +1,5 @@
 #!/bin/bash
-# The performance budgets of the design (research/ycode-ade-设计.html, 15), measured
+# The performance budgets of the design (research/rcode-ade-设计.html, 15), measured
 # in a Release build driven like the self tests (src/ui/test/bench.c), with the window
 # hidden. Each line: ok or OVER, the measure, the budget. Exit 1 when one is over.
 #   tests/bench.sh            all of them
@@ -10,12 +10,12 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B="$ROOT/build-dev/bench"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/ycode-bench.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/rcode-bench.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-if [ -n "${YCODE_BENCH_BIN:-}" ]; then BIN=$YCODE_BENCH_BIN   # another build measured as it is (a Debug one: what a developer runs); not built here
+if [ -n "${RCODE_BENCH_BIN:-}" ]; then BIN=$RCODE_BENCH_BIN   # another build measured as it is (a Debug one: what a developer runs); not built here
 else
-    cmake -S "$ROOT" -B "$B" -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build "$B" -j8 --target ycode >/dev/null || { echo "build failed"; exit 1; }
-    BIN="$B/ycode"
+    cmake -S "$ROOT" -B "$B" -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build "$B" -j8 --target rcode >/dev/null || { echo "build failed"; exit 1; }
+    BIN="$B/rcode"
 fi
 WANT=("$@")
 [ ${#WANT[@]} -eq 0 ] && WANT=(start restore memory scroll type chat open size maxterm maxpanel)
@@ -29,7 +29,7 @@ mkdir -p "$WORK/proj/src" "$WORK/data" "$WORK/shots"
 printf '[{"id":"mock","name":"Mock agent","command":"python3","args":["-I","%s/tests/mock_acp.py"]}]' "$ROOT" > "$WORK/data/agents.json"
 
 run() {   # run VAR=value ...: the bench's line for it
-    env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 "$@" "$BIN" 2>&1 | grep "^bench: "
+    env RCODE_AGENT=mock RCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" RCODE_SHOT_DIR="$WORK/shots" RCODE_SELFTEST_REUSE=1 "$@" "$BIN" 2>&1 | grep "^bench: "
 }
 
 check() {   # check name value budget unit
@@ -58,19 +58,19 @@ for d in range(500):
 open(r + '/README.md', 'w').write('# big\n')" "$WORK/bigrepo"
     (cd "$WORK/bigrepo" && git init -q && git add . && git -c user.email=b@b -c user.name=b commit -qm big)
     cp "$WORK/data/agents.json" "$WORK/data-big/"
-    env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/bigrepo" RCODE_DATA_DIR="$WORK/data-big" YCODE_SHOT_DIR="$WORK/shots" "$BIN" >/dev/null 2>&1
+    env RCODE_AGENT=mock RCODE_SELFTEST="$WORK/bigrepo" RCODE_DATA_DIR="$WORK/data-big" RCODE_SHOT_DIR="$WORK/shots" "$BIN" >/dev/null 2>&1
 }
 
 # a first run: the thread, then five file tabs for the start to restore
-env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" "$BIN" >/dev/null 2>&1
-for i in 1 2 3 4 5; do run YCODE_SELFTEST_FILE=src/tab$i.c >/dev/null; done
+env RCODE_AGENT=mock RCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" RCODE_SHOT_DIR="$WORK/shots" "$BIN" >/dev/null 2>&1
+for i in 1 2 3 4 5; do run RCODE_SELFTEST_FILE=src/tab$i.c >/dev/null; done
 
 for w in "${WANT[@]}"; do
     case $w in
-    start)   # K11: ycode's own part (all but AppKit's window) has the budget, 40 ms; the whole is recorded. The median of three
+    start)   # K11: rcode's own part (all but AppKit's window) has the budget, 40 ms; the whole is recorded. The median of three
         own=() all=()
         for k in 1 2 3; do
-            o=$(run YCODE_BENCH=start)
+            o=$(run RCODE_BENCH=start)
             all+=("$(value_of start "$o")")
             own+=("$(awk -v t="$(value_of start "$o")" -v w="$(value_of start-window "$o")" 'BEGIN { printf "%d", t - w }')")
             last=$o
@@ -79,19 +79,19 @@ for w in "${WANT[@]}"; do
         printf "rec   start %s ms (the whole, median of three)\n" "$(printf '%s\n' "${all[@]}" | sort -n | sed -n 2p)"
         sed -n 's/^bench: start-\([a-z]*\) \([0-9]*\) ms/      \1 \2 ms/p' <<<"$last" ;;
     restore)   # a restart: what the restored window shows (tree, file, chat, git, agents) in after its first frame
-        out=$(run YCODE_BENCH=restore); check restore "$(value_of restore-late "$out")" 50 "ms after the first frame"
+        out=$(run RCODE_BENCH=restore); check restore "$(value_of restore-late "$out")" 50 "ms after the first frame"
         sed -n 's/^bench: restore-\([a-z-]*\) \([0-9]*\) ms (.*frame \([0-9]*\))/      \1 \2 ms, frame \3/p' <<<"$out" ;;
     maxterm|maxpanel)   # maximized and restored 16 times, a terminal with 40,000 lines in it: the time between frames
-        out=$(run YCODE_BENCH=$w YCODE_BENCH_TERM=1 YCODE_SELFTEST_TIMEOUT=120 YCODE_SELFTEST_FILE=src/sqlite3.c)
+        out=$(run RCODE_BENCH=$w RCODE_BENCH_TERM=1 RCODE_SELFTEST_TIMEOUT=120 RCODE_SELFTEST_FILE=src/sqlite3.c)
         check "$w" "$(value_of "$w-gap" "$out")" 20 "ms between frames, p95"; sed 's/^bench: /      /' <<<"$out" ;;
-    memory) out=$(run YCODE_BENCH=memory YCODE_SELFTEST_FILE=src/lines.txt); check memory "$(value_of memory "$out")" 150 MB; record memory-drawing "$(grep memory-drawing <<<"$out")" ;;
-    scroll) out=$(run YCODE_BENCH=scroll YCODE_SELFTEST_FILE=src/sqlite3.c); check scroll "$(value_of scroll "$out")" 2 "ms p95"; sed 's/^bench: /      /' <<<"$out" ;;
-    type)   out=$(run YCODE_BENCH=type YCODE_SELFTEST_FILE=src/sqlite3.c); check type "$(value_of type "$out")" 4 "ms p95"; sed 's/^bench: /      /' <<<"$out" ;;
-    typefind) out=$(run YCODE_BENCH=typefind YCODE_SELFTEST_FILE=src/sqlite3.c); check typefind "$(value_of typefind "$out")" 4 "ms p95 (the find bar open)"; sed 's/^bench: /      /' <<<"$out" ;;
+    memory) out=$(run RCODE_BENCH=memory RCODE_SELFTEST_FILE=src/lines.txt); check memory "$(value_of memory "$out")" 150 MB; record memory-drawing "$(grep memory-drawing <<<"$out")" ;;
+    scroll) out=$(run RCODE_BENCH=scroll RCODE_SELFTEST_FILE=src/sqlite3.c); check scroll "$(value_of scroll "$out")" 2 "ms p95"; sed 's/^bench: /      /' <<<"$out" ;;
+    type)   out=$(run RCODE_BENCH=type RCODE_SELFTEST_FILE=src/sqlite3.c); check type "$(value_of type "$out")" 4 "ms p95"; sed 's/^bench: /      /' <<<"$out" ;;
+    typefind) out=$(run RCODE_BENCH=typefind RCODE_SELFTEST_FILE=src/sqlite3.c); check typefind "$(value_of typefind "$out")" 4 "ms p95 (the find bar open)"; sed 's/^bench: /      /' <<<"$out" ;;
     chat)   # a thread of 10,000 items (design 15, step 5), in a copy of the data dir: opened, then scrolled
         rm -rf "$WORK/data-chat" && cp -R "$WORK/data" "$WORK/data-chat"
         python3 -I "$ROOT/tests/inflate_history.py" "$WORK/data-chat/state.sqlite" 1 10000
-        out=$(run RCODE_DATA_DIR="$WORK/data-chat" YCODE_SELFTEST_TIMEOUT=300 YCODE_BENCH=thread YCODE_SELFTEST_FILE=src/tab1.c)
+        out=$(run RCODE_DATA_DIR="$WORK/data-chat" RCODE_SELFTEST_TIMEOUT=300 RCODE_BENCH=thread RCODE_SELFTEST_FILE=src/tab1.c)
         check chat "$(value_of thread-scroll "$out")" 4 "ms p95"
         check chat-open "$(value_of thread-open "$out")" 50 ms
         sed 's/^bench: /      /' <<<"$out" ;;
@@ -101,7 +101,7 @@ import sys
 line = 'x' * 79 + '\n'
 with open(sys.argv[1], 'w') as f:
     for _ in range(1 << 10): f.write(line * (1 << 14))" "$WORK/proj/huge.log"
-        out=$(run YCODE_BENCH=open YCODE_SELFTEST_FILE=huge.log); check open "$(value_of open "$out")" 300 ms
+        out=$(run RCODE_BENCH=open RCODE_SELFTEST_FILE=huge.log); check open "$(value_of open "$out")" 300 ms
         rm -f "$WORK/proj/huge.log" ;;
     size)
         "$ROOT/tools/package-macos.sh" >/dev/null 2>&1 || true
@@ -112,26 +112,26 @@ with open(sys.argv[1], 'w') as f:
     tree)   # 300 folders of 10 files, every one open: 3,300 rows
         mkdir -p "$WORK/proj/big"
         for d in $(seq 0 299); do mkdir -p "$WORK/proj/big/d$d"; for f in $(seq 0 9); do : > "$WORK/proj/big/d$d/f$f.c"; done; done
-        out=$(run YCODE_BENCH=tree YCODE_BENCH_DIRS=300 YCODE_SELFTEST_FILE=README.md)
+        out=$(run RCODE_BENCH=tree RCODE_BENCH_DIRS=300 RCODE_SELFTEST_FILE=README.md)
         record tree "$out"; rm -rf "$WORK/proj/big" ;;
     mention|quickopen|checkpoint|wtcreate)   # the 50,000 file repository
         bigrepo
-        out=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/bigrepo" RCODE_DATA_DIR="$WORK/data-big" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
-              YCODE_WORKTREES_DIR="$WORK/worktrees" YCODE_SELFTEST_TIMEOUT=300 YCODE_BENCH=$w YCODE_SELFTEST_FILE=README.md "$BIN" 2>&1 | grep "^bench: ")
+        out=$(env RCODE_AGENT=mock RCODE_SELFTEST="$WORK/bigrepo" RCODE_DATA_DIR="$WORK/data-big" RCODE_SHOT_DIR="$WORK/shots" RCODE_SELFTEST_REUSE=1 \
+              RCODE_WORKTREES_DIR="$WORK/worktrees" RCODE_SELFTEST_TIMEOUT=300 RCODE_BENCH=$w RCODE_SELFTEST_FILE=README.md "$BIN" 2>&1 | grep "^bench: ")
         record "$w" "$out" ;;
     busy)   # frames while 0, 2, 4 agents stream (a chunk every 30 ms each), the files view's folder opened and closed (recorded)
         for n in 0 2 4; do
             rm -rf "$WORK/data-busy" && cp -R "$WORK/data" "$WORK/data-busy"
-            out=$(run RCODE_DATA_DIR="$WORK/data-busy" YCODE_SELFTEST_TIMEOUT=120 YCODE_BENCH=busy YCODE_BENCH_AGENTS=$n YCODE_SELFTEST_FILE=src/tab1.c)
+            out=$(run RCODE_DATA_DIR="$WORK/data-busy" RCODE_SELFTEST_TIMEOUT=120 RCODE_BENCH=busy RCODE_BENCH_AGENTS=$n RCODE_SELFTEST_FILE=src/tab1.c)
             record "busy-$n" "$(sed "s/^bench: busy/bench: busy$n/" <<<"$out")"
         done ;;
     contention)   # V3: data asked for afresh, quiet then while an agent works turn after turn in the 50,000 file repository, with
-        # a thread of 3,000 items for its pages (recorded; docs/design/performance/resource-layer.md). YCODE_TRACE_RES=1 for the slow ones
+        # a thread of 3,000 items for its pages (recorded; docs/design/performance/resource-layer.md). RCODE_TRACE_RES=1 for the slow ones
         bigrepo
         rm -rf "$WORK/data-cont" && cp -R "$WORK/data-big" "$WORK/data-cont"
         python3 -I "$ROOT/tests/inflate_history.py" "$WORK/data-cont/state.sqlite" 1 3000
-        out=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/bigrepo" RCODE_DATA_DIR="$WORK/data-cont" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
-              YCODE_SELFTEST_TIMEOUT=600 YCODE_BENCH=contention YCODE_SELFTEST_FILE=README.md "$BIN" 2>&1 | grep "^bench: \|^ycode trace: ")
+        out=$(env RCODE_AGENT=mock RCODE_SELFTEST="$WORK/bigrepo" RCODE_DATA_DIR="$WORK/data-cont" RCODE_SHOT_DIR="$WORK/shots" RCODE_SELFTEST_REUSE=1 \
+              RCODE_SELFTEST_TIMEOUT=600 RCODE_BENCH=contention RCODE_SELFTEST_FILE=README.md "$BIN" 2>&1 | grep "^bench: \|^rcode trace: ")
         rm -f "$WORK"/bigrepo/bench-load-*.txt
         record contention "$out" ;;
     difftab)   # one file of 480 KB (under the core's 512 KB a side), a line in ten changed
@@ -141,16 +141,16 @@ with open(sys.argv[1], 'w') as f:
 import sys
 p = sys.argv[1]; lines = open(p).read().split('\n')
 open(p, 'w').write('\n'.join(l + ' changed' if i % 10 == 0 else l for i, l in enumerate(lines)))" "$WORK/proj/diffbig.c"
-        out=$(run YCODE_BENCH=difftab YCODE_SELFTEST_FILE=diffbig.c)
+        out=$(run RCODE_BENCH=difftab RCODE_SELFTEST_FILE=diffbig.c)
         record difftab "$out"; git -C "$WORK/proj" checkout -q -- diffbig.c ;;
     gitlist)   # 300 untracked files
         mkdir -p "$WORK/proj/untracked"; for i in $(seq 0 299); do echo "$i" > "$WORK/proj/untracked/u$i.txt"; done
-        out=$(run YCODE_BENCH=gitlist YCODE_SELFTEST_FILE=README.md)
+        out=$(run RCODE_BENCH=gitlist RCODE_SELFTEST_FILE=README.md)
         record gitlist "$out"; rm -rf "$WORK/proj/untracked" ;;
     threads)   # 500 threads of 10 items, all found by the search
         rm -rf "$WORK/data-threads" && cp -R "$WORK/data" "$WORK/data-threads"
         python3 -I "$ROOT/tests/inflate_history.py" "$WORK/data-threads/state.sqlite" 500 10
-        out=$(run RCODE_DATA_DIR="$WORK/data-threads" YCODE_BENCH=threads YCODE_SELFTEST_FILE=README.md)
+        out=$(run RCODE_DATA_DIR="$WORK/data-threads" RCODE_BENCH=threads RCODE_SELFTEST_FILE=README.md)
         record threads "$out" ;;
     mdpreview)   # 300 KB of Markdown in preview, scrolled
         python3 -I -c "
@@ -159,11 +159,11 @@ out = []
 for i in range(1500):
     out.append('## Section %d\n\nSome text of section %d with **bold**, %scode%s and a [link](https://example.com).\n\n- one\n- two\n\n' % (i, i, chr(96), chr(96)))
 open(sys.argv[1], 'w').write(''.join(out))" "$WORK/proj/doc.md"
-        out=$(run YCODE_BENCH=mdpreview YCODE_SELFTEST_FILE=doc.md)
+        out=$(run RCODE_BENCH=mdpreview RCODE_SELFTEST_FILE=doc.md)
         record mdpreview "$out"; rm -f "$WORK/proj/doc.md" ;;
     type-src)   # a 1.5 MB source file (sqlite3.c's first part): folding blocks still worked out
         head -c 1500000 "$ROOT/third_party/sqlite/sqlite3.c" > "$WORK/proj/src/big.c"
-        out=$(run YCODE_BENCH=type YCODE_SELFTEST_FILE=src/big.c)
+        out=$(run RCODE_BENCH=type RCODE_SELFTEST_FILE=src/big.c)
         record type-src "$out"; rm -f "$WORK/proj/src/big.c" ;;
     *) echo "unknown: $w"; over=1 ;;
     esac

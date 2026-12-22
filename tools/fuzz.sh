@@ -17,7 +17,7 @@ if [ -z "$CC" ]; then
     for c in /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang clang; do command -v "$c" >/dev/null && { CC=$c; break; }; done
 fi
 BUILD=$ROOT/build-dev/fuzz
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER="$CC" -DYCODE_FUZZ=ON >/dev/null
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER="$CC" -DRCODE_FUZZ=ON >/dev/null
 cmake --build "$BUILD" -j8 --target "${TARGETS[@]}" >/dev/null
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}   # leak checking on macOS is unreliable; Linux CI can turn it on
 for t in "${TARGETS[@]}"; do

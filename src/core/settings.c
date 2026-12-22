@@ -41,7 +41,11 @@ void yc_settings_load(void) {
         yyjson_doc_free(d);
         free(text);
     }
-    root();
+    /* 读取旧偏好时保留关闭状态。等用户保存设置时才写入新键。 */
+    yyjson_mut_val *prefs = root();
+    yyjson_mut_val *old = yyjson_mut_obj_remove_key(prefs, "agents.ycodeTools");
+    if (old && !yyjson_mut_obj_get(prefs, "agents.rcodeTools"))
+        yyjson_mut_obj_add_val(doc, prefs, "agents.rcodeTools", old);
     apply_core_settings();
 }
 
@@ -61,14 +65,15 @@ void yc_settings_emit(void) {
 void yc_settings_set(const char *key, const char *value, int seq) {
     yyjson_mut_val *r = root();
     if (!key || !*key || strlen(key) > 128) return;
+    if (!strcmp(key, "agents.ycodeTools")) key = "agents.rcodeTools";
     if (!value) yyjson_mut_obj_remove_key(r, key);
     else {
-        if (strlen(value) > YC_SETTING_MAX) { fprintf(stderr, "ycode: setting %s: value too long\n", key); return; }
+        if (strlen(value) > YC_SETTING_MAX) { fprintf(stderr, "rcode: setting %s: value too long\n", key); return; }
         yyjson_doc *d = yyjson_read(value, strlen(value), 0);
-        if (!d) { fprintf(stderr, "ycode: setting %s: not JSON\n", key); return; }
+        if (!d) { fprintf(stderr, "rcode: setting %s: not JSON\n", key); return; }
         bool known = yyjson_mut_obj_get(r, key) != NULL;
         if (!known && yyjson_mut_obj_size(r) >= YC_SETTINGS_KEYS) {
-            fprintf(stderr, "ycode: setting %s: too many settings\n", key);
+            fprintf(stderr, "rcode: setting %s: too many settings\n", key);
             yyjson_doc_free(d);
             return;
         }

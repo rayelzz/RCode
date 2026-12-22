@@ -1,9 +1,9 @@
-/* A plugin with a program of its own, used as a person would (YCODE_SELFTEST_PLUGINAPP): tests/plugins/todo in
- * $YCODE_TEST_PLUGIN, its core another process, the tray's menu in $YCODE_TRAY_TEST. Added and agreed to; its panel typed
+/* A plugin with a program of its own, used as a person would (RCODE_SELFTEST_PLUGINAPP): tests/plugins/todo in
+ * $RCODE_TEST_PLUGIN, its core another process, the tray's menu in $RCODE_TRAY_TEST. Added and agreed to; its panel typed
  * and clicked in; its commands from the menus, a selection, the composer, the tray; a model asked by mock Claude; its
  * settings; ended badly and started again, then not any more until it is asked for; its log; the interface's language
  * changed; taken off with what it keeps left there, put back, taken off with that too. Shots program-*
- * =look (by hand): any plugin's folder put in $YCODE_TEST_PLUGIN, agreed to, each of its panels opened: shots look-<panel> */
+ * =look (by hand): any plugin's folder put in $RCODE_TEST_PLUGIN, agreed to, each of its panels opened: shots look-<panel> */
 #include "ui/test/selftest.h"
 #include "ui/ui_internal.h"
 #include "ui/settings.h"
@@ -106,11 +106,11 @@ int ui_test_plugin_program(cui_ctx *ui) {
     static int asked, there, added, picked, many, checked, cleared, drafted, model, refused, opened, told, set, named, crashed, stopped, restarted, chinese, tray, kept, back, gone;
     static int left;
     char id[600], rights[900];
-    const char *dir = getenv("YCODE_TEST_PLUGIN"), *menu = getenv("YCODE_TRAY_TEST");
+    const char *dir = getenv("RCODE_TEST_PLUGIN"), *menu = getenv("RCODE_TRAY_TEST");
     if (M.toast_text) yc_snprintf(toast, sizeof toast, "%s", M.toast_text);   /* (there for one frame) */
     cui_request_redraw(ui);
     if (yc_now() < due) return 0;
-    if (!strcmp(getenv("YCODE_SELFTEST_PLUGINAPP"), "look")) return look(dir);
+    if (!strcmp(getenv("RCODE_SELFTEST_PLUGINAPP"), "look")) return look(dir);
 #define WAIT(cond, secs, what) do { if (!(cond)) { if (late(secs)) return give_up(what); return 0; } } while (0)
 #define SHOT(name, to) do { if (!late(0.9)) return 0; selftest_shot(name); go(to, 0.25); return 0; } while (0)
 #define CLICK(act, nth) do { int r_ = click(ui, act, nth); if (r_ < 0) return give_up(act); if (r_) return 0; } while (0)

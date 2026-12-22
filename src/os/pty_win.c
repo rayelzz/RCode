@@ -155,7 +155,7 @@ static void finish(yc_pty *p) {
         CloseHandle(p->writer);
     }
     p->stuck = reader_on || writer_on;
-    if (p->stuck) fprintf(stderr, "ycode: a terminal's %s thread did not end; its state is kept\n", reader_on ? "reader" : "writer");
+    if (p->stuck) fprintf(stderr, "rcode: a terminal's %s thread did not end; its state is kept\n", reader_on ? "reader" : "writer");
     if (!writer_on) {
         for (chunk *c = p->in_head, *n; c; c = n) { n = c->next; free(c); }
         p->in_head = p->in_tail = NULL;
@@ -265,7 +265,7 @@ yc_pty *yc_pty_open(uv_loop_t *loop, const char *cwd, char **env, char **extra_e
     if (command && is_cmd) { argv[1] = "/d"; argv[2] = "/c"; argv[3] = (char *)command; }   /* a run configuration's command line */
     else if (command) { argv[1] = "-NoLogo"; argv[2] = "-Command"; argv[3] = (char *)command; }
     wchar_t *cmd = yc_command_line(argv), *wcwd = yc_wide(cwd);
-    char *extra[40] = { "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=ycode", NULL };
+    char *extra[40] = { "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=rcode", NULL };
     for (int i = 0, k = 3; extra_env && extra_env[i] && k < 39; i++) extra[k++] = extra_env[i];
     wchar_t *wenv = yc_env_block(extra);
     (void)env;

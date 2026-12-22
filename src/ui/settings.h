@@ -32,8 +32,8 @@ enum {
     PREF_NOTIFY,            /* chat.notifications: a system notification when an agent ends (F11: the others below) */
     PREF_NOTIFY_FAILED,     /* chat.notifyFailed: when its turn fails */
     PREF_NOTIFY_WAITING,    /* chat.notifyWaiting: when it waits for your answer */
-    PREF_AGENT_TOOLS,       /* agents.ycodeTools: the agents ycode runs get its MCP tools (list, read, start, wait threads) */
-    PREF_NAMED_NO_ASK,      /* agents.namedNoAsk: a named role's start answered by ycode (J11; the core reads it) */
+    PREF_AGENT_TOOLS,       /* agents.rcodeTools: the agents rcode runs get its MCP tools (list, read, start, wait threads) */
+    PREF_NAMED_NO_ASK,      /* agents.namedNoAsk: a named role's start answered by rcode (J11; the core reads it) */
     PREF_HTML_WIDTH,       /* 当前聊天、加宽或铺满 */
     PREF_TOOL_DENSITY,      /* chat.toolCalls: all, failed (finished ones that worked hidden), none (only what runs; thoughts too) */
     PREF_BG_TOLD,           /* app.backgroundTold: the note that the core works on with the windows closed was shown (not in the window) */

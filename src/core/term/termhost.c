@@ -43,7 +43,7 @@ typedef struct {
 #define TERM_HOSTS 64
 static term_host HOSTS[TERM_HOSTS];
 
-/* What a PTY's callbacks get (research/ycode-core拆分设计.html 7). sent: the offset of the shell's output so far.
+/* What a PTY's callbacks get (research/rcode-core拆分设计.html 7). sent: the offset of the shell's output so far.
  * The clients attached (a bit each) get it as it comes, each with its own gen (its CMD_TERM_OPEN's, echoed) and
  * credit (CLAUDE.md: 背压): acked what it took (CMD_TERM_ACK); when every one attached is YC_TERM_CREDIT behind
  * the shell is not read until one is half that behind, so a program printing fast blocks in the kernel instead of
@@ -430,7 +430,7 @@ void yc_term_folder_made(int64_t root, bool ok) {
 }
 
 /* ---- run configurations ----
- * The list is a resource (RK_RUNCONFIGS, core/res.h); editing them writes .ycode/run.json when there
+ * The list is a resource (RK_RUNCONFIGS, core/res.h); editing them writes .rcode/run.json when there
  * is none (on the pool, kept), then the list is computed again and the UI opens the file. */
 
 char *yc_res_runconfigs(const char *root, yc_rkey key, const char *extra, size_t *n, char **err) {
@@ -447,18 +447,26 @@ char *yc_res_runconfigs(const char *root, yc_rkey key, const char *extra, size_t
 
 typedef struct { int64_t thread; char *root; } edit_job;
 
-static void edit_work(void *u) {   /* .ycode/run.json: written from the template when there is none */
+static void edit_work(void *u) {   /* .rcode/run.json: written from the template when there is none */
     edit_job *j = u;
-    char *path = yc_printf("%s/.ycode/run.json", j->root);
+    char *path = yc_printf("%s/.rcode/run.json", j->root);
     FILE *f = fopen(path, "rb");
     if (f) fclose(f);
     else {
-        char *dir = yc_printf("%s/.ycode", j->root);
+        char *dir = yc_printf("%s/.rcode", j->root);
         yc_mkdirs(dir);
         free(dir);
-        char *text = yc_run_template(j->root);
-        f = fopen(path, "wb");
-        if (f) { fwrite(text, 1, strlen(text), f); fclose(f); }
+        /* 第一次编辑时沿用旧项目的完整配置，保留旧文件供旧版本读取。 */
+        char *old = yc_printf("%s/" YC_RUN_LEGACY_PATH, j->root);
+        size_t n = 0;
+        char *text = yc_read_file(old, 1u << 20, &n);
+        if (!text && !yc_file_exists(old)) {
+            text = yc_run_template(j->root);
+            n = strlen(text);
+        }
+        free(old);
+        f = text ? fopen(path, "wbx") : NULL;
+        if (f) { fwrite(text, 1, n, f); fclose(f); }
         free(text);
     }
     free(path);
@@ -597,7 +605,7 @@ int yc_term_hosts(void) {   /* roots with shells now (the self test, the fuzz ta
 }
 
 /* a program running in a terminal, in front of its shell (a build, a dev server): the core stays for it when the windows
- * go (research/ycode-core拆分设计.html 8.2). A run configuration's terminal counts while it runs; a plain shell idle at its
+ * go (research/rcode-core拆分设计.html 8.2). A run configuration's terminal counts while it runs; a plain shell idle at its
  * prompt does not. */
 bool yc_term_busy(void) {
     for (int i = 0; i < TERM_HOSTS; i++)

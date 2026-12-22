@@ -1,5 +1,5 @@
 /* System notifications on macOS (os/notify.h): UNUserNotificationCenter. It needs an app bundle (a bare
- * executable, as `build/ycode` runs, has no bundle identifier and the center throws), so without one
+ * executable, as `build/rcode` runs, has no bundle identifier and the center throws), so without one
  * there are none. The person's answers come on the center's own queue: kept under a lock, the UI woken. */
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>

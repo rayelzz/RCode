@@ -2,7 +2,7 @@
  * large file), put away (parked) and taken back, closed, backed up while they have unsaved edits. Split from editor.c (S1). */
 #include "ui/editor/editor_internal.h"
 
-/* the bookmarks of files closed, back when they open again (while ycode runs) */
+/* the bookmarks of files closed, back when they open again (while rcode runs) */
 static struct { int64_t root; char *path; yc_bookmarks *bm; } kept_marks[KEPT_MARKS];
 static int nkept_marks;
 

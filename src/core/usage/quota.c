@@ -242,7 +242,7 @@ static bool try_volc(fetch_job *j) {
         if (!auth) { set_err(j, "need_cred", yc_strdup("AK / SK")); return false; }
         char *ha = yc_printf("Authorization: %s", auth), *hdate = yc_printf("X-Date: %s", when), *hsha = yc_printf("X-Content-Sha256: %s", body_hex);
         const char *headers[] = { ha, hdate, hsha, "Content-Type: application/json", NULL };
-        const char *test = getenv("YCODE_TEST_VOLC_URL");   /* (the tests: the mock API, signed the same) */
+        const char *test = getenv("RCODE_TEST_VOLC_URL");   /* (the tests: the mock API, signed the same) */
         char *url = test && *test ? yc_printf("%s/?%s", test, query) : yc_printf("https://" VOLC_HOST "/?%s", query), *raw = NULL, *err = NULL;
         size_t n = 0;
         int code = yc_curl_req(j->cfg, url, NULL, "POST", headers, body, &raw, &n, &err);

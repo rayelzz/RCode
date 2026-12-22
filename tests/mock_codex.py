@@ -20,13 +20,13 @@ LIMITED = []
 STOPPED = set()   # turns asked to stop (turn/interrupt): a steady one ends "interrupted", saying nothing
 MAIN = "th-main-" + uuid.uuid4().hex[:6]
 import os
-HANDOFF = os.getenv("YCODE_TEST_HANDOFF")
-if os.environ.get("RCODE_DATA_DIR") and os.environ.get("YCODE_PROBE_RUN"):   # the catalog's probe (catalog.c): counted apart
+HANDOFF = os.getenv("RCODE_TEST_HANDOFF")
+if os.environ.get("RCODE_DATA_DIR") and os.environ.get("RCODE_PROBE_RUN"):   # the catalog's probe (catalog.c): counted apart
     with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-codex-probes"), "a") as f: f.write("probe\n")
 elif os.environ.get("RCODE_DATA_DIR"):   # each start: a provider's options and whether its key came (compared, never written)
     with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-codex-starts"), "a") as f:
         f.write(" ".join(a for a in sys.argv[1:] if a.startswith("model_provider")) + " key=" +
-                ("1" if os.environ.get("YCODE_PROVIDER_KEY") and os.environ.get("YCODE_PROVIDER_KEY") == os.environ.get("YCODE_TEST_KEY") else "0") + "\n")
+                ("1" if os.environ.get("RCODE_PROVIDER_KEY") and os.environ.get("RCODE_PROVIDER_KEY") == os.environ.get("RCODE_TEST_KEY") else "0") + "\n")
 MODELS = [
     {"id": "mock-codex", "model": "mock-codex", "displayName": "Mock Codex", "isDefault": True,
      "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}], "defaultReasoningEffort": "low"},
@@ -315,7 +315,7 @@ for line in sys.stdin:
             home = os.environ.get("CODEX_HOME") or os.environ.get("RCODE_DATA_DIR") or "."
             if p.get("type") == "chatgpt" and os.path.exists(os.path.join(home, "manual")):
                 # as codex does it: a local server the sign-in page redirects to (/auth/callback?code=...); here only
-                # the address pasted into ycode reaches it, and "good" is the code that signs in
+                # the address pasted into rcode reaches it, and "good" is the code that signs in
                 import http.server
                 class CB(http.server.BaseHTTPRequestHandler):
                     def do_GET(self):
@@ -356,7 +356,7 @@ for line in sys.stdin:
         time.sleep(1.5)
         note("mcpServer/oauthLogin/completed", {"name": name, "success": True, "loginId": "l1"})
     elif method == "account/rateLimits/read":   # F11: the whole snapshot, asked when the thread opens
-        if os.environ.get("YCODE_QUOTA_RUN") == "1" and os.environ.get("MOCK_CLI_QUOTA") != "1":   # batch 13: ycode's own question,
+        if os.environ.get("RCODE_QUOTA_RUN") == "1" and os.environ.get("MOCK_CLI_QUOTA") != "1":   # batch 13: rcode's own question,
             send({"id": rid, "error": {"code": -32600, "message": "chatgpt authentication required to read rate limits"}})   # outside the quota test
         else:
             rl = snapshot(12)
@@ -397,7 +397,7 @@ for line in sys.stdin:
     elif method == "turn/interrupt":
         STOPPED.add(msg.get("params", {}).get("turnId"))
         send({"id": rid, "result": {}})
-    elif method == "thread/name/set":   # ycode's rename: kept, said back; what came written down for the test
+    elif method == "thread/name/set":   # rcode's rename: kept, said back; what came written down for the test
         if os.environ.get("RCODE_DATA_DIR"):
             with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-codex-renames"), "a", encoding="utf-8") as f: f.write((msg.get("params") or {}).get("name", "") + "\n")
         send({"id": rid, "result": {}})

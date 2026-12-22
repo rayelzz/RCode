@@ -62,7 +62,7 @@ typedef struct {
     const char *icon;             /* D6: the person's icon (a file in icons/), "-" its initials, NULL found in the folder */
 } yc_project_row;
 
-/* a worktree ycode registered (schema 11; docs/design/worktree/model-create.md). state: YC_WT_* (proto/msg.h) */
+/* a worktree rcode registered (schema 11; docs/design/worktree/model-create.md). state: YC_WT_* (proto/msg.h) */
 typedef struct {
     int64_t id, project;
     char *path, *branch, *base_ref, *base_oid;
@@ -214,6 +214,7 @@ char *yc_store_read_item_text(int64_t thread, int seq, int *kind);   /* NULL: no
 int yc_store_read_translation(int64_t thread, int seq, const char *lang, uint64_t hash, char **text, bool *cut, char **agent, char **model);
 bool yc_store_list_translations(int64_t thread, const char *lang, int max, yc_buf *out);   /* "seq\n" each, the newest first */
 void yc_store_put_checkpoint(int64_t thread, int turn, const char *ref);
+bool yc_store_legacy_checkpoint(int64_t thread, int turn);
 void yc_store_delete_checkpoints_after(int64_t thread, int turn);
 /* The UI's own state (tabs, sidebar), a JSON text per key; get returns NULL or a malloc'd copy. */
 char *yc_store_get_ui(const char *key);

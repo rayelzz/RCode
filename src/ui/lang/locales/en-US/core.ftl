@@ -324,7 +324,7 @@ core-wt-bare = A bare repository
 core-wt-linked = Itself a worktree: use the main folder
 core-wt-not-repo = Not a git repository
 core-wt-no-commit = No commit yet to start from
-# J50: a turn cut off when ycode quit, found at start
+# J50: a turn cut off when rcode quit, found at start
 core-turn-interrupted = This turn was cut off when RCode quit.
 core-turn-interrupted-tool = This turn was cut off when RCode quit, while running { $a }.
 core-turn-interrupted-ask = This turn was cut off when RCode quit, while waiting for your approval: { $a } (it has expired).

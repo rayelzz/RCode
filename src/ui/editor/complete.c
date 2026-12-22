@@ -103,7 +103,7 @@ const char *ed_words_best(const ed_words *w, const char *prefix, size_t pn) {
 /* the ghost for this frame: D.ghost ("" none) */
 void ed_complete_frame(void) {
     D.ghost[0] = 0;
-    bool focused = D.focused || getenv("YCODE_SELFTEST_FOCUS");   /* (a hidden test window's editor has no keyboard) */
+    bool focused = D.focused || getenv("RCODE_SELFTEST_FOCUS");   /* (a hidden test window's editor has no keyboard) */
     if (!ui_pref(PREF_WORD_COMPLETE) || !D.text || !focused || D.read_only || D.nex || D.caret != D.anchor || !D.words.n) return;
     if (D.ghost_off == D.caret + 1 || ed_suggest_shown()) return;   /* Esc put it away here; the completion list is up */
     size_t line = yc_text_line_of(D.text, D.caret), le = yc_text_line_end(D.text, line);

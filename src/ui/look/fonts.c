@@ -2,8 +2,8 @@
  *
  * At start, a Chinese font becomes the fallback of every text role: the
  * regular face backs Body and Mono, the medium face (or the regular one when
- * there is none) backs Medium and Display. YCODE_CJK_FONT=<file> (and
- * YCODE_CJK_FACE=<PostScript name or index>) picks it instead.
+ * there is none) backs Medium and Display. RCODE_CJK_FONT=<file> (and
+ * RCODE_CJK_FACE=<PostScript name or index>) picks it instead.
  *
  * Every other script works the way mature toolkits do it, per character:
  * CUI reports each character no loaded font has (cui_missing_glyphs), and
@@ -122,10 +122,10 @@ static cui_font load_first(cui_ctx *ui, const yc_sysfont *c, int n, char *name, 
 }
 
 static int candidates(int medium, yc_sysfont *out) {
-    const char *file = getenv("YCODE_CJK_FONT");
+    const char *file = getenv("RCODE_CJK_FONT");
     if (!file || !*file) return yc_sysfont_chinese(medium, out, YC_SYSFONT_MAX);
     if (medium) return 0;   /* the chosen font serves both weights */
-    const char *face = getenv("YCODE_CJK_FACE");
+    const char *face = getenv("RCODE_CJK_FACE");
     char *end = NULL;
     long index = face && *face ? strtol(face, &end, 10) : 0;
     bool numeric = !face || !*face || (end && !*end);
@@ -137,9 +137,9 @@ static int candidates(int medium, yc_sysfont *out) {
 
 /* The system's interface and code fonts take CUI's roles, as in Winc: SF Pro
  * and SF Mono on macOS (one weight, 400, for every role: stb_truetype draws
- * a variable font's default instance). YCODE_SYSTEM_FONTS=0 keeps CUI's own. */
+ * a variable font's default instance). RCODE_SYSTEM_FONTS=0 keeps CUI's own. */
 static void interface_fonts(cui_ctx *ui) {
-    const char *env = getenv("YCODE_SYSTEM_FONTS");
+    const char *env = getenv("RCODE_SYSTEM_FONTS");
     if (env && !strcmp(env, "0")) return;
     for (int mono = 0; mono < 2; mono++) {
         yc_sysfont c[YC_SYSFONT_MAX];
@@ -177,7 +177,7 @@ void ui_fonts_install(cui_ctx *ui) {
     interface_fonts(ui);
     yc_sysfont c[YC_SYSFONT_MAX];
     cui_font regular = load_first(ui, c, candidates(0, c), F.name[0], sizeof F.name[0]);
-    if (regular < 0) { fprintf(stderr, "ycode: no Chinese font found; Chinese text will not show\n"); return; }
+    if (regular < 0) { fprintf(stderr, "rcode: no Chinese font found; Chinese text will not show\n"); return; }
     cui_font medium = load_first(ui, c, candidates(1, c), F.name[1], sizeof F.name[1]);
     if (medium < 0) { medium = regular; yc_snprintf(F.name[1], sizeof F.name[1], "%s", F.name[0]); }
     F.cjk = regular;

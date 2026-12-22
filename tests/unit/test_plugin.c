@@ -90,6 +90,7 @@ static void test_rights(void) {
     /* an address whose host is not what it looks like, one in the clear, RCode's own service's name */
     CHECK(!holds("{\"mcpServers\":[{\"name\":\"n\",\"url\":\"http://example.com/\"}]}") && !holds("{\"mcpServers\":[{\"name\":\"n\",\"url\":\"http://127.0.0.1.evil.com/\"}]}"));
     CHECK(!holds("{\"mcpServers\":[{\"name\":\"n\",\"url\":\"http://localhost:80@evil.com/\"}]}") && !holds("{\"mcpServers\":[{\"name\":\"n\",\"url\":\"https://good.com\\\\@evil.com/\"}]}"));
+    CHECK(!holds("{\"mcpServers\":[{\"name\":\"rcode_threads\",\"command\":\"x\"}]}"));
     CHECK(!holds("{\"mcpServers\":[{\"name\":\"rcode\",\"command\":\"x\"}]}") && !holds("{\"mcpServers\":[{\"name\":\"n\",\"command\":\"x\"},{\"name\":\"n\",\"command\":\"y\"}]}"));
 
     CHECK(!yc_plug_rights_grew("", "") && !yc_plug_rights_grew(NULL, "") && yc_plug_rights_grew("", "skill\ta\n") && yc_plug_rights_grew(NULL, "skill\ta\n"));
@@ -152,7 +153,7 @@ static void test_langpack(void) {
 
 static void test_toolbox(void) {   /* packaging/plugins/toolbox (macOS's, a plugin of its own) reads as one; packaging/windows/toolbox.json (built in there) names what the interface has */
     size_t n = 0;
-    char *text = yc_read_file(YCODE_SOURCE_DIR "/packaging/plugins/toolbox/rcode-plugin.json", 1 << 20, &n);
+    char *text = yc_read_file(RCODE_SOURCE_DIR "/packaging/plugins/toolbox/rcode-plugin.json", 1 << 20, &n);
     yc_plug p;
     const char *why = NULL;
     char at[80];
@@ -162,7 +163,7 @@ static void test_toolbox(void) {   /* packaging/plugins/toolbox (macOS's, a plug
     if (text) yc_plug_free(&p);
     free(text);
     size_t names = 0;
-    text = yc_read_file(YCODE_SOURCE_DIR "/packaging/windows/toolbox.json", 1 << 20, &n);
+    text = yc_read_file(RCODE_SOURCE_DIR "/packaging/windows/toolbox.json", 1 << 20, &n);
     for (const char *s = text; s && (s = strstr(s, "itle\": \"")) != NULL; s += 8) {
         char id[96];
         yc_snprintf(id, sizeof id, "%.*s", (int)strcspn(s + 8, "\""), s + 8);

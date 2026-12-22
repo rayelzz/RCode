@@ -378,7 +378,7 @@ typedef struct cui_scroll_state {
 } cui_scroll_state;
 #define CUI_HOLD_SECONDS 3.0    /* how long cui_scroll_hold keeps room for content that got shorter: a reply's
                                  * rows refold and its markdown re-wraps within it (0.3 s and 1 s were too short for a
-                                 * real agent's pace: the followed view went down in ycode's SCROLLHOLD test) */
+                                 * real agent's pace: the followed view went down in RCode's SCROLLHOLD test) */
 
 int cui__node_new(cui_ctx *ui, cui_id id);
 /* Code, numbers, times and key combinations read left to right even in a right-to-left

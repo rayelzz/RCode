@@ -198,7 +198,7 @@ const char *yc_role_agent(const char *role_id) {
     return r && r->agent && *r->agent ? r->agent : NULL;
 }
 
-/* ACP: the background as the first message's opening ("[ycode role]" ... ), NULL none */
+/* ACP: the background as the first message's opening ("[rcode role]" ... ), NULL none */
 char *yc_role_preamble(const yc_thread *t, const char *prompt) {
     const yc_role *r = yc_role_of_thread(t);
     const char *skills = yc_skills_role_list(t);   /* J33: its own skills, which this agent cannot be given otherwise */
@@ -209,7 +209,7 @@ char *yc_role_preamble(const yc_thread *t, const char *prompt) {
     if (!r || (!bg && !skills)) return NULL;
     char *all = plugins ? yc_printf("%s%s", skills ? skills : "", plugins) : NULL;
     if (all) skills = all;
-    char *out = yc_printf("[ycode role: %s]\n%s%s%s%s[/ycode role]\n\n%s", r->name, bg ? r->background : "", bg ? "\n" : "",
+    char *out = yc_printf("[rcode role: %s]\n%s%s%s%s[/rcode role]\n\n%s", r->name, bg ? r->background : "", bg ? "\n" : "",
                      skills ? "Skills of yours (read a skill's file before you use it):\n" : "", skills ? skills : "", prompt ? prompt : "");
     free(all);
     return out;
@@ -420,7 +420,7 @@ char *yc_roles_roster_ex(int max, bool choices) {
 /* J10: appended to the message the main agent gets when the person named roles */
 char *yc_role_named_note(const char *const *ids, int n) {
     yc_buf b = { 0 };
-    yc_buf_puts(&b, "\n\n[ycode: the person named ");
+    yc_buf_puts(&b, "\n\n[rcode: the person named ");
     for (int i = 0; i < n; i++) {
         const yc_role *r = yc_role_find(ids[i]);
         const yc_agent *a = r ? yc_agent_find(r->agent) : yc_agent_find(ids[i]);

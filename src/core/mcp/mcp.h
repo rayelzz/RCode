@@ -1,4 +1,4 @@
-/* ycode's MCP service for the agents it runs (mcp.c): start once the loop runs, stop at quit. The drivers
+/* rcode's MCP service for the agents it runs (mcp.c): start once the loop runs, stop at quit. The drivers
  * pass yc_mcp_claude_config / the port and token to the agents they start.
  * 关闭跨会话工具后只提供本会话的页面预览和发布。 */
 #ifndef YC_MCP_H

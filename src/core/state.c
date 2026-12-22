@@ -1,6 +1,7 @@
 /* Projects, threads and their items, kept on the core thread, persisted to
  * SQLite and mirrored to the UI as EV_* messages. Drivers report what the
  * agent does through the yc_ev_* functions; they never touch items directly. */
+#include "proto/questions.h"
 #include "core/core_internal.h"
 #include "core/mcp/html.h"
 #include "core/usage/usage.h"
@@ -469,7 +470,7 @@ void yc_emit_summary(yc_thread *t) {
         m->seq = ask->seq;
         m->s1 = yc_strdup(ask->title);
         m->s2 = yc_strdup(ask->input);
-        bool form = ask->text.len > 3 && !strncmp(ask->text.p, "{\"" YC_QUESTIONS_KEY "\"", strlen(YC_QUESTIONS_KEY) + 3);   /* questions: whole */
+        bool form = yc_is_question_form(ask->text.p);   /* questions: whole */
         t->ask_form = form;
         size_t most = form ? YC_ASK_QUESTIONS : YC_ASK_DETAIL;
         size_t n = ask->text.len < most ? ask->text.len : most;
@@ -634,7 +635,7 @@ static yc_index_entry item_entry(yc_item *it) {
 
 yc_item *yc_item_new(yc_thread *t, int kind) {
     if (!t->loaded) {   /* every path that adds items loads the thread first (yc_thread_defer): a bug, made safe */
-        fprintf(stderr, "ycode: an item for thread %lld before its items were read: reading them now\n", (long long)t->id);
+        fprintf(stderr, "rcode: an item for thread %lld before its items were read: reading them now\n", (long long)t->id);
         load_now(t);
     }
     if (t->nitems == t->cap) {
@@ -854,7 +855,7 @@ void yc_ev_tool_output(yc_thread *t, const char *tool_id, const char *chunk, siz
         size_t from = b.len - tail;
         while (from < b.len && ((unsigned char)b.p[from] & 0xc0) == 0x80) from++;
         char note[96];
-        int nn = yc_snprintf(note, sizeof note, "\n[ycode: %llu bytes of output left out here]\n", (unsigned long long)(it->live_seen - head - (b.len - from)));
+        int nn = yc_snprintf(note, sizeof note, "\n[rcode: %llu bytes of output left out here]\n", (unsigned long long)(it->live_seen - head - (b.len - from)));
         yc_buf c = { 0 };
         yc_buf_append(&c, b.p, head);
         yc_buf_append(&c, note, (size_t)nn);
@@ -900,7 +901,7 @@ void yc_ev_text(yc_thread *t, bool thought, const char *msg_id, const char *text
         if (thought) t->text_seq = -1; else t->thought_seq = -1;
         yc_item_emit(t, it);
     }
-    static const char cut_note[] = "\n\n[ycode: the rest of this text was left out: it is past 16 MB]";
+    static const char cut_note[] = "\n\n[rcode: the rest of this text was left out: it is past 16 MB]";
     if (it->text.len >= YC_ITEM_TEXT_MAX) return;   /* B10: cut already (said at its end) */
     if (it->text.len + len > YC_ITEM_TEXT_MAX) {   /* the part that fits, then the note: whole lines are not looked for */
         len = YC_ITEM_TEXT_MAX - it->text.len;
@@ -1307,7 +1308,7 @@ yc_item *yc_ev_question(yc_thread *t, yyjson_val *questions, bool other_default,
             if (!form && !yyjson_arr_size(questions)) nq = 1;   /* (none: not worth the loop) */
         }
     yyjson_doc *fd = form ? yyjson_read(form, strlen(form), 0) : NULL;
-    yyjson_val *qs = yyjson_obj_get(yyjson_doc_get_root(fd), YC_QUESTIONS_KEY), *first = yyjson_arr_get_first(qs);
+    yyjson_val *qs = yc_form_questions(fd), *first = yyjson_arr_get_first(qs);
     /* the options the thread list's row answers from: one question with one answer, its labels; skipping it always */
     yyjson_mut_doc *od = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *opts = yyjson_mut_arr(od);
@@ -1350,7 +1351,7 @@ yyjson_doc *yc_question_answers(const yc_item *it, const char *option) {
     if (strncmp(option, "answer:", 7)) return NULL;
     /* one label: the first question's answer */
     yyjson_doc *fd = it->text.len ? yyjson_read(it->text.p, it->text.len, 0) : NULL;
-    const char *id = yc_jstr(yyjson_arr_get_first(yyjson_obj_get(yyjson_doc_get_root(fd), YC_QUESTIONS_KEY)), "id");
+    const char *id = yc_jstr(yyjson_arr_get_first(yc_form_questions(fd)), "id");
     yyjson_mut_doc *m = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(m), *a = yyjson_mut_arr(m);
     yyjson_mut_arr_add_strcpy(m, a, option + 7);
@@ -1995,7 +1996,7 @@ static void install(yc_thread *t, yc_item *items, int n) {
     t->items = items;
     t->nitems = t->cap = n;
     t->loaded = true;
-    /* the items are the truth: the row's counts follow them (a row written by an older ycode, or by hand) */
+    /* the items are the truth: the row's counts follow them (a row written by an older rcode, or by hand) */
     int users = 0;
     for (int i = 0; i < n; i++) users += items[i].kind == IT_USER;
     if (t->total_items != n || t->turn != users || (n && t->last_seq != items[n - 1].seq)) t->counts_dirty = true;

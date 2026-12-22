@@ -1,4 +1,4 @@
-/* The application's own menus in the system menu bar (macOS, L7; docs/ui.md). It knows nothing of ycode's commands:
+/* The application's own menus in the system menu bar (macOS, L7; docs/ui.md). It knows nothing of rcode's commands:
  * plain rows, each `menu` row starting a top-level menu, the rows after it its items. A row's keys are shown at the
  * right only, never bound: the window's own key handling stays the one place keys act (keys.c), so nothing runs
  * twice and rebinding needs no menu. picked(id) on the UI thread. menubar_mac.m; menubar_other.c (none). */

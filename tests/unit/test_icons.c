@@ -47,7 +47,7 @@ static int mismatches(const unsigned char *ref, int rw, int rh, yc_color color, 
 
 static void icons_match(const char *theme, bool dark) {
     char path[1024];
-    snprintf(path, sizeof path, "%s/tests/unit/data/winc/top-left-%s.png", YCODE_SOURCE_DIR, theme);
+    snprintf(path, sizeof path, "%s/tests/unit/data/winc/top-left-%s.png", RCODE_SOURCE_DIR, theme);
     int w, h, n;
     unsigned char *ref = stbi_load(path, &w, &h, &n, 3);
     CHECK(ref != NULL);

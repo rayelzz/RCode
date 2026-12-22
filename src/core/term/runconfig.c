@@ -1,10 +1,10 @@
-/* A project's run configurations (runconfig.h): .ycode/run.json, else commands recognized from the
+/* A project's run configurations (runconfig.h): .rcode/run.json, else commands recognized from the
  * project's own files. Only files at the folder's top are read and nothing is run here; every
  * configuration is still confirmed by the user before it first runs (the UI's job), since a
  * repository's files are not to be trusted.
  *
  * The file's shape, the detection and its limits follow Winc's (https://github.com/DEEIX-AI/Winc,
- * crates/winc-config/src/run.rs and run/detect.rs, Apache-2.0); ycode recognizes a subset of
+ * crates/winc-config/src/run.rs and run/detect.rs, Apache-2.0); rcode recognizes a subset of
  * Winc's project kinds: Node, Rust, Go, Python, Zig, CMake, make and just. */
 #include "core/term/runconfig.h"
 #include "base/util.h"
@@ -334,7 +334,8 @@ static void parse(const char *text, yc_buf *out, yc_buf *problems) {
 char *yc_run_configs(const char *root, bool *detected, char **problems) {
     yc_buf out = { 0 }, probs = { 0 };
     *detected = false;
-    char *text = read_top(root, ".ycode/run.json");
+    char *text = read_top(root, ".rcode/run.json");
+    if (!text) text = read_top(root, YC_RUN_LEGACY_PATH);
     if (text) parse(text, &out, &probs);
     else {
         *detected = true;

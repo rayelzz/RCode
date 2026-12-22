@@ -35,7 +35,7 @@ void test_cmdshim(void) {
 #ifdef _WIN32
     /* os/env.c: a shim found by its path, and on PATH even when npm's extensionless `#!/bin/sh` sibling sits beside it */
     char dir[512];
-    if (unit_tmpdir(dir, sizeof dir, "ycode-shim")) {
+    if (unit_tmpdir(dir, sizeof dir, "rcode-shim")) {
         char *bin = yc_printf("%s/bin", dir), *shim = yc_printf("%s/tool.cmd", dir), *shim2 = yc_printf("%s/native.cmd", dir);
         char *posix_shim = yc_printf("%s/tool", dir);
         yc_mkdirs(bin);

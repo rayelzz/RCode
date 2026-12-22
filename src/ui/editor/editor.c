@@ -1458,7 +1458,7 @@ static void editor_frame(cui_ctx *ui) {
     read_line_forget();   /* edits since the last frame moved the lines */
     if (!D.text) return;
     static int selftest = -1;   /* U16: asked once, not each frame */
-    if (selftest < 0) selftest = getenv("YCODE_SELFTEST") != NULL;
+    if (selftest < 0) selftest = getenv("RCODE_SELFTEST") != NULL;
     if (selftest) {
         const char *path = D.path ? D.path : "";
         int at = 0;
@@ -1662,7 +1662,7 @@ static void editor_frame(cui_ctx *ui) {
         }
     }
     static int pixel = -1;   /* (asked once) */
-    if (pixel < 0) pixel = getenv("YCODE_SELFTEST_PIXEL") || getenv("YCODE_SELFTEST_LAYOUTSHOTS");   /* (LAYOUTSHOTS: tools/shot-diff.sh) */
+    if (pixel < 0) pixel = getenv("RCODE_SELFTEST_PIXEL") || getenv("RCODE_SELFTEST_LAYOUTSHOTS");   /* (LAYOUTSHOTS: tools/shot-diff.sh) */
     e.show_caret = fmod(now - D.blink_t, 2 * BLINK) < BLINK || pixel;   /* pixel shots: no blink phase */
     if (D.was_focused) {
         cui_request_wakeup(ui, (float)(BLINK - fmod(now - D.blink_t, BLINK)));
@@ -1887,7 +1887,7 @@ static void editor_frame(cui_ctx *ui) {
     }
     if (!frame_idle && (r.pressed || want_focus)) { cui_request_component_focus(ui, id); want_focus = false; D.blink_t = cui_time(ui); }
     static int test_focus = -1;   /* (asked once) */
-    if (test_focus < 0) test_focus = getenv("YCODE_SELFTEST_PIXEL") || getenv("YCODE_SELFTEST_FOCUS");
+    if (test_focus < 0) test_focus = getenv("RCODE_SELFTEST_PIXEL") || getenv("RCODE_SELFTEST_FOCUS");
     D.focused = cui_focused_id(ui) == id && (cui_window_focused(ui) || test_focus);   /* hidden test windows have no focus */
     if (r.hovered) cui_set_cursor(ui, e.link_line >= 0 ? CUI_CURSOR_HAND : over_bar || over_hbar || over_control(ui, r.rect) ? CUI_CURSOR_ARROW : CUI_CURSOR_TEXT);
     D.area = r.rect;
@@ -2252,7 +2252,7 @@ void ui_editor_test_find(const char *q, const char *repl, int *found, int *left)
     find_open(true);
     yc_snprintf(FD.query, sizeof FD.query, "%s", q);
     yc_snprintf(FD.repl, sizeof FD.repl, "%s", repl);
-    FD.flags = getenv("YCODE_SELFTEST_FIND_REGEX") ? YC_SEARCH_REGEX : 0;   /* the toggles a test sets */
+    FD.flags = getenv("RCODE_SELFTEST_FIND_REGEX") ? YC_SEARCH_REGEX : 0;   /* the toggles a test sets */
     find_update();
     *found = FD.n;
     replace_all();

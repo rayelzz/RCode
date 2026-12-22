@@ -5,7 +5,7 @@
  *
  * Winc's rules (https://github.com/DEEIX-AI/Winc, crates/winc-editor/src/document.rs,
  * DiskChange, Apache-2.0) reload a clean document and keep a dirty one on a
- * conflict; merging the changes that do not overlap is ycode's addition. */
+ * conflict; merging the changes that do not overlap is rcode's addition. */
 #include "text/text.h"
 #include "ui/ui_internal.h"
 #include <stdlib.h>

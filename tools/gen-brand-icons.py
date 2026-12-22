@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns the vendored mono SVG marks (third_party/lobe-icons/icons/*.svg) into src/ui/look/brandicons_table.c:
 each mark's path flattened into closed polygons, its points as 16-bit fixed point over the view box, and its
-fill rule. ycode has no SVG parser at run time; src/ui/look/brandfill.c fills these polygons.
+fill rule. rcode has no SVG parser at run time; src/ui/look/brandfill.c fills these polygons.
 
 Usage: tools/gen-brand-icons.py [--check]   (--check: exit 1 when the table is not what the SVGs make)
 Only <path d="..."> is read (what these marks use); M L H V C S Q T A Z, absolute and relative."""

@@ -247,7 +247,7 @@ bool yc_write_atomic(const char *path, const char *data, size_t n) {
     uv_fs_req_cleanup(&req);
     unsigned char r[4] = { 0 };
     uv_random(NULL, NULL, r, sizeof r, 0, NULL);
-    char *tmp = yc_printf("%s.ycode-%02x%02x%02x%02x", target, r[0], r[1], r[2], r[3]);
+    char *tmp = yc_printf("%s.rcode-%02x%02x%02x%02x", target, r[0], r[1], r[2], r[3]);
     bool ok = false;
     int fd = uv_fs_open(NULL, &req, tmp, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_EXCL, 0600, NULL);
     uv_fs_req_cleanup(&req);
@@ -299,7 +299,7 @@ bool yc_rmdir_empty(const char *path) {
 
 /* Worktrees go in the project: <project>/.worktrees/t<thread> (2026-12-03: one place per project, deleted with it,
  * not spread over the home folder; .worktrees/ is put in the repository's .git/info/exclude). The setting
- * worktree.location (or YCODE_WORKTREES_DIR in tests) sets one root for all instead: <root>/<repo>-<hash>/t<thread> */
+ * worktree.location (or RCODE_WORKTREES_DIR in tests) sets one root for all instead: <root>/<repo>-<hash>/t<thread> */
 static char *wt_setting;     /* worktree.location: under wt_lock (set on the core's loop, read by pool tasks) */
 static uv_mutex_t wt_lock;
 static uv_once_t wt_once = UV_ONCE_INIT;
@@ -315,7 +315,7 @@ void yc_worktrees_dir_set(const char *dir) {
 }
 
 char *yc_worktrees_dir(void) {
-    const char *over = getenv("YCODE_WORKTREES_DIR");
+    const char *over = getenv("RCODE_WORKTREES_DIR");
     if (over && *over) return yc_path_fwd_dup(over);   /* (tests: before the setting) */
     uv_once(&wt_once, wt_lock_init);
     uv_mutex_lock(&wt_lock);

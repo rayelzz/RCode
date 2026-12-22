@@ -26,7 +26,7 @@ settings-page-git = Git
 settings-page-keys = Shortcuts
 settings-page-about = About
 settings-page-skills-mcp = Skills & MCP
-# the Agents page's first tab: the CLIs ycode knows and the ACP agents added
+# the Agents page's first tab: the CLIs rcode knows and the ACP agents added
 settings-clients = Command-line clients
 # search: the pages and tabs whose name has the query
 settings-search-pages = Pages
@@ -645,7 +645,7 @@ mcp-claude-own = Claude Code settings
 mcp-import = Import into RCode
 mcp-test = Test connection
 mcp-repo = Repository settings from .mcp.json
-mcp-in-ycode = Claude Code loads its own copy of this server.
+mcp-in-rcode = Claude Code loads its own copy of this server.
 mcp-from-claude = Claude Code loads this server. RCode skips the duplicate.
 skills-add-for = For
 skills-add-everyone = Every agent

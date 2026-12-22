@@ -160,7 +160,7 @@ func desktop(dir string, r Route, exe, project string) error {
 	defer ctl.Close()
 	w.child = exec.Command(exe)
 	w.child.Env = append(os.Environ(), "RCODE_DATA_DIR="+path, "RCODE_LOCAL_DATA="+dir, "RCODE_REMOTE_ENV="+r.Env,
-		"RCODE_REMOTE_LABEL="+r.Label, "RCODE_REMOTE_MANAGER="+executable(), "YCODE_LINK=socket", "YCODE_NO_TRAY=1")
+		"RCODE_REMOTE_LABEL="+r.Label, "RCODE_REMOTE_MANAGER="+executable(), "RCODE_LINK=socket", "RCODE_NO_TRAY=1")
 	w.child.Stdout, w.child.Stderr = os.Stdout, os.Stderr
 	if e = w.child.Start(); e != nil {
 		return e
@@ -602,7 +602,7 @@ func openLocal(dir string) error {
 	}
 	c := exec.Command(app)
 	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, "RCODE_REMOTE_ENV=") || strings.HasPrefix(entry, "RCODE_REMOTE_LABEL=") || strings.HasPrefix(entry, "RCODE_LOCAL_DATA=") || strings.HasPrefix(entry, "YCODE_NO_TRAY=") {
+		if strings.HasPrefix(entry, "RCODE_REMOTE_ENV=") || strings.HasPrefix(entry, "RCODE_REMOTE_LABEL=") || strings.HasPrefix(entry, "RCODE_LOCAL_DATA=") || strings.HasPrefix(entry, "RCODE_NO_TRAY=") || strings.HasPrefix(entry, "YCODE_NO_TRAY=") {
 			continue
 		}
 		c.Env = append(c.Env, entry)

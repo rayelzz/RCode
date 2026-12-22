@@ -285,7 +285,7 @@ chat-card-raw = What the agent was sent
 chat-card-open-from = Open “{ $name }”
 chat-card-continue = Go on after a restart
 chat-card-interrupted = Cut off when RCode quit
-# J50: under the note of a turn cut off when ycode quit
+# J50: under the note of a turn cut off when rcode quit
 chat-continue = Continue
 # J54: what the agents spent (the title bar's context, a report's card)
 chat-context-spent = This thread in all: { $n } tokens{ $cost }

@@ -1,4 +1,4 @@
-/* ycode's MCP library and Claude's own servers (core/mcp/mcplib.c, batch 8 step 5). */
+/* rcode's MCP library and Claude's own servers (core/mcp/mcplib.c, batch 8 step 5). */
 #include "unit.h"
 #include "core/mcp/mcplib.h"
 #include <stdlib.h>

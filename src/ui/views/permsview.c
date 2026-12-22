@@ -1,10 +1,10 @@
-/* The settings' Permissions page: what the system lets ycode and the programs it starts reach, and how to give
+/* The settings' Permissions page: what the system lets rcode and the programs it starts reach, and how to give
  * what is missing (os/perms.h). The core says whose permissions they are and whether it has Full Disk Access
  * (RK_PERMS); the window looks at its own signature and notifications. While the page shows, both are read again
  * every PERMS_POLL seconds, so a switch turned on in System Settings shows here when the person comes back.
  *
  * A folder (Desktop, Documents, another disk) is not listed: the system asks about it itself the first time it is
- * touched. Screen Recording and Accessibility the core reads (RK_PERMS). What the system keeps no state of that ycode
+ * touched. Screen Recording and Accessibility the core reads (RK_PERMS). What the system keeps no state of that rcode
  * can read (App Management, Developer Tools, Local Network, Automation) is a row that says what it is for and opens
  * its pane. Elsewhere than macOS there is nothing to ask for. */
 #include "os/notify.h"

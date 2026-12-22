@@ -157,7 +157,7 @@ int yc_selfupdate_apply(void) {
     char *nw = plan ? plan_value(plan, "new") : NULL, *app = plan ? plan_value(plan, "app") : NULL;
     char *pid_s = plan ? plan_value(plan, "pid") : NULL, *rl = plan ? plan_value(plan, "relaunch") : NULL;
     int rc = 1;
-    fprintf(stderr, "ycode apply-update: %s -> %s\n", nw ? nw : "?", app ? app : "?");
+    fprintf(stderr, "rcode apply-update: %s -> %s\n", nw ? nw : "?", app ? app : "?");
     if (!own_bundle(nw) || !own_bundle(app)) {
         fprintf(stderr, "更新来源或目标不属于当前版本，已取消更新。\n");
         free(rl); rl = NULL;
@@ -169,7 +169,7 @@ int yc_selfupdate_apply(void) {
     usleep(500 * 1000);   /* the windows go with the core (EV_BYE): a moment for them */
     char *old = yc_printf("%s.rcode-old", app);
     yc_selfupdate_rmtree(old);
-    if (rename(app, old) != 0) { fprintf(stderr, "ycode apply-update: %s: %s\n", app, strerror(errno)); free(old); goto out; }
+    if (rename(app, old) != 0) { fprintf(stderr, "rcode apply-update: %s: %s\n", app, strerror(errno)); free(old); goto out; }
     bool in = rename(nw, app) == 0;
     if (!in && errno == EXDEV) {   /* another volume: copied (ditto keeps the signature), then the download goes */
         char *cp[] = { "/usr/bin/ditto", nw, app, NULL };
@@ -177,7 +177,7 @@ int yc_selfupdate_apply(void) {
         if (!in) yc_selfupdate_rmtree(app);
     }
     if (!in) {
-        fprintf(stderr, "ycode apply-update: the new app could not be put in place: %s\n", strerror(errno));
+        fprintf(stderr, "rcode apply-update: the new app could not be put in place: %s\n", strerror(errno));
         rename(old, app);   /* the old one back */
         free(old);
         goto out;
@@ -185,7 +185,7 @@ int yc_selfupdate_apply(void) {
     yc_selfupdate_rmtree(old);
     free(old);
     rc = 0;
-    fprintf(stderr, "ycode apply-update: done\n");
+    fprintf(stderr, "rcode apply-update: done\n");
 out:
     if (app && rl && !strcmp(rl, "1")) {   /* started again, the new one or (it failed) the old */
         char *open[] = { "/usr/bin/open", app, NULL };

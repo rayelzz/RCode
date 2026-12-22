@@ -15,8 +15,8 @@
 #include <ctype.h>
 #include <math.h>
 
-#ifndef YCODE_VERSION_TEXT   /* CMake sets it from the project's version */
-#define YCODE_VERSION_TEXT "dev"
+#ifndef RCODE_VERSION_TEXT   /* CMake sets it from the project's version */
+#define RCODE_VERSION_TEXT "dev"
 #endif
 
 #define CARD_W 1040.0f
@@ -426,7 +426,7 @@ static void login_row(cui_ctx *ui, const row_def *r) {
     seen = f;
     kit_setting_begin_ex(ui, "set-login", yc_tr(r->label), &(kit_setting_opts){ .description = yc_tr(r->desc) });
     if (kit_switch(ui, "switch", on)) {
-        char *self = yc_self_exe();   /* `ycode --core`: the core and its tray, no window */
+        char *self = yc_self_exe();   /* `rcode --core`: the core and its tray, no window */
         if (self && yc_autostart_set(!on, self)) on = !on;
         free(self);
     }
@@ -836,7 +836,7 @@ static bool login_command(const ui_agent *a, char *out, size_t cap) {
     return true;
 }
 
-/* "Add an account" (research/ycode-多账号与多供应商设计.html 2): Claude Code or Codex, a name, a folder; the core
+/* "Add an account" (research/rcode-多账号与多供应商设计.html 2): Claude Code or Codex, a name, a folder; the core
  * writes it into agents.json and links the folder's sessions to the CLI's default ones (core/agent/accounts.c) */
 static struct { bool open; int cli, how; char name[64], folder[256], key[300]; } ACC;
 static const char *const ACC_CLI[] = { "claude-code", "codex-cli" };
@@ -1131,7 +1131,7 @@ static void agent_row(cui_ctx *ui, int i) {
     cui_pop_id(ui);
 }
 
-/* the CLIs ycode knows, each once (accounts and providers have a page of their own: providerview.c), and the ACP
+/* the CLIs rcode knows, each once (accounts and providers have a page of their own: providerview.c), and the ACP
  * agents a person added */
 static void agents_page(cui_ctx *ui) {
     kit_section(ui, TR(settings_group_agents)) {
@@ -1245,8 +1245,8 @@ static void about_page(cui_ctx *ui) {
         kit_title(ui, RCODE_APP_NAME);
         kit_text(ui, TR(settings_about_tagline), .tone = KIT_TONE_MUTED);
         kit_text(ui, TR(settings_about_author), .tone = KIT_TONE_MUTED);
-        if (kit_link(ui, "about-version", TRS(settings_version, TS("version", YCODE_VERSION_TEXT)))) {
-            cui_set_clipboard_text(ui, YCODE_VERSION_TEXT);
+        if (kit_link(ui, "about-version", TRS(settings_version, TS("version", RCODE_VERSION_TEXT)))) {
+            cui_set_clipboard_text(ui, RCODE_VERSION_TEXT);
             kit_toast(ui, TR(settings_version_copied), 0);
         }
     }

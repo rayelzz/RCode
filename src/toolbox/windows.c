@@ -84,7 +84,7 @@ static void joined(conn *c,const yc_msg *m) {
     if (!c->id) { drop(c); return; }
     waiting--;
     by_id[c->id]=c;
-    c->desk=getenv("YCODE_SELFTEST") && !strcmp(m->s2,"tool:desk");
+    c->desk=getenv("RCODE_SELFTEST") && !strcmp(m->s2,"tool:desk");
     if (!c->desk) tb_window_joined(c->id,m->s2+5);
 }
 static void frame(void *u,yc_msg *m) {
@@ -165,7 +165,7 @@ bool tb_window_open(const char *name) {
     struct stat info;
     if (!stat(log,&info) && info.st_size>(1<<20)) remove(log);
     if (yc_host_path()) setenv("RCODE_HOST_APP",yc_host_path(),1);
-    setenv("YCODE_CORE_EXE","",1);
+    setenv("RCODE_CORE_EXE","",1);
     bool ok=exe && yc_spawn_detached(exe,arg,TB.dir,log,&why);
     if (!ok) fprintf(stderr,"toolbox: %s: %s\n",name,why ? why : "?");
     free(exe); free(arg); free(log); free(why);

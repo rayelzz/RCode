@@ -26,8 +26,8 @@
 #include <string.h>
 #include <yyjson.h>
 
-#ifndef YCODE_VERSION_TEXT
-#define YCODE_VERSION_TEXT "0.0.0-dev"
+#ifndef RCODE_VERSION_TEXT
+#define RCODE_VERSION_TEXT "0.0.0-dev"
 #endif
 #define RUNS 24                 /* commands waiting for a program that starts; past it one is refused */
 #define CALLS 64                /* asked of it and not answered; past it one is refused */
@@ -357,7 +357,7 @@ static void look_of(char *lang, size_t cap, const char **theme) {
     *theme = yc_setting_str("ui.theme", s, sizeof s) ? (!strcmp(s, "light") ? "light" : !strcmp(s, "dark") ? "dark" : "system") : "system";
     if (yc_setting_str("ui.languagePack", lang, cap) && lang[0]) return;
     if (yc_setting_str("ui.language", lang, cap) && lang[0] && strcmp(lang, "auto")) return;
-    if (getenv("YCODE_LANG")) { yc_snprintf(lang, cap, "%s", getenv("YCODE_LANG")); return; }   /* (a test's: the window follows it too) */
+    if (getenv("RCODE_LANG")) { yc_snprintf(lang, cap, "%s", getenv("RCODE_LANG")); return; }   /* (a test's: the window follows it too) */
     lang[0] = 0;
     yc_os_language(lang, cap);
     lang[strcspn(lang, ".@")] = 0;   /* ("zh_CN.UTF-8") */
@@ -558,7 +558,7 @@ static void start(yc_prog *p) {
         yyjson_mut_obj_add_str(d, ex, "theme", theme);
         me = yyjson_mut_obj_add_obj(d, params, "clientInfo");
         yyjson_mut_obj_add_str(d, me, "name", "rcode");
-        yyjson_mut_obj_add_str(d, me, "version", YCODE_VERSION_TEXT);
+        yyjson_mut_obj_add_str(d, me, "version", RCODE_VERSION_TEXT);
         state_set(p, STARTING);
         call_add(p, yc_rpc_request_by(p->rpc, "initialize", d, params, INIT_SECONDS), C_INIT, -1, INIT_SECONDS * 2);
     } else failed(p, err ? err : YC_T("core-plugin-program-refused"));

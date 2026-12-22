@@ -1,6 +1,6 @@
-/* The update manifest and its signature (research/ycode-发布与更新设计.html 5.1, docs/releasing.md): what a release
+/* The update manifest and its signature (research/rcode-发布与更新设计.html 5.1, docs/releasing.md): what a release
  * says about itself, signed with minisign (Ed25519 over the BLAKE2b-512 of the file, "ED"), checked against the
- * public key built into ycode. Pure: no I/O, no threads; parses outside input (tests/fuzz/fuzz_update.c). */
+ * public key built into rcode. Pure: no I/O, no threads; parses outside input (tests/fuzz/fuzz_update.c). */
 #ifndef YC_UPDATE_MANIFEST_H
 #define YC_UPDATE_MANIFEST_H
 

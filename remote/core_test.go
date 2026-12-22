@@ -87,7 +87,7 @@ func startCore(t *testing.T, dir string) *fixture {
 	configs := []map[string]any{{"id": "mock", "name": "测试模型", "command": python, "args": []string{"-I", script}, "env": map[string]string{"FIXTURE": "private-setting-value"}}, {"id": "other", "name": "第二个模型", "command": python, "args": []string{"-I", script}}}
 	must(t, saveJSON(filepath.Join(dir, "agents.json"), configs))
 	c := exec.Command(binary, "serve")
-	c.Env = []string{"RCODE_DATA_DIR=" + dir, "HOME=" + dir, "TMPDIR=" + os.TempDir(), "SHELL=/bin/sh", "LANG=en_US.UTF-8", "PATH=/usr/bin:/bin", "YCODE_NO_TRAY=1", "YCODE_CORE_LINGER=0", "GIT_CONFIG_GLOBAL=/dev/null"}
+	c.Env = []string{"RCODE_DATA_DIR=" + dir, "HOME=" + dir, "TMPDIR=" + os.TempDir(), "SHELL=/bin/sh", "LANG=en_US.UTF-8", "PATH=/usr/bin:/bin", "RCODE_NO_TRAY=1", "RCODE_CORE_LINGER=0", "GIT_CONFIG_GLOBAL=/dev/null"}
 	log := new(bytes.Buffer)
 	c.Stderr = log
 	c.Stdout = log

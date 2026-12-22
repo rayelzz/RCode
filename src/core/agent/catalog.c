@@ -1,4 +1,4 @@
-/* The agents' catalog and the person's picks (research/ycode-agent选择与能力探测.html 4).
+/* The agents' catalog and the person's picks (research/rcode-agent选择与能力探测.html 4).
  *
  * The catalog: what each agent offers, its models as its CLI lists them (Claude's initialize models[], each with its
  * thinking levels; Codex's model/list data, each with its efforts and speeds), and the level Claude uses when none
@@ -467,11 +467,11 @@ static char *queue[CAT_AGENTS];
 static uv_timer_t probe_timer;
 static bool timer_made;
 
-/* in a self test, only the agents YCODE_PROBE names ("a,b"); anywhere, YCODE_PROBE=off: none */
+/* in a self test, only the agents RCODE_PROBE names ("a,b"); anywhere, RCODE_PROBE=off: none */
 static bool may_probe(const yc_agent *a) {
-    const char *only = getenv("YCODE_PROBE");
+    const char *only = getenv("RCODE_PROBE");
     if (only && !strcmp(only, "off")) return false;
-    if (!only) return !getenv("YCODE_SELFTEST");   /* the tests' data dirs know the real agents too: not those */
+    if (!only) return !getenv("RCODE_SELFTEST");   /* the tests' data dirs know the real agents too: not those */
     size_t n = strlen(a->id);
     for (const char *p = only; (p = strstr(p, a->id)); p += n)
         if ((p == only || p[-1] == ',') && (p[n] == 0 || p[n] == ',')) return true;

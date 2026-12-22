@@ -1153,7 +1153,7 @@ void term_view(cui_ctx *ui, int64_t root, int slot, float height) {
     cui_push_id_int(ui, (int)root);
     cui_push_id_int(ui, slot);
     cui_id id = cui_make_id(ui, "term");
-    bool focused = cui_focused_id(ui) == id && (cui_window_focused(ui) || getenv("YCODE_SELFTEST_FOCUS"));   /* hidden test windows have no focus */
+    bool focused = cui_focused_id(ui) == id && (cui_window_focused(ui) || getenv("RCODE_SELFTEST_FOCUS"));   /* hidden test windows have no focus */
     g_focused = focused ? x : (g_focused == x ? NULL : g_focused);
     x->shown_frame = cui_frame_count(ui);
     if (focused) x->bell = false;   /* looked at: its mark goes */

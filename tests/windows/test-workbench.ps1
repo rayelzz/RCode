@@ -24,19 +24,19 @@ if ($LASTEXITCODE) { throw "fixture commit failed" }
 
 $settings=@{
     RCODE_DATA_DIR=$data
-    YCODE_WORKTREES_DIR=(Join-Path $work "worktrees")
-    YCODE_TRASH_DIR=(Join-Path $work "trash")
-    YCODE_SELFTEST=$project
-    YCODE_SELFTEST_TIMEOUT="100"
-    YCODE_SHOT_DIR=$shots
-    YCODE_AGENT="mock"
-    YCODE_NO_TRAY="1"
-    YCODE_SELFTEST_FILE="README.md"
-    YCODE_SELFTEST_LAYOUTBENCH="1"
-    YCODE_SELFTEST_DOCK=$null
-    YCODE_SELFTEST_REUSE=$null
-    YCODE_WINDOW="1400x900"
-    YCODE_UPDATE="off"
+    RCODE_WORKTREES_DIR=(Join-Path $work "worktrees")
+    RCODE_TRASH_DIR=(Join-Path $work "trash")
+    RCODE_SELFTEST=$project
+    RCODE_SELFTEST_TIMEOUT="100"
+    RCODE_SHOT_DIR=$shots
+    RCODE_AGENT="mock"
+    RCODE_NO_TRAY="1"
+    RCODE_SELFTEST_FILE="README.md"
+    RCODE_SELFTEST_LAYOUTBENCH="1"
+    RCODE_SELFTEST_DOCK=$null
+    RCODE_SELFTEST_REUSE=$null
+    RCODE_WINDOW="1400x900"
+    RCODE_UPDATE="off"
 }
 $saved=@{}
 try {
@@ -62,10 +62,10 @@ try {
         }
     }
     Invoke-WorkbenchScenario 'layout' @('layoutbench page=1 file=1 views=1 closed=1 back=1 floats=1 order=1 drag=1 folds=1 changes=1')
-    Remove-Item Env:\YCODE_SELFTEST_LAYOUTBENCH
-    $env:YCODE_SELFTEST_REUSE='1'
-    $env:YCODE_WINDOW='1100x600'
-    $env:YCODE_SELFTEST_DOCK=(New-Item -ItemType Directory -Path (Join-Path $work 'dock')).FullName
+    Remove-Item Env:\RCODE_SELFTEST_LAYOUTBENCH
+    $env:RCODE_SELFTEST_REUSE='1'
+    $env:RCODE_WINDOW='1100x600'
+    $env:RCODE_SELFTEST_DOCK=(New-Item -ItemType Directory -Path (Join-Path $work 'dock')).FullName
     Invoke-WorkbenchScenario 'dock' @(
         'dock made=1 rail=1 virt=1 card=1 moved=1',
         'dock bottom open=1 all=1 kept=1 card=1 shut=1 input=1',

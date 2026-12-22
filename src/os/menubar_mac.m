@@ -1,4 +1,4 @@
-/* os/menubar.h on macOS: ycode's menus put into [NSApp mainMenu] (CUI made it: the application's menu first, Window
+/* os/menubar.h on macOS: rcode's menus put into [NSApp mainMenu] (CUI made it: the application's menu first, Window
  * last), the ones put there before taken out first. A row's keys go after a tab, right-aligned and dim, as an
  * attributed title: an NSMenuItem key equivalent would also act on the key before the window sees it. */
 #import <Cocoa/Cocoa.h>

@@ -20,7 +20,7 @@ for a in "$@"; do
 done
 source "$ROOT/tools/macos-channel.sh"
 cmake -S "$ROOT" -B "$B" -DRCODE_CHANNEL="$CHANNEL" -DRCODE_HOST_ONLY=OFF \
-    -DCMAKE_BUILD_TYPE=Release -DYCODE_ASAN=OFF -DYCODE_MACOS_BUNDLE=ON -DRCODE_TOOLBOX=OFF
+    -DCMAKE_BUILD_TYPE=Release -DRCODE_ASAN=OFF -DRCODE_MACOS_BUNDLE=ON -DRCODE_TOOLBOX=OFF
 cmake --build "$B" -j8
 BUILT="$B/$NAME.app"
 verify_app "$BUILT"

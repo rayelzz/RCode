@@ -1,6 +1,7 @@
 /* The core thread: a libuv loop that takes CMD_* messages from the UI, owns
  * every project, thread and agent, and answers with EV_* messages.
  * See core_internal.h for how the core's files divide the work. */
+#include "proto/questions.h"
 #include "base/util.h"
 #include "proto/link.h"
 #include "core/core_internal.h"
@@ -45,7 +46,7 @@ static struct {
 /* a folder's path without trailing slashes ("/a/b/" is "/a/b"; "/" stays), malloc'd: a project's
  * name is its last part, and a slash after it made the name "b/" */
 static char *folder_path(const char *path) {
-    char *p = yc_path_fwd_dup(path);   /* Windows' "C:\\a\\b" (the folder dialog's) as "C:/a/b": ycode's own form */
+    char *p = yc_path_fwd_dup(path);   /* Windows' "C:\\a\\b" (the folder dialog's) as "C:/a/b": rcode's own form */
     size_t n = strlen(p);
     size_t keep = n >= 3 && p[1] == ':' && p[2] == '/' ? 3 : 1;   /* a drive's top stays "C:/" ("C:" is that drive's current folder) */
     while (n > keep && (p[n - 1] == '/' || p[n - 1] == '\\')) p[--n] = 0;
@@ -191,14 +192,24 @@ const char *yc_install_id(void) {
 }
 
 char *yc_checkpoint_prefix(const yc_thread *t) {
-    return t->refs_ns ? yc_printf("refs/ycode/%s/checkpoints/%lld", t->refs_ns, (long long)t->id)
-                      : yc_printf("refs/ycode/checkpoints/%lld", (long long)t->id);
+    return t->refs_ns ? yc_printf("refs/rcode/%s/checkpoints/%lld", t->refs_ns, (long long)t->id)
+                      : yc_printf("refs/rcode/checkpoints/%lld", (long long)t->id);
+}
+
+/* 只变更内部生成的命名空间，不能让数据库中的任意字符串成为 Git 参数。 */
+char *yc_legacy_checkpoint_ref(const char *ref) {
+    return yc_printf("refs/ycode/%s", ref + strlen("refs/rcode/"));
 }
 
 char *yc_checkpoint_ref(const yc_thread *t, int turn) {
     char *p = yc_checkpoint_prefix(t);
     char *r = yc_printf("%s/%d", p, turn);
     free(p);
+    if (yc_store_legacy_checkpoint(t->id, turn)) {
+        char *old = yc_legacy_checkpoint_ref(r);
+        free(r);
+        return old;
+    }
     return r;
 }
 
@@ -363,9 +374,9 @@ void yc_chain_save(yc_thread *t) {
 static int msg_from;            /* YC_FROM_*: who the message cmd_message or cmd_prompt takes now is from (the person's by default) */
 static const char *msg_cards;   /* J60: its cards (a JSON array) when it comes from another thread, NULL the person's own */
 static bool continuing;         /* J50: the message cmd_prompt takes now is "continue" itself (no notice put before it) */
-const char *yc_answer_reason;   /* J52: why ycode answered a request itself (core_internal.h) */
+const char *yc_answer_reason;   /* J52: why rcode answered a request itself (core_internal.h) */
 /* J50: what an agent cut off when the app went is told, with "continue" or before the next message (agent-facing: English) */
-#define YC_CONTINUE_NOTICE "[From ycode: the app was restarted while you were working. Tools that were running were cut off, and " \
+#define YC_CONTINUE_NOTICE "[From rcode: the app was restarted while you were working. Tools that were running were cut off, and " \
                            "approvals asked then have expired; ask again if you still need them.]"
 #define YC_CONTINUE_TEXT "Continue where you left off. The app was restarted: tools that were running were cut off, and approvals " \
                          "asked then have expired; ask again if you still need them."
@@ -433,9 +444,9 @@ static void queue_start(yc_thread *t) {
 #define REPORT_BYTES (32u << 10)
 static void on_queue(uv_timer_t *h);
 
-/* J58: how long reports wait after the thread's turn ended (YCODE_REPORT_THROTTLE_SECS in tests) */
+/* J58: how long reports wait after the thread's turn ended (RCODE_REPORT_THROTTLE_SECS in tests) */
 static double report_throttle(void) {
-    const char *e = getenv("YCODE_REPORT_THROTTLE_SECS");
+    const char *e = getenv("RCODE_REPORT_THROTTLE_SECS");
     return e && *e ? atof(e) : YC_REPORT_THROTTLE;
 }
 
@@ -799,7 +810,7 @@ static const char *named_name(const char *id) {   /* a role's or an agent's name
     return r ? r : a && a->name ? a->name : id;
 }
 
-/* J12: a named role's thread started by ycode itself with the person's words (nobody drives it: the person's own,
+/* J12: a named role's thread started by rcode itself with the person's words (nobody drives it: the person's own,
  * shown as from t; not reported) */
 static void direct_dispatch(yc_thread *t, const char *who, const char *text) {
     const char *agent = yc_role_agent(who);
@@ -818,9 +829,9 @@ static void direct_dispatch(yc_thread *t, const char *who, const char *text) {
     free(note);
 }
 
-/* J12: what the main agent cannot do (dispatch): ycode's tools off, it is itself sent out, an ACP agent without MCP */
+/* J12: what the main agent cannot do (dispatch): rcode's tools off, it is itself sent out, an ACP agent without MCP */
 static bool can_dispatch(const yc_thread *t) {
-    return yc_setting_bool("agents.ycodeTools", true) && !t->driven && !t->origin && yc_acp_takes_mcp(t);
+    return yc_setting_bool("agents.rcodeTools", true) && !t->driven && !t->origin && yc_acp_takes_mcp(t);
 }
 
 void yc_named_turn_ended(yc_thread *t) {
@@ -917,7 +928,7 @@ static void hand_back(yc_thread *t) {
     }
     int turns = t->turn - t->taken + 1;
     size_t n = last ? yc_utf8_cut(last->text.p, last->text.len, YC_SAID_MAX) : 0;
-    char *head = yc_printf("[A report from ycode: the person gave thread %lld (\"%s\") back to you. It is not a message of the person.] "
+    char *head = yc_printf("[A report from rcode: the person gave thread %lld (\"%s\") back to you. It is not a message of the person.] "
                            "While it was theirs the person sent it %d message%s and it worked %d turn%s.%s", (long long)t->id,
                            t->title ? t->title : "", said, said == 1 ? "" : "s", turns < 0 ? 0 : turns, turns == 1 ? "" : "s",
                            last ? " Its last reply:\n\n" : "");
@@ -966,7 +977,7 @@ static void limit_done(yc_thread *t) {
  * with output gets "continue", one with none its message again (cindy's usage-limit-auto-continue). */
 static void check_limits(void) {
     static int64_t margin = -1;
-    if (margin < 0) { const char *m = getenv("YCODE_LIMIT_MARGIN"); margin = m ? atoll(m) : YC_LIMIT_MARGIN; }
+    if (margin < 0) { const char *m = getenv("RCODE_LIMIT_MARGIN"); margin = m ? atoll(m) : YC_LIMIT_MARGIN; }
     int64_t now = (int64_t)time(NULL);
     for (yc_thread *t = CORE.threads; t; t = t->next) {
         if (!t->limit_until || now < t->limit_until + margin || turn_runs(t)) continue;
@@ -1028,7 +1039,7 @@ static void cmd_mark(yc_thread *t, int what, int64_t value) {
 /* An idle agent that can resume its session, nothing of it waiting: ended (msg.h YC_HIBERNATE_SECONDS) */
 static void check_hibernation(void) {
     static double after;
-    if (!after) { const char *s = getenv("YCODE_HIBERNATE_SECONDS"); after = s && atof(s) > 0 ? atof(s) : YC_HIBERNATE_SECONDS; }
+    if (!after) { const char *s = getenv("RCODE_HIBERNATE_SECONDS"); after = s && atof(s) > 0 ? atof(s) : YC_HIBERNATE_SECONDS; }
     double now = yc_now();
     for (yc_thread *t = CORE.threads; t; t = t->next) {
         if (!t->drv || t->status != TH_IDLE || !t->idle_since || now - t->idle_since < after || !t->session) continue;
@@ -1059,7 +1070,7 @@ static void cmd_force_stop(yc_thread *t) {
 /* a stop that did not take: past YC_STOP_GRACE the thread is unresponsive (EV_STATUS i2), it can be stopped by force */
 static void check_stops(void) {
     static double grace;
-    if (!grace) { const char *g = getenv("YCODE_STOP_GRACE"); grace = g && atof(g) > 0 ? atof(g) : YC_STOP_GRACE; }
+    if (!grace) { const char *g = getenv("RCODE_STOP_GRACE"); grace = g && atof(g) > 0 ? atof(g) : YC_STOP_GRACE; }
     double now = yc_now();
     for (yc_thread *t = CORE.threads; t; t = t->next) {
         if (!t->cancel_at || t->unresponsive) continue;
@@ -1120,7 +1131,7 @@ static yc_thread *cmd_new_thread(int64_t project_id, const char *agent, bool wor
     if (named_first) { named_set(t, named_first); free(named_first); if (t->nnamed) yc_replace(&t->named_text, prompt); }
     t->refs_ns = yc_strdup(yc_install_id());
     yc_store_set_refs_ns(t->id, t->refs_ns);
-    char *existing = NULL;   /* step 4: a worktree there already (the draft picked it): the thread runs in it, ycode makes nothing */
+    char *existing = NULL;   /* step 4: a worktree there already (the draft picked it): the thread runs in it, rcode makes nothing */
     if (!worktree && wt_opts) {
         yyjson_doc *od = yyjson_read(wt_opts, strlen(wt_opts), 0);
         const char *e = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(od), "existing"));
@@ -1205,7 +1216,7 @@ yc_thread *yc_new_thread(int64_t project, const char *agent, bool worktree, cons
     return t;
 }
 
-/* A thread that has talked to its agent switched to another (research/ycode-多账号与多供应商设计.html 4): the old agent
+/* A thread that has talked to its agent switched to another (research/rcode-多账号与多供应商设计.html 4): the old agent
  * ends, its session parked by its continuation (where its CLI keeps sessions). The new one:
  *   - the same continuation (another account or provider of the same CLI, the same sessions): the session goes on,
  *     nothing handed over, rewinding as before;
@@ -1670,7 +1681,7 @@ static void cmd_prompt(yc_thread *t, const char *text, const char *files_json) {
     yc_buf_puts(&u->text, text);
     if (files_json && *files_json && strcmp(files_json, "[]")) u->input = yc_strdup(files_json);   /* shown as chips under the message */
     else if (msg_cards) u->input = yc_strdup(msg_cards);   /* J60: a message from another thread: its cards (msgcard.c draws them) */
-    if (prompt_is_report) u->title = yc_strdup("report");   /* G41: from ycode, not the person */
+    if (prompt_is_report) u->title = yc_strdup("report");   /* G41: from rcode, not the person */
     else u->title = t->role ? yc_printf("role:%s", t->role) : yc_printf("agent:%s", t->agent);   /* batch 8 J5: who this turn was asked of */
     yc_item_emit(t, u);
     yc_item_save(t, u);
@@ -1727,7 +1738,7 @@ static void cmd_permission(yc_thread *t, int seq, const char *option) {
             bool secret = false;
             size_t qi, qn;
             yyjson_val *q;
-            yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(fd), YC_QUESTIONS_KEY), qi, qn, q)
+            yyjson_arr_foreach(yc_form_questions(fd), qi, qn, q)
                 if (yc_jstr(q, "id") && !strcmp(yc_jstr(q, "id"), yyjson_get_str(k))) secret = yyjson_get_bool(yyjson_obj_get(q, "secret"));
             if (secret) { if (b.len) yc_buf_puts(&b, " \xc2\xb7 "); yc_buf_puts(&b, "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"); continue; }
             if (yyjson_is_str(v)) { if (b.len) yc_buf_puts(&b, " \xc2\xb7 "); yc_buf_puts(&b, yyjson_get_str(v)); }
@@ -2008,7 +2019,7 @@ static void interrupted_found(yc_thread *t) {
     yc_thread *d = t->driven > 0 && !t->report_quiet ? yc_thread_get(t->driven) : NULL;
     if (d) {
         char *doing = ask ? yc_printf(" (it was waiting for an approval: %s)", ask) : tool ? yc_printf(" (it was running: %s)", tool) : yc_strdup("");
-        char *text = yc_printf("[A report from ycode: thread %lld (\"%s\"), which you started, was cut off when ycode quit%s. It is not a "
+        char *text = yc_printf("[A report from rcode: thread %lld (\"%s\"), which you started, was cut off when rcode quit%s. It is not a "
                                "message of the person.] To have it go on, send_to_thread it \"continue\"; if it is not needed, stop_thread "
                                "it, or tell the person.", (long long)t->id, t->title ? t->title : "", doing);
         yc_card c = { .kind = YC_CARD_INTERRUPTED, .from = t, .end = -1, .files = -1 };
@@ -2198,7 +2209,7 @@ static void handle(yc_msg *m) {
             person_spoke(t);
             named_set(t, m->s3);   /* J10: s3 the roles named, a line each */
             yc_replace(&t->named_text, t->nnamed ? m->s1 : NULL);
-            if (t->nnamed && !can_dispatch(t)) {   /* J12: the agent cannot send them work: ycode does, with the person's words */
+            if (t->nnamed && !can_dispatch(t)) {   /* J12: the agent cannot send them work: rcode does, with the person's words */
                 for (int i = 0; i < t->nnamed; i++) direct_dispatch(t, t->named[i], m->s1);
                 t->nnamed = 0;
                 free(t->named_note);
@@ -2398,9 +2409,9 @@ static void on_env_ready(uv_async_t *a) {
     else if (yc_env_changed()) env_changed();
 }
 
-/* ---- a core of its own process (research/ycode-core拆分设计.html 8): it stays while it has work, and for
+/* ---- a core of its own process (research/rcode-core拆分设计.html 8): it stays while it has work, and for
  * YC_CORE_LINGER after its last client went with nothing to do; then it ends ---- */
-#define YC_CORE_LINGER 600   /* seconds; YCODE_CORE_LINGER in tests */
+#define YC_CORE_LINGER 600   /* seconds; RCODE_CORE_LINGER in tests */
 
 static struct { bool serving, retiring; double idle_since; double linger; } SERVE;
 
@@ -2409,7 +2420,7 @@ static struct { bool serving, retiring; double idle_since; double linger; } SERV
 void yc_core_retire(void) {
     if (SERVE.retiring) return;
     SERVE.retiring = true;
-    fprintf(stderr, "ycode core: a client of another build: retiring once idle\n");
+    fprintf(stderr, "rcode core: a client of another build: retiring once idle\n");
 }
 
 /* work that must not stop when the windows go: a turn, a message waiting its turn, a limit to go on after, a
@@ -2434,13 +2445,13 @@ static void check_linger(void) {
 #ifdef RCODE_HOST_ONLY
     return;   /* 常驻服务的生命周期独立于 SSH 和网页连接。 */
 #endif
-    if (SERVE.retiring && !busy()) { fprintf(stderr, "ycode core: retired (another build's windows came)\n"); cmd_quit(); return; }
+    if (SERVE.retiring && !busy()) { fprintf(stderr, "rcode core: retired (another build's windows came)\n"); cmd_quit(); return; }
     double now = yc_now();
     /* the tray in process is a client for as long as the core runs: a resident core never lingers out (batch 11) */
     if (yc_clients_count() > 0 || yc_clients_inproc() || busy()) { SERVE.idle_since = 0; return; }
     if (!SERVE.idle_since) SERVE.idle_since = now;
     if (now - SERVE.idle_since >= SERVE.linger) {
-        fprintf(stderr, "ycode core: no client and nothing to do for %.0f s: ending\n", SERVE.linger);
+        fprintf(stderr, "rcode core: no client and nothing to do for %.0f s: ending\n", SERVE.linger);
         cmd_quit();
     }
 }
@@ -2448,7 +2459,7 @@ static void check_linger(void) {
 static void client_gone(void) { SERVE.idle_since = 0; check_linger(); }
 
 /* ---- J52: a request nobody is there to answer (a thread another drives, a run an automation started): refused after
- * agents.unattendedAsk minutes (YCODE_UNATTENDED_SECS in tests), the agent told why and what to do, the conversation and
+ * agents.unattendedAsk minutes (RCODE_UNATTENDED_SECS in tests), the agent told why and what to do, the conversation and
  * the run saying so. The person's own threads wait for them as before ---- */
 #define UNATTENDED_SCAN 64   /* the last items looked at for requests (they are the turn's, at its end) */
 static bool unattended(const yc_thread *t) {
@@ -2457,7 +2468,7 @@ static bool unattended(const yc_thread *t) {
 
 void yc_queue_hold(yc_thread *t) { if (!t->queue_held) { t->queue_held = true; queue_emit(t); } }
 
-/* J51: a request in an unattended run whose bot (or automation) has auto mode on, within its cap: allowed once, by ycode,
+/* J51: a request in an unattended run whose bot (or automation) has auto mode on, within its cap: allowed once, by rcode,
  * said on its card; not one on the bot's "still ask" list, not a question (no "allow" to choose) */
 bool yc_permission_auto(yc_thread *t, yc_item *it) {
     bool on = false;
@@ -2484,7 +2495,7 @@ bool yc_permission_auto(yc_thread *t, yc_item *it) {
     return true;
 }
 static double unattended_secs(void) {
-    const char *e = getenv("YCODE_UNATTENDED_SECS");
+    const char *e = getenv("RCODE_UNATTENDED_SECS");
     if (e && atof(e) > 0) return atof(e);
     int m = yc_setting_int("agents.unattendedAsk", 30);
     return (m < 1 ? 1 : m > 1440 ? 1440 : m) * 60.0;
@@ -2646,7 +2657,7 @@ static void core_main(void *arg) {
     yc_mkdirs(CORE.data_dir);
     /* V11: the environment of the last run first (no wait of 1-5 s for the shell), the shell asked as always meanwhile */
     ENV.cache = yc_printf("%s/env.cache", CORE.data_dir);
-    ENV.cached = !getenv("YCODE_NO_ENV_CACHE") && yc_env_load_cache(ENV.cache);
+    ENV.cached = !getenv("RCODE_NO_ENV_CACHE") && yc_env_load_cache(ENV.cache);
     uv_async_init(&CORE.loop, &ENV.ready, on_env_ready);
     ENV.apart = uv_thread_create(&ENV.thread, env_thread, NULL) == 0;
     if (!ENV.apart) { yc_env_init(); yc_env_save_cache(ENV.cache); ENV.joined = true; uv_close((uv_handle_t *)&ENV.ready, NULL); }
@@ -2657,7 +2668,7 @@ static void core_main(void *arg) {
     yc_skills_off_load();   /* J32 */
     yc_skills_catalog_refresh();   /* J32, J33 (again when the login shell's environment came: its agents. HOME is
                                      * yc_home_dir's, never the captured one: that is still being written here) */
-    yc_mcp_lib_load();   /* step 5: ycode's MCP library */
+    yc_mcp_lib_load();   /* step 5: rcode's MCP library */
     char *db = yc_printf("%s/state.sqlite", CORE.data_dir);
     if (!yc_store_open(db)) yc_toast(yc_store_newer() ? YC_T("core-db-newer") : YC_T("core-db-failed"), 2);
     yc_agent_opts_load();
@@ -2712,7 +2723,7 @@ static void emit_thread_all(yc_thread *t) {
     yc_emit_checkpoints(t);
 }
 
-/* A client's first view (research/ycode-core拆分设计.html 5.3), to it alone: settings (its language and theme from its
+/* A client's first view (research/rcode-core拆分设计.html 5.3), to it alone: settings (its language and theme from its
  * first frame), the projects, each thread with its summary, usage, queue, marks and turns, its window's state (by
  * its name: "local", or none, is the window's of before), then EV_HELLO with the epoch and its id. All in memory. */
 void yc_greet(uint32_t client, const char *name) {
@@ -2754,7 +2765,7 @@ static void core_setup(void) {
     uv_loop_init(&CORE.loop);
     yc_sched_init(&CORE.loop);
     yc_res_init();
-    yc_wire_on();   /* read YCODE_WIRE once, before the threads that ask */   /* before anything reaches the pool: it sets the pool's size */
+    yc_wire_on();   /* read RCODE_WIRE once, before the threads that ask */   /* before anything reaches the pool: it sets the pool's size */
     uv_async_init(&CORE.loop, &L.async, on_async);
     uv_timer_init(&CORE.loop, &queue_timer);
     uv_timer_init(&CORE.loop, &throttle_timer);
@@ -2774,7 +2785,7 @@ static bool inproc_start(yc_wake_fn wake) {
 
 static void inproc_send(yc_msg *cmd) {
     if (!cmd->from) cmd->from = 1;   /* in process: the one client (in the resident process: the tray, also 1) */
-    if (yc_wire_on()) cmd = yc_wire_roundtrip(cmd);   /* YCODE_WIRE: every message as bytes and back */
+    if (yc_wire_on()) cmd = yc_wire_roundtrip(cmd);   /* RCODE_WIRE: every message as bytes and back */
     uv_mutex_lock(&L.lock);
     if (L.closed) yc_msg_free(cmd);   /* the core has quit: nobody takes it */
     else { yc_queue_push(L.in, cmd); uv_async_send(&L.async); }
@@ -2797,23 +2808,23 @@ static int inproc_state(void) { return YC_LINK_LOCAL; }
 
 const yc_link_impl YC_LINK_INPROC = { inproc_start, NULL, inproc_stop, inproc_send, inproc_take, inproc_stats, inproc_state, NULL };
 
-/* `ycode --core`: the core as a process of its own (research/ycode-core拆分设计.html 9). The data folder's lock first
+/* `rcode --core`: the core as a process of its own (research/rcode-core拆分设计.html 9). The data folder's lock first
  * (another core has it: exit 3, the window connects to that one); then the token and pid files, the endpoint, and the
  * core as in process. 0 ready; else the exit status. with_inproc: the tray is a client in process too (batch 11). */
 static int serve_prepare(bool with_inproc) {
     char *dir = yc_data_dir(), *run = yc_printf("%s/run", dir);
     yc_mkdirs(run);
     char *lock = yc_printf("%s/core.lock", run);
-    if (!yc_lock_take(lock)) { fprintf(stderr, "ycode core: another core has %s\n", dir); return 3; }
+    if (!yc_lock_take(lock)) { fprintf(stderr, "rcode core: another core has %s\n", dir); return 3; }
     unsigned char r[32];
     char tok[65];
-    if (uv_random(NULL, NULL, r, sizeof r, 0, NULL) != 0) { fprintf(stderr, "ycode core: no randomness for its token\n"); return 1; }
+    if (uv_random(NULL, NULL, r, sizeof r, 0, NULL) != 0) { fprintf(stderr, "rcode core: no randomness for its token\n"); return 1; }
     for (int i = 0; i < 32; i++) yc_snprintf(tok + i * 2, 3, "%02x", r[i]);
     char *tpath = yc_printf("%s/core.token", run), *ppath = yc_printf("%s/core.pid", run);
     char pid[32];
     yc_snprintf(pid, sizeof pid, "%lld\n", (long long)yc_self_pid());
-    if (!write_private(tpath, tok) || !write_private(ppath, pid)) { fprintf(stderr, "ycode core: %s not writable\n", run); return 1; }
-    const char *lg = getenv("YCODE_CORE_LINGER");
+    if (!write_private(tpath, tok) || !write_private(ppath, pid)) { fprintf(stderr, "rcode core: %s not writable\n", run); return 1; }
+    const char *lg = getenv("RCODE_CORE_LINGER");
     SERVE.linger = lg && *lg ? atof(lg) : YC_CORE_LINGER;
     SERVE.serving = true;
 #ifndef _WIN32
@@ -2822,8 +2833,8 @@ static int serve_prepare(bool with_inproc) {
 #endif
     core_setup();   /* (yc_core_out: the tray's events in the resident process; else unused, kept for the code that counts it) */
     char *endpoint = yc_core_endpoint(dir);
-    if (!yc_clients_listen(&CORE.loop, endpoint, tok, client_gone, with_inproc)) { fprintf(stderr, "ycode core: cannot listen on %s\n", endpoint); return 1; }
-    fprintf(stderr, "ycode core: pid %s on %s%s\n", pid, endpoint, with_inproc ? " (with the tray)" : "");
+    if (!yc_clients_listen(&CORE.loop, endpoint, tok, client_gone, with_inproc)) { fprintf(stderr, "rcode core: cannot listen on %s\n", endpoint); return 1; }
+    fprintf(stderr, "rcode core: pid %s on %s%s\n", pid, endpoint, with_inproc ? " (with the tray)" : "");
     free(endpoint); free(tpath); free(ppath); free(lock); free(run); free(dir);
     return 0;
 }
@@ -2861,7 +2872,7 @@ int yc_core_resident_status(void) { return resident_rc; }
 const yc_link_impl YC_LINK_RESIDENT = { resident_start, NULL, inproc_stop, inproc_send, inproc_take, inproc_stats, inproc_state, NULL };
 
 /* J11: in a turn where the person named roles, the agent's start_thread for one of them is answered here (allowed),
- * once per role named; the setting agents.namedNoAsk (on). ycode answering by the person's setting, not a mode of
+ * once per role named; the setting agents.namedNoAsk (on). rcode answering by the person's setting, not a mode of
  * the agent's (shown as answered). Seen by the request's input: a JSON object with "task" and a "role" named (Claude
  * gives the tool's input; Codex's MCP elicitation does not: asked as before) */
 bool yc_permission_named(yc_thread *t, yc_item *it) {

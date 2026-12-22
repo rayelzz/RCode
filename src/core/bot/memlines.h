@@ -1,6 +1,6 @@
 /* A bot's MEMORY.md as lines (docs/design/bot/memory.md M1): pure, fuzz_memlines, test_memlines.
  *
- * A fact is one bullet line: "- 2026-12-02 Rule(ycode): text · from: automation X". The date, the kind and its scope,
+ * A fact is one bullet line: "- 2026-12-02 Rule(rcode): text · from: automation X". The date, the kind and its scope,
  * and the source mark are each optional; the kinds are Rule, Prefers, Decided (the owner's: protected), Lesson,
  * Fact. An untyped line opening with a standing word ("always", "never", "不要", "以后"…) is protected as well. Lines
  * in a code fence, headings, paragraphs and blank lines are not facts and are kept as they are. A fact's identity
