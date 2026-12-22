@@ -3,7 +3,8 @@
 #   base < text < syntax;  base < proto;  base < os;  base < media;  base < diagram;
 #   core: base proto text syntax media os;   ui: base proto text syntax media diagram os (and CUI).
 # core and ui never include each other: they meet only in proto/ (messages, the link).
-# Also: CUI only in ui/; the UI does not open the project's files itself (CLAUDE.md R1), except the
+# toolbox: the macOS toolbox, a program of its own (a plugin): base proto media os, the kit of ui, the scheduler of core.
+# Also: CUI only in ui/ and toolbox/; the UI does not open the project's files itself (CLAUDE.md R1), except the
 # files listed in R1_EXCEPTIONS, each with the reason it still does.
 # Prints what breaks a rule and exits 1. tests/run.sh runs it.
 cd "$(dirname "$0")/.."
@@ -20,14 +21,16 @@ allowed() {   # allowed <layer>: the include prefixes it may use
     diagram) echo "base diagram" ;;
     core)   echo "base proto text syntax media os core" ;;
     ui)     echo "base proto text syntax media diagram os ui" ;;
+    toolbox) echo "base proto media os ui toolbox" ;;
     esac
 }
 
-for layer in base proto text syntax media diagram os core ui; do
+for layer in base proto text syntax media diagram os core ui toolbox; do
     ok=" $(allowed $layer) "
     while IFS= read -r hit; do
         file=${hit%%:*}
         rest=${hit#*:}; line=${rest%%:*}
+        [ "$layer" = toolbox ] && [[ $rest == *'"core/sched.h"'* ]] && continue
         dep=$(sed -n 's/.*#include "\([a-z_]*\)\/.*/\1/p' <<<"$rest")
         if [[ "$ok" != *" $dep "* ]]; then
             echo "check-deps: $file:$line: $layer may not include $dep/"
@@ -37,7 +40,7 @@ for layer in base proto text syntax media diagram os core ui; do
 done
 
 while IFS= read -r hit; do
-    case $hit in src/ui/*) ;; *) echo "check-deps: $hit: CUI is for src/ui only"; status=1 ;; esac
+    case $hit in src/ui/*|src/toolbox/*) ;; *) echo "check-deps: $hit: CUI is for src/ui and src/toolbox only"; status=1 ;; esac
 done < <(grep -rn '#include <cui/' src)
 
 # the tray (ui/tray/, run in the resident process `ycode --core` beside the core: batch 11): base, proto, os and ui/lang;
@@ -58,6 +61,7 @@ R1_EXCEPTIONS=(
     src/ui/editor/park.c     # files over 1 MB, read or mapped by the editor (remote: a range resource, design 18.2)
     src/ui/test/selftest.c   # self tests
     src/ui/test/bench.c      # benchmarks
+    src/ui/test/plugin_program.c   # self tests (a plugin's program)
 )
 while IFS= read -r hit; do
     file=${hit%%:*}
@@ -102,6 +106,6 @@ while IFS= read -r hit; do
     grep -q '_WIN32' "$file" && continue   # (a file with its own Windows branch)
     echo "check-deps: $hit: setenv/unsetenv (Windows has neither: _putenv_s, or unit_setenv in the unit tests)"
     status=1
-done < <(grep -rnE '(^|[^_a-zA-Z])(un)?setenv\(' src tests --include='*.c' --include='*.h' | grep -v '_posix\.c:\|_mac\.c:\|_mac\.m:\|^tests/unit/unit\.h:')
+done < <(grep -rnE '(^|[^_a-zA-Z])(un)?setenv\(' src tests --include='*.c' --include='*.h' | grep -v '^src/toolbox/\|_posix\.c:\|_mac\.c:\|_mac\.m:\|^tests/unit/unit\.h:')
 
 exit $status

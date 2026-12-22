@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import runpy
 import sqlite3
 import struct
 import subprocess
@@ -187,8 +186,7 @@ def mock():
         send(type="result",subtype="success",is_error=False,result="交互验证完成。",session_id="test-visual")
 
 def check(folder):
-    fx=runpy.run_path(str(Path(__file__).with_name("rcode-c99.py")))
-    assert fx["identity"]["CFBundleIdentifier"]=="com.rayelzz.rcode.dev"
+    from core_client import Client,exe,resources,wait_until
     data=folder/"data"
     project=folder/"project"
     data.mkdir()
@@ -210,12 +208,11 @@ def check(folder):
     (data/"agents.json").write_text(json.dumps(agents))
     env=dict(PATH=os.environ["PATH"],HOME=str(folder),RCODE_DATA_DIR=str(data),YCODE_NO_TRAY="1",SHELL="/bin/sh",
              YCODE_SELFTEST=str(project),USER=os.environ["USER"],LANG="en_US.UTF-8")
-    resources=re.findall(r"RK_[A-Z_0-9]+",fx["header"].split("RK_NONE =",1)[1].split("}",1)[0])
     for first in (True,False):
-        process=subprocess.Popen([fx["exe"],"--core"],env=env)
+        process=subprocess.Popen([exe,"--core"],env=env)
         try:
-            fx["wait_until"](lambda:(data/"run/core.sock").exists())
-            client=fx["Client"](data,"local",capabilities=1)
+            wait_until(lambda:(data/"run/core.sock").exists())
+            client=Client(data,"local",capabilities=1)
             client.sock.settimeout(35)
             if first:
                 client.setting("agents.ycodeTools",False)
@@ -245,7 +242,7 @@ def check(folder):
             seq=matches[0][0]
             assert any(r[0]>seq and r[1]==2 for r in rows)
             assert sum(r[1]==15 for r in rows)==1
-            fx["wait_until"](lambda:len(list((data/"visuals"/str(thread)).glob("*.html")))==1)
+            wait_until(lambda:len(list((data/"visuals"/str(thread)).glob("*.html")))==1)
             for key,n,attachment,expect in [("RK_PAGE",0,None,1),("RK_HTML",seq,ref,1),("RK_HTML",seq+1,ref,4),("RK_HTML",seq,"../state.sqlite",4)]:
                 code=resources.index(key)+1
                 client.send(attachment,kind="CMD_SUB",thread=thread,i1=code,i2=n)
@@ -259,7 +256,7 @@ def check(folder):
                 if key=="RK_HTML" and expect==1:
                     assert html[-80:] in values[-1] and "原始文件已改变" not in values[-1]
             print("可视化回复验证通过", "首次发布" if first else "重启回看",result["htmlRender"]["heights"])
-            old=fx["Client"](data,"legacy")
+            old=Client(data,"legacy")
             old.send(kind="CMD_SUB",thread=thread,i1=resources.index("RK_PAGE")+1)
             while True:
                 value,event=old.receive(kind="EV_RES")
@@ -287,7 +284,7 @@ def check(folder):
                     assert sum(r[0]==2 for r in items)==int(name=="acp-plain")
                     if pages:
                         sub=data/"visuals"/str(other)
-                        fx["wait_until"](lambda:len(list(sub.glob("*.html")))==len(pages))
+                        wait_until(lambda:len(list(sub.glob("*.html")))==len(pages))
                         if name=="acp-http":
                             client.send("同名工具",kind="CMD_PROMPT",thread=other)
                             while True:
@@ -325,7 +322,7 @@ def check(folder):
                                 assert f[8]==4
                                 break
                         client.send(kind="CMD_REVERT",thread=other,i1=0,seq=3)
-                        fx["wait_until"](lambda:not list(sub.glob("*.html")))
+                        wait_until(lambda:not list(sub.glob("*.html")))
                     client.send(kind="CMD_DELETE_THREAD",thread=other)
                     client.receive(kind="EV_THREAD_GONE")
                     print("验证通过",name)
@@ -339,14 +336,14 @@ def check(folder):
     if "--ui" in sys.argv:
         env.update(YCODE_SELFTEST_VISUAL="all",YCODE_SHOT_DIR=str(folder),YCODE_LANG="zh-CN",
                    YCODE_DARK="1",YCODE_WINDOW=os.getenv("YCODE_WINDOW","1160x900"))
-        run=subprocess.run([fx["exe"],"--open-thread="+str(thread)],env=env,capture_output=True,timeout=22)
+        run=subprocess.run([exe,"--open-thread="+str(thread)],env=env,capture_output=True,timeout=22)
         assert b"selftest: passed" in run.stderr,run.stderr.decode(errors="replace")[-1300:]
         for suffix in ["","-full","-zoom","-back","-wide","-fill","-top"]:
             assert (folder/("visual"+suffix+".png")).stat().st_size>5000
         print("验证通过 桌面内嵌、全屏、缩放、返回、主题和三档宽度")
         if not os.getenv("RCODE_VISUAL_SAMPLE"):
             env.update(YCODE_SELFTEST_VISUAL="tap",YCODE_WINDOW="900x700")
-            run=subprocess.run([fx["exe"],"--open-thread="+str(thread)],env=env,capture_output=True,timeout=15)
+            run=subprocess.run([exe,"--open-thread="+str(thread)],env=env,capture_output=True,timeout=15)
             log=run.stderr.decode(errors="replace")
             heights=[int(x) for x in re.findall(r"内容高 (\d+)",log)]
             assert "selftest: passed" in log and len(heights)==3 and heights[0]<heights[1] and heights[2]==heights[0],log[-1080:]

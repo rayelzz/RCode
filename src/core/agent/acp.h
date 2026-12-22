@@ -21,6 +21,8 @@ typedef struct {
     void (*on_exit)(yc_rpc *r, int64_t status, const char *stderr_tail, void *u);
     /* optional: the bytes of stdout and stderr as they come, for a child that prints text (claude auth login) */
     void (*on_raw)(yc_rpc *r, const char *data, size_t n, void *u);
+    /* optional: stderr's alone, as it comes (a plugin's program: its log) */
+    void (*on_log)(yc_rpc *r, const char *data, size_t n, void *u);
 } yc_rpc_handlers;
 
 /* argv[0] is the resolved executable. Returns NULL with *err set on failure. */
@@ -41,6 +43,8 @@ void yc_rpc_send(yc_rpc *r, yyjson_mut_doc *doc);
 void yc_rpc_write_raw(yc_rpc *r, const char *text);
 /* Ends the process group: SIGTERM now, SIGKILL after a grace period. */
 void yc_rpc_kill(yc_rpc *r);
+/* The end of its input, which a program ends on by itself; still there after grace_ms, yc_rpc_kill. */
+void yc_rpc_end(yc_rpc *r, int grace_ms);
 void yc_rpc_set_user(yc_rpc *r, void *u);
 /* Leave out the "jsonrpc":"2.0" member (codex app-server's wire format). */
 void yc_rpc_set_bare(yc_rpc *r, bool bare);

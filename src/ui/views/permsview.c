@@ -122,10 +122,8 @@ static void files_section(cui_ctx *ui) {
 static void control_section(cui_ctx *ui) {
     char desc[600];
     const struct { const char *id, *pane; int label, desc, state; } rows[] = {
-#ifndef RCODE_C99_TOOLS
         { "perms-screen", PANE("Privacy_ScreenCapture"), TR_perms_screen, TR_perms_screen_desc, P.screen },
         { "perms-access", PANE("Privacy_Accessibility"), TR_perms_accessibility, TR_perms_accessibility_desc, P.access },
-#endif
         { "perms-apps", PANE("Privacy_AppBundles"), TR_perms_app_management, TR_perms_app_management_desc, -1 },
     };
     kit_section(ui, TR(perms_group_control)) {

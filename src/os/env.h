@@ -10,6 +10,7 @@
 
 void yc_env_prepare(void);                   /* before yc_env_init runs on a thread of its own */
 void yc_env_init(void);                      /* blocking (the login shell): on a thread of its own, once */
+void yc_env_own(void);                       /* instead: this process's own, which RCode started with the shell's (the toolbox) */
 /* The environment is there: nothing may read it before (it is being written). Any thread. */
 bool yc_env_ready(void);
 /* V11: the environment kept on disk (base/envfile.h): loaded before yc_env_init, so commands need not wait for the

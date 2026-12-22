@@ -7,6 +7,7 @@
 #include "ui/res.h"
 #include "text/searchmatch.h"
 #include "ui/ui_internal.h"
+#include "ui/tray/plugin_menu.h"
 #include "os/wake.h"
 #include <uv.h>
 #include <stdio.h>
@@ -1978,6 +1979,9 @@ void model_apply(yc_msg *m) {
         yyjson_doc_free(d);
         break;
     }
+    case EV_PLUGIN_STAGED: ui_plugin_staged(m); break;   /* views/pluginview.c: asked about */
+    case EV_PLUGIN_COMMANDS: plugin_menu_take(m->s1, m->i1); break;   /* tray/plugin_menu.c */
+    case EV_PLUGIN_ASK: ui_plugin_asked(m); break;   /* views/draftin.c */
     case EV_SKILL_STAGED: ui_skill_staged(m); break;   /* J31: to confirm (views/skillsview.c) */
     case EV_QUOTA_TEST: break;   /* the dialog no longer asks; a remote client may still */
     case EV_PROVIDER_MODELS:   /* the provider dialog's request answered (settingsview.c) */

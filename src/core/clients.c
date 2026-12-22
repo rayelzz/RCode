@@ -29,9 +29,6 @@ extern yc_queue *yc_core_out;
 extern void (*yc_core_wake)(void);
 
 static uint32_t connected = 1u;   /* in process: the window's UI, from the start (it may be told of a failure before its hello) */
-#ifdef RCODE_C99_TOOLS
-static uint32_t panels;
-#endif
 static uint32_t text_clients;
 static bool listening;            /* a core of its own process: clients are connections */
 #define INPROC_ID 1u              /* a core process's client in process (the tray), when it has one */
@@ -189,10 +186,8 @@ static void close_conn(conn *c) {
         connected &= ~yc_client_bit(c->id);
         text_clients &= ~yc_client_bit(c->id);
         by_id[c->id] = NULL;
-#ifdef RCODE_C99_TOOLS
-        panels &= ~yc_client_bit(c->id);
-#endif
-        if (!yc_remote_active(c->id)) yc_toolbox_window(c->id, false);
+        if (!yc_remote_active(c->id)) yc_toolbox_window(c->id);
+        yc_progapi_window(c->id, YC_WINDOW_GONE);
         yc_remote_disconnect(c->id);
         yc_res_client_gone((int)c->id);
         yc_term_client_gone((int)c->id);
@@ -263,12 +258,6 @@ static void on_frame(void *u, yc_msg *m) {
     if (c->closing) { yc_msg_free(m); return; }
     c->last_rx = yc_now();
     if (c->id && m->kind == CMD_BYE) { c->bye = true; yc_msg_free(m); return; }   /* (its connection ends next) */
-#ifdef RCODE_C99_TOOLS
-    if ((panels & yc_client_bit(c->id)) && m->kind!=CMD_TOOLBOX && m->kind!=CMD_PING) {
-        yc_msg_free(m);
-        return;
-    }
-#endif
     if (c->id && m->kind == CMD_PING) c->waited = m->i1;
     if (c->id && m->kind == CMD_HELLO) { yc_msg_free(m); close_conn(c); return; }
     if (!c->id) {
@@ -300,12 +289,6 @@ static void on_frame(void *u, yc_msg *m) {
         c->id = id;
         c->pid = m->i2;
         c->raise_only = yc_remote_active(id) || (m->s2 && !strcmp(m->s2, "raise"));
-#ifdef RCODE_C99_TOOLS
-        if (m->s2 && !strncmp(m->s2,"tool:",5)) {
-            panels |= yc_client_bit(id);
-            c->raise_only=true;  /* 不计入工作台窗口，也不接收唤起命令 */
-        }
-#endif
         by_id[id] = c;
         if (!c->raise_only) { W.lost = false; W.lost_work = 0; clients_changed(); }   /* a window back: the one lost is not shown any more */
         fprintf(stderr, "ycode core: client %u (%s) connected\n", id, m->s2 ? m->s2 : "?");
@@ -446,11 +429,6 @@ void yc_route(yc_msg *m) {
         yc_msg *copy = yc_remote_projection(m,&to,&web);
         if (copy) deliver(copy,web);
     }
-#ifdef RCODE_C99_TOOLS
-    /* 独立工具窗口只接收点名的工具消息与连接控制，屏蔽会话及设置广播。 */
-    if (m->kind!=EV_BYE && !(m->to && (m->kind==EV_TOOLBOX || m->kind==EV_HELLO)) &&
-        m->kind!=EV_PONG) to &= ~panels;
-#endif
     if (!to) { st.dropped++; yc_msg_free(m); return; }
     st.routed++;
     if (to != connected) st.to_one++;

@@ -127,6 +127,16 @@ enum {
     EV_FORKED,        /* thread 来源，base 新会话，ver 请求号，s1 失败提示 */
     EV_REMOTE,         /* 专用通道的身份、版本、权限和回执。仅发往指定连接 */
     EV_SIDEBAR,       /* 侧栏任务结果，仅回到请求窗口 */
+    EV_PLUGIN_STAGED,  /* a plugin fetched and read, to agree to (core/plugin/install.c): s1 its token (CMD_PLUGIN CONFIRM / DISCARD), s2 JSON
+                          {id, version, name, description, author, homepage, license, from, where, rights, files, bytes, old (the version
+                          it replaces, none when new), linked} */
+    EV_PLUGIN_COMMANDS,   /* what the plugins with a program add (core/plugin/program.c), whole each time: s1 JSON [{id, name, selected (told of a selected text), commands: [{id,
+                          title, icon, menu, palette, composer, selection, shortcut (as its program says it)}], panels: [{id, title, icon,
+                          place}]}]; the names a language each. To the windows and the tray, at their start and when it changes.
+                          i1 1: a window on another computer, told by its own computer too (remote/desktop.go sets it) */
+    EV_PLUGIN_ASK,     /* a plugin's program asks a window for something (core/plugin/progapi.c), s4 the plugin: s1 "draft" s2 a text and s3
+                          files (a JSON list of whole paths) for the composer of project / thread (0: the person says where), "open" s2 a
+                          panel of its; ver answered with CMD_PLUGIN RECEIVED. "wake": to the tray, a window opened for it. i1 as EV_PLUGIN_COMMANDS' */
     EV_KINDS           /* not a kind: the count, for proto/route.c's table */
 };
 
@@ -288,6 +298,14 @@ enum {
     CMD_HTML_THEME,   /* 当前查看端的颜色表，只用于后台预览 */
     CMD_SIDEBAR,      /* thread 是工作目录，s1 是逐行路径，s2 参数，s3 分支，s4 第二参数 */
     CMD_FORGE,        /* a comment on a pull request or an issue, a pull request merged (proto/forge.h); EV_GIT_DONE */
+    CMD_PLUGIN,       /* plugins (core/plugin/): i1 YC_PLUGIN_*: ADD s1 a folder, a .zip or a GitHub address, i2 1 the folder used where it
+                         is (a plugin being written); INSTALL s1 one of the marketplace's; CONFIRM / DISCARD s1 a staged one's token;
+                         ENABLE s1 an id, i2 1 on; REMOVE, UPDATE ("" all), ROLLBACK s1 an id; REFRESH the marketplace asked now;
+                         NEW s1 a name: a plugin to start from, used at once (EV_FILE_OP's folder: s1 of RK_PLUGINS' "mine"); REMOVE i2 1
+                         what it kept too (<data>/plugins/data). Of its program (program.c): RUN s1 its id, s2 a command or a panel's
+                         "do", s3 its arguments (JSON, NULL none), s4 the panel it is from, project / thread where it was asked;
+                         RESTART s1 its id; RECEIVED ver an EV_PLUGIN_ASK's; SELECTED s2 the text just selected
+                         in RCode (to the programs that are told). i3 1, from a window on another computer: this computer's own plugin */
 
     /* new kinds go at the end (both enums): a core and a client of different builds number them the same (YC_PROTO_VERSION) */
 };
@@ -297,6 +315,8 @@ enum {
 enum { YC_MCP_SET = 1, YC_MCP_DELETE, YC_MCP_ENABLE, YC_MCP_IMPORT, YC_MCP_TEST, YC_MCP_OWN, YC_MCP_LOGIN, YC_MCP_LOGIN_CANCEL };   /* LOGIN (J45): s1 a Codex agent, s2 its server */
 enum { YC_MCP_LOGIN_NONE = 0, YC_MCP_LOGIN_STARTING, YC_MCP_LOGIN_WAITING, YC_MCP_LOGIN_DONE, YC_MCP_LOGIN_FAILED };   /* RK_MCP's "login" state */   /* OWN (J43): s1 "claude" / "codex", s2 a name of its own, i2 1 on */   /* CMD_MCP's ops (TEST: s1 a library server's name) */
 enum { YC_SKILL_STAGE = 1, YC_SKILL_INSTALL, YC_SKILL_DISCARD, YC_SKILL_REMOVE, YC_SKILL_ENABLE, YC_SKILL_UPDATE, YC_SKILL_UPDATE_APPLY };   /* CMD_SKILL's ops (STAGE s2: a role's own; ENABLE s1 a name, i2 on) */   /* CMD_SKILL's ops */
+enum { YC_PLUGIN_ADD = 1, YC_PLUGIN_INSTALL, YC_PLUGIN_CONFIRM, YC_PLUGIN_DISCARD, YC_PLUGIN_ENABLE, YC_PLUGIN_REMOVE, YC_PLUGIN_UPDATE,
+       YC_PLUGIN_ROLLBACK, YC_PLUGIN_REFRESH, YC_PLUGIN_NEW, YC_PLUGIN_RUN, YC_PLUGIN_RESTART, YC_PLUGIN_RECEIVED, YC_PLUGIN_SELECTED };   /* CMD_PLUGIN's ops */
 enum { YC_ROLE_SET = 1, YC_ROLE_DELETE, YC_ROLE_AGENT };   /* CMD_ROLE's ops */
 enum { YC_STORE_KEEP = 1, YC_STORE_DELETE, YC_STORE_RESTORE, YC_STORE_TRASH };   /* CMD_STORAGE's ops */
 /* a bot's memory (core/bot/memory.c): who changed it (a history row's "by"); the window's edits (CMD_BOT_MEMORY) */
@@ -466,7 +486,7 @@ enum {
     RK_WTCAN,          /* worktree step 3: id a root: "" a worktree can be made from it, else why not (a message id: a linked worktree,
                           a bare repository, no commit yet, git older than 2.17) */
     RK_STASHES,        /* F7's stash: id a root: "stash@{N} \t time \t message" a line (YC_STASH_MAX at most); RK_COMMIT shows one */
-    RK_THEMES,         /* S6: <data>/themes' files, "name \t length \n bytes" each (length -1: too large, no bytes); "more \t N \n" past 30 */
+    RK_THEMES,         /* S6: <data>/themes' files, "name \t length \n bytes" each (length -1: too large, no bytes); "more \t N \n" past 62 */
     RK_BOT_ACTIVITY,   /* id a bot (its home): JSON [{at, kind (0 an automation's run, 1 a memory change, 2 work sent out), title, status
                           (YC_BOTRUN_*, YC_MEMBY_*), thread, added, removed}], newest first, at most 100 (docs/design/bot/page.md) */
     RK_BOT_MEMORY,     /* id a bot (its home): JSON {facts: [{line, text, kind, owner, marked, from}], more, tidy, tidying, pending: [{id, at, label, line, text, kind}],
@@ -514,6 +534,16 @@ enum {
                           YC_PROMPT_BYTES of each at most (longer: left out), no text twice; invalidated as one is sent */
     RK_HTML,           /* 已发布的交互页，id 为会话，n 为条目序号，path 为附件编号 */
     RK_FORGE,          /* id a root, path what: the repository's pull requests and issues, by gh (proto/forge.h) */
+    RK_PLUGINS,        /* the plugins here (core/plugin/store.c): JSON {plugins: [{id, version, name, description, author, homepage, license,
+                          contributes, enabled, from (market, github, file, folder), where, folder, rights, colors, previous, bad, update,
+                          asks (the update can do more: it is asked about), busy, program {state (off, starting, running, failed), error}}], busy: [ids being fetched], market: {state (idle,
+                          checking, ok, failed), at, error}} */
+    RK_MARKET,         /* the marketplace's plugins (core/plugin/market.c): JSON [{id, version, name, description, author, homepage, license,
+                          updated, size, fits, official, has {themes: [names], ...}, colors, rights}], from its signed index */
+    RK_LANGPACKS,      /* the interface languages plugins bring: path "" all: "tag \t name \t plugin" a line; path a tag: its file (ui/lang/pack.c) */
+    RK_PANEL,          /* a plugin's panel (core/plugin/program.c), path "owner/name#panel": JSON {state (starting, ready, failed), error, panel
+                          (plugin/paneldef.h)}; its program started for it, and told while someone looks */
+    RK_PLUGIN_LOG,     /* path "owner/name": what its program said (stderr and its log messages), its last YC_PROG_LOG bytes */
     RK_KINDS
 };
 #define YC_PROMPTS_MAX 300

@@ -1365,13 +1365,11 @@ static void pointer(cui_ctx *ui, cui_canvas_result r, bool over_bar) {
         if (m.x > D.area.x + D.area.w) D.sx += 2 * D.cw;   /* and sideways */
         if (m.x < D.area.x + D.gutter && D.sx > 0) D.sx -= 2 * D.cw;
     }
-#ifdef RCODE_C99_TOOLS
-    if (!down && D.selecting && has_selection() && sel_to()-sel_from()<=(128u<<10)) {
+    if (!down && D.selecting && has_selection() && sel_to()-sel_from()<=(128u<<10) && ui_selection_wanted()) {
         char *selected=yc_text_dup(D.text,sel_from(),sel_to()-sel_from());
-        ui_toolbox_selected(selected);
+        ui_text_selected(selected);
         free(selected);
     }
-#endif
     if (!down) D.selecting = false;
 }
 
@@ -1875,13 +1873,12 @@ static void editor_frame(cui_ctx *ui) {
             if (kit_menu_item(ui, TR(cmd_copy_reference), .keys = UI_K_COPY_REFERENCE)) copy_reference();
             kit_menu_separator(ui);
             if (kit_menu_item(ui, TR(editor_ask), .disabled = !has_selection())) ask_agent();
-#ifdef __APPLE__
-            if (kit_menu_item(ui, TR(toolbox_translate), .disabled = !has_selection() || sel_to()-sel_from()>(128u<<10))) {
+            int pick = ui_selection_menu(ui, has_selection() && sel_to()-sel_from()<=(128u<<10));
+            if (pick >= 0) {
                 char *selected=yc_text_dup(D.text,sel_from(),sel_to()-sel_from());
-                ui_cmd(CMD_TOOLBOX,0,0,"translate",selected,0,0);
+                ui_selection_use(pick, selected);
                 free(selected);
             }
-#endif
             if (kit_menu_item(ui, TR(cmd_comment), .keys = UI_K_COMMENT, .disabled = !editable)) toggle_comment();
             bool blocks = D.lang && D.lang->block_comments && D.lang->block_comments[0].open;
             if (kit_menu_item(ui, TR(cmd_block_comment), .keys = UI_K_BLOCK_COMMENT, .disabled = !editable || !blocks)) ed_block_comment();

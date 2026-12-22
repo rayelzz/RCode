@@ -73,6 +73,7 @@ int main(void) {
     test_cmdshim();
     test_wtname();
     test_forge();
+    test_plugin();
     test_lint();
     test_suggest();
     test_editing();

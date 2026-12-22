@@ -89,7 +89,7 @@ static void set_kinds(void) {
 
 const char *ui_translate_lang(void) {
     const char *set = ui_pref_text(PREF_TEXT_TR_LANG);
-    return set && *set ? set : yc_tr_tag(yc_tr_locale());
+    return set && *set ? set : ui_language_tag();
 }
 
 /* the language as people read it: the interface's own name for a language it has, else the tag */

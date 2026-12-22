@@ -105,6 +105,8 @@ static ui_pref_def defs[PREF_COUNT] = {   /* 启动时根据测试环境和版�
     [PREF_TRANSLATE_SEND] = { "translation.send", PREF_SWITCH, 0, 0, 1, NULL },     /* the core reads it (agent/sendtr.c) */
     [PREF_UI_ZOOM] = { "ui.zoom", PREF_CHOICE, 2, 0, UI_ZOOMS - 1, zooms },
     [PREF_BOTS] = { "bots.enabled", PREF_SWITCH, 0, 0, 1, NULL },   /* the core reads it too (core/bot/bot.c yc_bots_on) */
+    [PREF_PLUGIN_UPDATE] = { "plugins.autoUpdate", PREF_SWITCH, 1, 0, 1, NULL },   /* the core reads it (plugin/market.c) */
+    [PREF_PLUGIN_TOOLBOX] = { "plugins.toolbox", PREF_SWITCH, 1, 0, 1, NULL },     /* the core and the tray read it too */
 };
 
 static struct {
@@ -147,8 +149,9 @@ void ui_zoom_step(int d) {
 
 /* the language the setting means: the system's for auto (English in a self test, so its text does
  * not depend on the machine; YCODE_LANG overrides) */
-static void apply_language(void) {
+void ui_language_apply(void) {
     int v = S.value[PREF_LANGUAGE], locale = YC_TR_EN_US;
+    if (ui_langs_base() >= 0) { yc_tr_set_locale(ui_langs_base()); return; }   /* a plugin's language: the built-in one under it */
     if (v > 0) locale = yc_tr_match(languages[v]);
     else if (getenv("YCODE_LANG")) locale = yc_tr_match(getenv("YCODE_LANG"));
     else if (!selftest_enabled()) {
@@ -165,7 +168,7 @@ static void apply_values(void) {
     ui_code_line = roundf(ui_code_font * 20 / 13);   /* Winc's: 12 -> 18 */
     ui_term_font = (float)S.value[PREF_TERM_SIZE];
     ui_smooth_caret = S.value[PREF_CARET];
-    apply_language();
+    ui_language_apply();
 }
 
 static void send(int p) {
@@ -304,7 +307,7 @@ void ui_pref_set_json(const char *key, const char *json) {
 
 static const char *const text_keys[PREF_TEXTS] = { "worktree.location", "worktree.branchPrefix", "terminal.shell", "translation.agent",
                                                     "translation.model", "translation.effort", "translation.language",
-                                                    "translation.sendLanguage", "chat.defaultAgent", "chat.defaultModel" };
+                                                    "translation.sendLanguage", "chat.defaultAgent", "chat.defaultModel", "ui.languagePack" };
 static char text_val[PREF_TEXTS][1024];
 
 const char *ui_pref_text(int which) { return which >= 0 && which < PREF_TEXTS ? text_val[which] : ""; }

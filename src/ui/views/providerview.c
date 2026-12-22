@@ -584,11 +584,10 @@ static void import_dialog(cui_ctx *ui) {
     }
 }
 
-static struct { bool open; char id[96]; int uses[8], count; } removal;
+static struct { bool open; char id[96]; } removal;
 
 static void remove_profile(const ui_agent *a) {
-    removal.count = ui_toolbox_uses(a->id, removal.uses);
-    if (!removal.count) { ui_cmd(CMD_AGENT_ACCOUNT, 0, 0, a->id, NULL, 0, 0); return; }
+    if (strcmp(a->id, ui_pref_text(PREF_TEXT_TR_AGENT))) {   /* chosen for the translation: asked first */ ui_cmd(CMD_AGENT_ACCOUNT, 0, 0, a->id, NULL, 0, 0); return; }
     yc_snprintf(removal.id, sizeof removal.id, "%s", a->id);
     removal.open = true;
 }
@@ -598,7 +597,7 @@ void ui_provider_dialog(cui_ctx *ui) {
         const ui_agent *a = model_agent(removal.id);
         if (!a) { removal.open = false; return; }
         kit_dialog(ui, a->name, &removal.open, .width = 440, .description = TR(toolbox_in_use)) {
-            for (int i = 0; i < removal.count; i++) kit_text(ui, yc_tr(removal.uses[i]));
+            kit_text(ui, TR(settings_group_translation));
             kit_dialog_footer(ui) {
                 if (kit_button(ui, "cancel", TR(common_cancel), KIT_BUTTON_GHOST, true)) removal.open = false;
                 if (kit_button(ui, "remove", TR(common_remove), KIT_BUTTON_DANGER, true)) {

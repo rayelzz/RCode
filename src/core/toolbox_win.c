@@ -44,10 +44,8 @@ void yc_toolbox_stop(void) {
     stopping=true;
     for (int i=1;i<=YC_CLIENTS;i++) cancel(i);
 }
-void yc_toolbox_settings(void) {}
-void yc_toolbox_window(uint32_t id,bool joined) {
+void yc_toolbox_window(uint32_t id) {
     if (!id || id>YC_CLIENTS) return;
-    (void)joined;
     cancel(id);
     clients[id].epoch++;
 }
@@ -111,6 +109,7 @@ void yc_toolbox_command(const yc_msg *m) {
     if (!id || id>YC_CLIENTS || !m->s1 || stopping || yc_remote_active(id)) return;
     if (!strcmp(m->s1,"win-cancel")) { cancel(id); return; }
     if (strncmp(m->s1,"win-",4)) return;
+    if (!yc_setting_bool("plugins.toolbox",true) && strcmp(m->s1,"win-note-save")) return;   /* 插件关掉后只保存没存完的笔记 */
     cancel(id);
     work *w=calloc(1,sizeof *w);
     if (!w) abort();

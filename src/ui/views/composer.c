@@ -1,5 +1,6 @@
 /* 输入框支持附件和 @ 引用，底部显示模型、权限和执行者的其他选项。 */
 #include "ui/ui_internal.h"
+#include "ui/tray/plugin_menu.h"
 #include "ui/views/composer_picker.h"
 #include "base/util.h"   /* (strncasecmp under MSVC) */
 #include "text/fuzzy.h"
@@ -370,20 +371,20 @@ void ui_composer_attached(int64_t thread, int64_t project, int seq, const char *
     if (t) attach(t, path);
 }
 
-bool ui_toolbox_insert(ui_thread *t, const char *text, const char *path) {
-    if (!t || !t->project || t->id < 0 || (path && t->nattach >= ATTACH_MAX)) return false;
+bool ui_draft_insert(ui_thread *t, const char *text, const char *const *files, int n) {   /* all of it, or nothing */
+    if (!t || !t->project || t->id < 0 || t->nattach + n > ATTACH_MAX) return false;
     if (text && *text) {
         char *draft = ui_draft(t);
-        size_t n = strlen(text), used = strlen(draft);
-        if (n + used + 2 > UI_DRAFT_CAP) {
-            if (t->nattach >= ATTACH_MAX || npastes == PASTES) return false;
-            paste_text(t,text,n);
+        size_t len = strlen(text), used = strlen(draft);
+        if (len + used + 2 > UI_DRAFT_CAP) {
+            if (t->nattach + n >= ATTACH_MAX || npastes == PASTES) return false;
+            paste_text(t,text,len);
         } else {
             if (used) draft[used++] = '\n';
-            memcpy(draft + used, text, n + 1);
+            memcpy(draft + used, text, len + 1);
         }
     }
-    if (path && *path) choose_file(t,path);
+    for (int i = 0; i < n; i++) if (files[i] && *files[i]) choose_file(t,files[i]);
     t->caret_end = t->want_focus = true;
     return true;
 }
@@ -928,6 +929,7 @@ static void composer_tools(cui_ctx *ui, void *user) {
     if (t->is_draft && !(wp && wp->bot)) where_picker(ui, t);   /* a bot's: in its folder, always */
     else if (t->worktree) worktree_chip(ui, t);   /* (A9: no English literal) */
     stash_chip(ui, t);
+    ui_composer_commands(ui, t);
     cui_box_end(ui);
 }
 
@@ -1501,13 +1503,10 @@ void ui_composer(cui_ctx *ui, ui_thread *t) {
     /* 键盘激活回复按钮的回车不能再触发同一帧的发送。 */
     bool defer_focus = replying && t->want_focus && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE));
     int ev = 0;
-#ifdef _WIN32
-    bool mic = !ui_remote();
-#elif defined(__APPLE__)
-    bool mic = true;
-#else
-    bool mic = false;
-#endif
+    const plugin_item *speak = ui_composer_mic();   /* a plugin's voice command */
+    bool mic = speak || (!ui_remote() && ui_toolbox_on());
+    char speak_tip[120];
+    yc_snprintf(speak_tip, sizeof speak_tip, "%s", speak ? plugin_text(speak->title) : TR(toolbox_voice));
     /* 先消费本帧的焦点请求，让菜单关闭时能把焦点交还给下一帧。 */
     bool focus = t->want_focus && !defer_focus;
     t->want_focus = defer_focus;
@@ -1522,7 +1521,7 @@ void ui_composer(cui_ctx *ui, ui_thread *t) {
                                    .busy = busy, .max_lines = max_lines, .attachments = names, .attachment_count = nn, .attachment_images = thumbs, .attachment_icons = icons, .attachment_tips = tips, .removed = &removed, .opened = &opened,
                                    .atoms = atoms, .atom_count = natoms, .atom_color = ui_c(p->accent), .insert = insert,
                                    .bg = ui_c(p->composer), .border_color = ui_over(p->composer, p->rim), .radius = UI_RADIUS_COMPOSER,
-                                   .attach_tip = TR(composer_attach), .mic_tip = TR(toolbox_voice), .send_tip = TR(composer_send), .stop_tip = TR(dialog_stop_ok),
+                                   .attach_tip = TR(composer_attach), .mic_tip = speak_tip, .send_tip = TR(composer_send), .stop_tip = TR(dialog_stop_ok),
                                    .tools = composer_tools, .tools_user = &tools, .mic = mic, .focus = focus, .button_size = 28, .round_buttons = true, .send_while_busy = t->id > 0,
                                    .caret_end = t->caret_end);
         theme->text_body = body;
@@ -1554,9 +1553,11 @@ void ui_composer(cui_ctx *ui, ui_thread *t) {
             if (draft && model_draft(project, false) != t) { ui_picture_dialog(ui); return; }
         }
     }
-#if defined(__APPLE__) || defined(_WIN32)
-    if (ev & CUI_COMPOSER_RECORD) { t->want_focus = true; ui_toolbox_run("voice", t); }
-#endif
+    if (ev & CUI_COMPOSER_RECORD) {
+        t->want_focus = true;
+        if (speak) ui_plugin_command(speak, NULL, t);
+        else ui_toolbox_run("voice", NULL);
+    }
     if (ev & CUI_COMPOSER_STOP) ui_stop_thread(t);   /* G44: asked when threads it started still work */
     if ((ev & CUI_COMPOSER_REMOVE) && removed >= 0) { if (removed < nq) unquote(t, chip_start + removed); else remove_attachment(t, removed - nq); }
     if ((ev & CUI_COMPOSER_OPEN) && opened >= 0 && opened < nq) {

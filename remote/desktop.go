@@ -312,6 +312,8 @@ func (w *window) stream(ctx context.Context, ui *core, interactive bool) error {
 			}
 		}
 	}()
+	// 本机插件的命令也列在远程窗口里。本机没有打开工作台时没有这些命令，不提示。
+	x.localPeer()
 	timeout := time.NewTimer(25 * time.Second)
 	defer timeout.Stop()
 	for {
@@ -461,9 +463,12 @@ func (x *exchange) outgoing(ctx context.Context, m msg) error {
 		return incompatible
 	case CMD_UI_STATE_SAVE:
 		return writePrivate(filepath.Join(w.dir, "window.json"), []byte(m.S1))
-	case CMD_TOOLBOX:
-		return x.localTool(m)
-	case CMD_SETTINGS_SET, CMD_UPDATE, CMD_RAISE, CMD_REVEAL, CMD_AGENT_ACCOUNT, CMD_AGENT_AUTH, CMD_PROVIDER_MODELS:
+	case CMD_PLUGIN:
+		// I3 为 1 的是本机插件，其余属于工作主机
+		if m.I3 == 1 {
+			return x.localPlugin(m)
+		}
+	case CMD_SETTINGS_SET, CMD_TOOLBOX, CMD_UPDATE, CMD_RAISE, CMD_REVEAL, CMD_AGENT_ACCOUNT, CMD_AGENT_AUTH, CMD_PROVIDER_MODELS:
 		return nil
 	case CMD_PING, CMD_SUB, CMD_UNSUB, CMD_TERM_ACK, CMD_TERM_DETACH, CMD_HTML_THEME:
 		return x.send(m)
@@ -609,33 +614,48 @@ func openLocal(dir string) error {
 	return c.Process.Release()
 }
 
-// 只有从本机窗口发出的采集走这条通道。工作主机没有连接本机工具箱的入口。
-func (x *exchange) localTool(m msg) error {
-	if x.tools == nil {
-		peer, e := connect(dataDir(), "tools", "", "", "")
-		if e != nil {
-			if m.S1 == "status" || m.S1 == "selected" {
-				return nil
+// 连接本机的工作台，把它的插件命令和插件给窗口的内容转过来。来自本机的插件消息用 I1 标为 1。
+func (x *exchange) localPeer() bool {
+	if x.tools != nil {
+		return true
+	}
+	peer, e := connect(dataDir(), "tools", "", "", "")
+	if e != nil {
+		return false
+	}
+	x.tools = peer
+	go func() {
+		for {
+			event, e := peer.next()
+			if e != nil || event.Kind == EV_BYE {
+				return
 			}
-			return x.ui.send(msg{Kind: EV_TOAST, I1: 2, S1: "请先打开本机 RCode 工作台，再使用本机工具箱"})
+			switch event.Kind {
+			case EV_PLUGIN_COMMANDS, EV_PLUGIN_ASK:
+				event.I1 = 1
+			default:
+				continue
+			}
+			if x.ui.send(event) != nil {
+				return
+			}
 		}
-		x.tools = peer
-		go func() {
-			for {
-				event, e := peer.next()
-				if e != nil || event.Kind == EV_BYE {
-					return
-				}
-				if event.Kind == EV_TOOLBOX && x.ui.send(event) != nil {
-					return
-				}
-			}
-		}()
+	}()
+	return true
+}
+
+// 只有从本机窗口发出的操作走这条通道。工作主机没有连接本机插件的入口。
+func (x *exchange) localPlugin(m msg) error {
+	if !x.localPeer() {
+		if m.I1 != YC_PLUGIN_RUN {
+			return nil
+		}
+		return x.ui.send(msg{Kind: EV_TOAST, I1: 2, S1: "请先打开本机 RCode 工作台，再使用本机插件"})
 	}
 	if e := x.tools.send(m); e != nil {
 		x.tools.Close()
 		x.tools = nil
-		return x.ui.send(msg{Kind: EV_TOAST, I1: 2, S1: "本机工具箱连接已断开，请重试"})
+		return x.ui.send(msg{Kind: EV_TOAST, I1: 2, S1: "与本机插件的连接已断开，请重试"})
 	}
 	return nil
 }

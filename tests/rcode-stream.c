@@ -1,5 +1,5 @@
 /* 模拟麦克风每次给出一段音频。第一段返回临时结果后才会发出第二段。 */
-#include "core/tool_stream.h"
+#include "toolbox/stream.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>

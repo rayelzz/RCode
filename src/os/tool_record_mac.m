@@ -265,7 +265,7 @@ void yc_movie_start(void *window,const char *root,bool microphone,bool pointer,b
     CGFloat scale=MIN(w.screen.backingScaleFactor,pixels/MAX(area.size.width,area.size.height));
     NSInteger width=(NSInteger)floor(area.size.width*scale/2)*2,height=(NSInteger)floor(area.size.height*scale/2)*2;
     if (width<16 || height<16) return;
-    NSString *folder=[[NSString stringWithUTF8String:root] stringByAppendingPathComponent:@"toolbox/data/movies"];
+    NSString *folder=[[NSString stringWithUTF8String:root] stringByAppendingPathComponent:@"data/movies"];
     if (![NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES
         attributes:@{NSFilePosixPermissions:@0700} error:NULL]) return;
     NSString *name=[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mov"];

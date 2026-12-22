@@ -263,6 +263,14 @@ void yc_env_init(void) {
     publish();
 }
 
+#ifndef _WIN32
+void yc_env_own(void) {
+    yc_env_prepare();
+    for (char **e = environ; e && *e; e++) env_set(*e);
+    publish();
+}
+#endif
+
 bool yc_env_changed(void) {
     if (!ready_inited) return false;
     uv_mutex_lock(&ready_lock);

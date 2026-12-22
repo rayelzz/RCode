@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #include <assert.h>
+#include "base/channel.h"
 
 static NSPasteboard *board;
 static NSMutableDictionary *focus,*field;

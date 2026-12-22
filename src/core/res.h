@@ -115,6 +115,11 @@ char *yc_res_update_now(yc_rkey key, size_t *n, char **err);   /* update/update.
 char *yc_res_agentopts_now(yc_rkey key, size_t *n, char **err);   /* agents.c: from memory */
 char *yc_res_roles_now(yc_rkey key, size_t *n, char **err);       /* agent/roles.c: from memory */
 YC_RES_COMPUTE(yc_res_skills);       /* agent/skills.c (batch 8 step 4) */
+YC_RES_COMPUTE(yc_res_langpacks);    /* plugin/store.c: the interface languages plugins bring */
+char *yc_res_plugins_now(yc_rkey key, size_t *n, char **err);
+char *yc_res_market_now(yc_rkey key, size_t *n, char **err);   /* plugin/market.c */
+char *yc_res_panel_now(yc_rkey key, size_t *n, char **err);        /* plugin/program.c */
+char *yc_res_plugin_log_now(yc_rkey key, size_t *n, char **err);
 YC_RES_COMPUTE(yc_res_mcp);          /* mcp/mcpstate.c (batch 8 step 5) */
 char *yc_res_toolout_now(yc_rkey key, size_t *n, char **err);
 

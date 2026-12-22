@@ -7,6 +7,7 @@
 !/NOTICE
 !/THIRD-PARTY-LICENSES.txt
 !/CMakeLists.txt
+!/src/toolbox/CMakeLists.txt
 !/Makefile
 
 !/src/
@@ -72,6 +73,8 @@
 !/tests/unit/*.c
 !/tests/unit/*.h
 !/tests/unit/data/**
+!/tests/plugins/*/main.py
+!/tests/plugins/*/rcode-plugin.json
 !/tests/fuzz/CMakeLists.txt
 !/tests/fuzz/*.c
 !/tests/fuzz/*.h
@@ -84,6 +87,9 @@
 !/packaging/**/
 !/packaging/*.cmake
 !/packaging/channels.conf
+!/packaging/plugins/*/rcode-plugin.json
+!/packaging/plugins/toolbox/Info.plist.in
+!/packaging/windows/toolbox.json
 !/packaging/linux/Dockerfile
 !/packaging/linux/*.desktop
 !/packaging/macos/Info.plist.in
@@ -204,6 +210,7 @@ id_ed25519*
 !/.github/workflows/windows-dev-port.yml
 !/.github/workflows/desktop-release.yml
 !/docs/
+!/docs/plugins.md
 !/docs/windows-dev-port.md
 !/docs/desktop-updates.md
 !/changelog/

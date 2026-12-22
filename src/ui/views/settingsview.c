@@ -1,10 +1,8 @@
 /* 设置侧栏按用户任务分组。页面编号仍供快捷入口、搜索和测试使用。 */
 #include "ui/ui_internal.h"
+#include "ui/tray/plugin_menu.h"
 #include "proto/link.h"
 #include "base/chat_languages.h"
-#ifdef RCODE_C99_TOOLS
-#include "ui/views/tool_permissions.h"
-#endif
 #include "syntax/syntax.h"
 #include "ui/res.h"
 #include "os/autostart.h"
@@ -119,13 +117,11 @@ static const struct { int group, page, title; const char *icon; int extra; } NAV
     { TR_settings_preferences, SET_PAGE_GENERAL, TR_settings_page_general, CUI_ICON_SLIDERS_HORIZONTAL, -1 },
     { TR_settings_preferences, SET_PAGE_APPEARANCE, TR_settings_page_appearance, CUI_ICON_PALETTE, -1 },
     { TR_settings_preferences, SET_PAGE_NOTIFY, TR_settings_notifications, CUI_ICON_BELL, -1 },
-#if defined(__APPLE__) || defined(_WIN32)
+    { TR_settings_preferences, SET_PAGE_PLUGINS, TR_settings_page_plugins, CUI_ICON_PACKAGE, -1 },
+#ifdef _WIN32
     { TR_settings_preferences, SET_PAGE_TOOLBOX, TR_toolbox_name, CUI_ICON_BRIEFCASE, -1 },
 #endif
     { TR_settings_preferences, SET_PAGE_KEYS, TR_toolbox_app_keys, CUI_ICON_KEYBOARD, -1 },
-#ifdef __APPLE__
-    { TR_settings_preferences, SET_PAGE_TOOL_KEYS, TR_toolbox_global, CUI_ICON_COMMAND, -1 },
-#endif
 
     { TR_settings_chat, SET_PAGE_CHAT, TR_settings_chat_page, CUI_ICON_MESSAGE_SQUARE, -1 },
     { TR_settings_chat, SET_PAGE_LIST, TR_settings_list, CUI_ICON_LIST, -1 },
@@ -153,6 +149,8 @@ static int nav_of(int page) {
     return 0;
 }
 
+static bool nav_off(int n) { return NAV[n].page==SET_PAGE_TOOLBOX && !ui_toolbox_on(); }
+
 static const char *nav_title(int n) {
     return yc_tr(NAV[n].page==SET_PAGE_ROLES && !ui_bots_on() ? TR_settings_page_roles_plain : NAV[n].title);
 }
@@ -160,6 +158,7 @@ static const char *nav_title(int n) {
 static struct {
     bool open;
     int page;
+    char panel[160];            /* SET_PAGE_PANEL: whose it is ("owner/name#panel") */
     bool reveal;
     char query[128];
     bool focus_search;          /* the search field takes the keyboard next frame */
@@ -168,15 +167,20 @@ static struct {
 } V;
 
 void ui_settings_open(int page) {
-    if (page == SET_PAGE_USAGE) { V.page=page; V.query[0]=0; }
+    if (page == SET_PAGE_USAGE || page == SET_PAGE_PANEL) { V.page=page; V.query[0]=0; }
     else if (page >= 0 && page < SET_PAGES) {
         V.query[0]=0;
-        V.page = NAV[nav_of(page)].page;
+        V.page = NAV[nav_off(nav_of(page)) ? nav_of(SET_PAGE_PLUGINS) : nav_of(page)].page;
     }
     else if (V.page==SET_PAGE_USAGE) V.page=SET_PAGE_GENERAL;
     if (!V.open) { V.query[0] = 0; V.focus_search = true; }
     V.reveal = true;
     V.open = true;
+}
+
+void ui_settings_open_panel(const char *path) {
+    yc_snprintf(V.panel, sizeof V.panel, "%s", path);
+    ui_settings_open(SET_PAGE_PANEL);
 }
 
 bool ui_settings_shown(void) { return V.open; }
@@ -185,9 +189,6 @@ void ui_settings_test_scroll(float y) { V.jump = y; }
 float ui_settings_test_overflow(void) { return V.overflow; }
 void ui_settings_test_search(const char *q) { yc_snprintf(V.query, sizeof V.query, "%s", q ? q : ""); }
 void ui_settings_close(void) {
-#ifdef RCODE_C99_TOOLS
-    ui_toolbox_end_recording();
-#endif
     V.open=false;
 }
 void ui_settings_test_close(void) { ui_settings_close(); }
@@ -478,6 +479,20 @@ static void syntax_files_row(cui_ctx *ui, const row_def *r) {
     if (ui_syntax_more()) cui_box(ui, .width = CUI_FILL, .pad_x = 16, .pad_y = 2) { kit_text(ui, TRS(settings_syntax_more, TN("n", ui_syntax_more())), .caption = true, .fill = true); }
 }
 
+/* the built-in languages, then those plugins bring (userlang.c) */
+static void language_select(cui_ctx *ui) {
+    const char *labels[3 + 32], *tags[32], *want = ui_pref_text(PREF_TEXT_LANGUAGE_PACK);
+    int n = choice_labels(PREF_LANGUAGE, labels), own = n, v = ui_pref(PREF_LANGUAGE), packs = ui_langs(-1, NULL, NULL);
+    for (int i = 0; i < packs && i < 32; i++) {
+        ui_langs(i, &tags[i], &labels[own + i]);
+        if (!strcmp(tags[i], want)) v = own + i;
+        n++;
+    }
+    if (!kit_select(ui, "select", labels, n, &v, 160)) return;
+    ui_pref_set_text(PREF_TEXT_LANGUAGE_PACK, v < own ? NULL : tags[v - own]);
+    if (v < own) ui_pref_set(PREF_LANGUAGE, v);
+}
+
 static void build_row(cui_ctx *ui, int i) {
     const row_def *r = &ROWS[i];
     if (r->control == CTL_LOGIN) { login_row(ui, r); return; }
@@ -494,7 +509,7 @@ static void build_row(cui_ctx *ui, int i) {
     bool stacked = child && r->control == CTL_SEGMENTED && available < 510;
     if (child) cui_column_begin(ui, &(cui_box){ .width = CUI_FILL, .pad_left = KIT_CHILD_INDENT });
     kit_setting_begin_ex(ui, id, yc_tr(r->label), &(kit_setting_opts){ .description = r->desc >= 0 ? yc_tr(r->desc) : NULL,
-                         .reset = ui_pref_changed(r->pref), .stacked = stacked });
+                         .reset = ui_pref_changed(r->pref) || (r->pref == PREF_LANGUAGE && ui_pref_text(PREF_TEXT_LANGUAGE_PACK)[0]), .stacked = stacked });
     switch (r->control) {
     case CTL_SWITCH:
         if (kit_switch(ui, "switch", v != 0)) ui_pref_set(r->pref, !v);
@@ -509,6 +524,7 @@ static void build_row(cui_ctx *ui, int i) {
         break;
     }
     case CTL_SELECT: {
+        if (r->pref == PREF_LANGUAGE) { language_select(ui); break; }
         const char *labels[8];
         int n = choice_labels(r->pref, labels);
         if (kit_select(ui, "select", labels, n, &v, 160)) ui_pref_set(r->pref, v);
@@ -518,7 +534,7 @@ static void build_row(cui_ctx *ui, int i) {
         font_control(ui, r->pref);
         break;
     }
-    if (kit_setting_end(ui)) ui_pref_reset(r->pref);
+    if (kit_setting_end(ui)) { ui_pref_reset(r->pref); if (r->pref == PREF_LANGUAGE) ui_pref_set_text(PREF_TEXT_LANGUAGE_PACK, NULL); }
     if (child) cui_box_end(ui);
     V.rows_built++;
 }
@@ -745,11 +761,11 @@ static void tr_row(cui_ctx *ui, const row_def *r) {
             const char *shown = NULL;
             for (size_t i = 0; i < sizeof TR_LANGS / sizeof TR_LANGS[0]; i++) if (want && !strcmp(TR_LANGS[i].tag, want)) shown = TR_LANGS[i].name;
             if (want) yc_snprintf(label, sizeof label, "%s", shown ? shown : want);
-            else TRF(label, sizeof label, settings_tr_lang_ui, TS("name", yc_tr_native_name(yc_tr_locale())));
+            else TRF(label, sizeof label, settings_tr_lang_ui, TS("name", ui_language_name()));
             kit_select_field(ui, send ? "tr-send-lang" : "tr-lang", label) {
                 if (!send) {
                     char auto_label[160];
-                    TRF(auto_label, sizeof auto_label, settings_tr_lang_ui, TS("name", yc_tr_native_name(yc_tr_locale())));
+                    TRF(auto_label, sizeof auto_label, settings_tr_lang_ui, TS("name", ui_language_name()));
                     if (kit_menu_item(ui, auto_label, .checked = !cur[0])) ui_pref_set_text(k, NULL);
                 }
                 for (size_t i = 0; i < sizeof TR_LANGS / sizeof TR_LANGS[0]; i++) {
@@ -1284,10 +1300,29 @@ static bool row_matches(int i, const char *q) {
            has_query(yc_tr(r->section), q) || has_query(nav_title(nav_of(r->page)),q);
 }
 
+/* a plugin's page: by its name, its plugin's, or what the plugin does (its commands) */
+static bool plugin_matches(const plugin_item *page, const char *q) {
+    if (has_query(plugin_text(page->title), q) || has_query(plugin_text(page->name), q)) return true;
+    const plugin_item *c;
+    for (int i = 0, n = plugin_commands(&c); i < n; i++)
+        if (!strcmp(c[i].plugin, page->plugin) && has_query(plugin_text(c[i].title), q)) return true;
+    return false;
+}
+
 static bool page_results(cui_ctx *ui, const char *q) {
     bool open = false;
+    const plugin_item *pages;
+    for (int i=0,n=plugin_panels(&pages);i<n;i++) {
+        if (!(pages[i].where & PLUGIN_IN_SETTINGS) || !plugin_matches(&pages[i],q)) continue;
+        if (!open) { kit_section_begin(ui, TR(settings_search_pages)); open = true; }
+        cui_push_id_int(ui,SET_PAGES+i);
+        kit_setting_begin_ex(ui,"page-hit",plugin_text(pages[i].title),&(kit_setting_opts){.description=plugin_text(pages[i].name)});
+        if (kit_link(ui,"go",TR(settings_search_go))) ui_panel_open(pages[i].plugin,pages[i].id);
+        kit_setting_end(ui);
+        cui_pop_id(ui);
+    }
     for (int n=0;n<NNAV;n++) {
-        if (!nav_matches(n,q)) continue;
+        if (nav_off(n) || !nav_matches(n,q)) continue;
         if (!open) { kit_section_begin(ui, TR(settings_search_pages)); open = true; }
         cui_push_id_int(ui,NAV[n].page);
         kit_setting_begin_ex(ui,"page-hit",nav_title(n),&(kit_setting_opts){0});
@@ -1302,9 +1337,6 @@ static bool page_results(cui_ctx *ui, const char *q) {
 static void search_results(cui_ctx *ui, const char *q) {
     bool any = page_results(ui, q);
     if (ui_theme_cards(ui, q, has_query)) { V.rows_built++; any = true; }
-#ifdef __APPLE__
-    any |= ui_toolbox_search(ui,q,has_query);
-#endif
     for (int n = 0; n < NNAV; n++) {
         bool open = false;
         for (int i = 0; i < NROWS; i++) {
@@ -1326,7 +1358,6 @@ static void page_body(cui_ctx *ui, int page) {
 #ifdef _WIN32
     if (page == SET_PAGE_TOOLBOX) { ui_win_tool_settings(ui); return; }
 #endif
-    if (page >= SET_PAGE_TOOLBOX && page <= SET_PAGE_TOOL_KEYS) { ui_toolbox_page(ui,page); return; }
     if (page == SET_PAGE_ABOUT) { about_page(ui); return; }
     table_rows(ui, page);
     if (page == SET_PAGE_MODELS) { default_models(ui); cui_gap(ui,GROUP_GAP); }
@@ -1345,10 +1376,6 @@ static void page_body(cui_ctx *ui, int page) {
         accounts_page(ui);
     }
     else if (page == SET_PAGE_PERMISSIONS) {
-#ifdef RCODE_C99_TOOLS
-        ui_tool_permissions(ui,!strcmp(ui_toolbox_value("toolbox.speech"),"apple"));
-        cui_gap(ui,16);
-#endif
         ui_permissions_page(ui);
     }
     else if (page == SET_PAGE_KEYS) keys_page(ui, NULL);
@@ -1359,6 +1386,7 @@ static void page_body(cui_ctx *ui, int page) {
     }
     else if (page == SET_PAGE_ROLES) ui_roles_page(ui);
     else if (page == SET_PAGE_SKILLS) ui_skills_page(ui);
+    else if (page == SET_PAGE_PLUGINS) ui_plugins_page(ui);
     else if (page == SET_PAGE_MCP) ui_mcp_page(ui);
 }
 
@@ -1368,12 +1396,16 @@ static void nav(cui_ctx *ui) {
         kit_search_field(ui, "settings-search", V.query, sizeof V.query, TR(settings_search_placeholder), V.focus_search, &focused);
         V.focus_search = false;
     }
-    bool *selected=cui_frame_alloc(ui,NNAV*sizeof *selected);
+    const plugin_item *pages;
+    int npages=plugin_panels(&pages);
+    size_t rows=NNAV+(size_t)npages;
+    bool *selected=cui_frame_alloc(ui,rows*sizeof *selected);
     if (!selected) return;
-    memset(selected,0,NNAV*sizeof *selected);
+    memset(selected,0,rows*sizeof *selected);
     cui_rect viewport=cui_get_rect(ui,cui_make_id(ui,"settings-nav")), active={0};
     cui_scroll(ui,.id="settings-nav",.width=CUI_FILL,.height=CUI_FILL,.fade_edges=true) {
         for (int n=0;n<NNAV;n++) {
+            if (nav_off(n)) continue;
             if (!n || NAV[n].group!=NAV[n-1].group) {
                 if (n) cui_gap(ui,7);
                 cui_row(ui,.width=CUI_FILL,.height=CUI_PX(23),.pad_left=10,.align=CUI_ALIGN_CENTER) {
@@ -1388,9 +1420,27 @@ static void nav(cui_ctx *ui) {
             if (NAV[n].page==V.page) active=cui_last_rect(ui);
             cui_pop_id(ui);
         }
+        bool any=false;
+        for (int i=0;i<npages;i++) {   /* the plugins' pages, under one heading */
+            if (!(pages[i].where & PLUGIN_IN_SETTINGS)) continue;
+            if (!any) {
+                any=true;
+                cui_gap(ui,7);
+                cui_row(ui,.width=CUI_FILL,.height=CUI_PX(23),.pad_left=10,.align=CUI_ALIGN_CENTER) {
+                    kit_text(ui,TR(settings_page_plugins),.tone=KIT_TONE_DIM,.small=true,.medium=true);
+                }
+            }
+            char path[160];
+            yc_snprintf(path,sizeof path,"%s#%s",pages[i].plugin,pages[i].id);
+            bool shown=V.page==SET_PAGE_PANEL && !strcmp(path,V.panel);
+            cui_push_id(ui,path);
+            if (kit_nav_item(ui,"page",plugin_text(pages[i].title),ui_panel_icon(path),&selected[NNAV+i])) { ui_settings_open_panel(path); V.reveal=false; }
+            if (shown) { active=cui_last_rect(ui); if (!V.query[strspn(V.query," ")]) selected[NNAV+i]=true; }
+            cui_pop_id(ui);
+        }
         cui_gap(ui,8);
     }
-    if (!V.query[strspn(V.query," ")]) selected[nav_of(V.page)]=true;
+    if (V.page!=SET_PAGE_PANEL && !V.query[strspn(V.query," ")]) selected[nav_of(V.page)]=true;
     /* 快捷入口或搜索跳转时让对应项可见，用户手动滚动时不抢位置。 */
     if (V.reveal && viewport.h>0 && active.h>0) {
         cui_scroll_info si=cui_scroll_get(ui,"settings-nav");
@@ -1404,9 +1454,6 @@ static void nav(cui_ctx *ui) {
 void ui_settings_window(cui_ctx *ui) {
     V.rows_built = 0;
     if (V.page==SET_PAGE_USAGE) {
-#ifdef RCODE_C99_TOOLS
-        ui_toolbox_end_recording();
-#endif
         kit_modal(ui,"usage",&V.open,.width=920,.height=720) {
             cui_column(ui,.width=CUI_FILL,.height=CUI_FILL,.pad=BODY_PAD,.gap=12) {
                 cui_row(ui,.width=CUI_FILL,.align=CUI_ALIGN_CENTER) {
@@ -1419,6 +1466,9 @@ void ui_settings_window(cui_ctx *ui) {
         }
         return;
     }
+    char panel_title[200]="";
+    if (V.page==SET_PAGE_PANEL) ui_panel_title(V.panel,panel_title,sizeof panel_title);
+    if (V.page!=SET_PAGE_PANEL && nav_off(nav_of(V.page))) V.page = SET_PAGE_PLUGINS;   /* (turned off while its page was the one shown last) */
     kit_modal(ui, "settings", &V.open, .width = CARD_W, .height = CARD_H) {
         cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_STRETCH) {
             kit_side_panel(ui, NAV_W) { nav(ui); }
@@ -1426,12 +1476,14 @@ void ui_settings_window(cui_ctx *ui) {
             bool searching = *q != 0;
             cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
                 cui_row(ui, .width = CUI_FILL, .height = CUI_PX(HEADER_H), .align = CUI_ALIGN_CENTER, .pad_left = BODY_PAD, .pad_right = 12) {
-                    kit_breadcrumb(ui, TR(settings_title), searching ? TR(settings_search_results) : nav_title(nav_of(V.page)));
+                    kit_breadcrumb(ui, TR(settings_title), searching ? TR(settings_search_results) : V.page==SET_PAGE_PANEL ? panel_title : nav_title(nav_of(V.page)));
                     if (kit_tool(ui, "settings-close", KIT_TOOL_CLOSE, false, true, 0, TR(settings_close), UI_BUTTON, UI_BUTTON)) V.open = false;
                 }
                 int n = nav_of(V.page);
                 static int previous = -1;
-                int current = searching ? SET_PAGES : V.page;
+                unsigned which = 0;   /* (two panels are two pages) */
+                for (const char *c = V.page==SET_PAGE_PANEL && !searching ? V.panel : ""; *c; c++) which = which * 31 + (unsigned char)*c;
+                int current = searching ? SET_PAGES : V.page + (int)(which % 100000) * SET_PAGES * 2;
                 if (previous != current) { cui_scroll_jump(ui,"settings-body",0); previous=current; }
                 if (V.jump > 0) { cui_scroll_jump(ui, "settings-body", V.jump); V.jump = 0; }
                 cui_scroll_info si = cui_scroll_get(ui, "settings-body");
@@ -1439,6 +1491,7 @@ void ui_settings_window(cui_ctx *ui) {
                 cui_scroll(ui, .id = "settings-body", .width = CUI_FILL, .height = CUI_FILL) {
                     cui_column(ui, .width = CUI_FILL, .pad_left = BODY_PAD, .pad_right = BODY_PAD, .pad_bottom = 24) {
                         if (searching) search_results(ui, q);
+                        else if (V.page==SET_PAGE_PANEL) ui_panel_page(ui,V.panel);
                         else {
                             page_body(ui,NAV[n].page);
                             if (NAV[n].extra>=0) page_body(ui,NAV[n].extra);
@@ -1449,9 +1502,6 @@ void ui_settings_window(cui_ctx *ui) {
         }
     }
     if (V.open) ui_theme_dialog(ui);
-#ifdef RCODE_C99_TOOLS
-    if (!V.open || V.page!=SET_PAGE_TOOL_KEYS || V.query[0]) ui_toolbox_end_recording();
-#endif
 }
 
 /* 只选择账号与模型的引用。直接读取同一份 Agent 目录和会话模型选项。 */
@@ -1462,10 +1512,9 @@ static bool toolbox_eligible(const ui_agent *a, int kind) {
     return a->url && *a->url && a->driver && !strcmp(a->driver, "codex") && (type == kind || type == YC_MODEL_AGENT);
 }
 
-/* 一个选择同时确定账号和模型。只在展开菜单时读取模型列表。 */
-bool ui_toolbox_model_menu(cui_ctx *ui, int kind, const char *ak, const char *mk, bool active) {
-    const char *agent=ui_toolbox_value(ak), *model=ui_toolbox_value(mk);
-    bool speech=kind==YC_MODEL_SPEECH, changed=false;
+/* 一个选择同时确定账号和模型。只在展开菜单时读取模型列表。agent 为 NULL 时不勾选。选中后写入 to_agent 和 to_model。 */
+bool ui_model_menu(cui_ctx *ui, int kind, const char *agent, const char *model, char *to_agent, size_t acap, char *to_model, size_t mcap) {
+    bool active=agent && *agent, speech=kind==YC_MODEL_SPEECH, changed=false;
     for (int i=0;i<M.nagents;i++) {
         const ui_agent *a=&M.agents[i];
         if (!toolbox_eligible(a,kind)) continue;
@@ -1487,8 +1536,8 @@ bool ui_toolbox_model_menu(cui_ctx *ui, int kind, const char *ak, const char *mk
             cui_push_id_int(ui,j+1);
             bool checked=selected && !strcmp(model,v);
             if (kit_menu_item(ui,cui_frame_strdup(ui,label),.checked=checked,.disabled=!available,.brand=a->id) && !checked) {
-                if (strcmp(agent,a->id)) ui_toolbox_set(ak,a->id);
-                ui_toolbox_set(mk,v);
+                yc_snprintf(to_agent,acap,"%s",a->id);
+                yc_snprintf(to_model,mcap,"%s",v);
                 changed=true;
             }
             cui_pop_id(ui);

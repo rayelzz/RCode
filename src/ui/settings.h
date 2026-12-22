@@ -71,6 +71,8 @@ enum {
     PREF_GROUP, PREF_SORT, PREF_TIME, PREF_AGENT_ICONS, PREF_LIST_DENSITY, PREF_RUNNING_GROUP,
     PREF_CONFIRM_UNPIN, PREF_CONFIRM_ARCHIVE, PREF_SIDE_STAY,
     PREF_UI_SIZE, PREF_MESSAGE_SIZE, PREF_WALLPAPER,
+    PREF_PLUGIN_UPDATE,     /* plugins.autoUpdate: a market plugin's new version taken on its own when it asks for nothing more (the core reads it) */
+    PREF_PLUGIN_TOOLBOX,    /* plugins.toolbox: the toolbox plugin on; off, its entrances, shortcuts and listeners are gone (the core and the tray read it too) */
     PREF_COUNT
 };
 
@@ -104,7 +106,8 @@ void ui_zoom_step(int d);                /* the keys: a size larger (+1), smalle
  * ("" Claude, else the first Claude or Codex one installed), .model and .effort ("" the cheapest, the lowest; they go with the
  * agent chosen), .language ("" the interface's) */
 enum { PREF_TEXT_WT_LOCATION, PREF_TEXT_WT_PREFIX, PREF_TEXT_TERM_SHELL, PREF_TEXT_TR_AGENT, PREF_TEXT_TR_MODEL, PREF_TEXT_TR_EFFORT,
-       PREF_TEXT_TR_LANG, PREF_TEXT_TR_SEND_LANG, PREF_TEXT_DEFAULT_AGENT, PREF_TEXT_DEFAULT_MODEL, PREF_TEXTS };   /* SEND_LANG: translation.sendLanguage ("" English) */
+       PREF_TEXT_TR_LANG, PREF_TEXT_TR_SEND_LANG, PREF_TEXT_DEFAULT_AGENT, PREF_TEXT_DEFAULT_MODEL,
+       PREF_TEXT_LANGUAGE_PACK, PREF_TEXTS };   /* SEND_LANG: translation.sendLanguage ("" English); LANGUAGE_PACK: ui.languagePack, a plugin's language by its tag (ui/lang/userlang.c), over PREF_LANGUAGE */
 const char *ui_pref_text(int which);                       /* "" its default */
 void ui_pref_set_text(int which, const char *value);       /* "" or NULL: back to its default */
 typedef struct { char family[128], path[1024]; int face; } ui_font_pref;
@@ -117,14 +120,15 @@ void ui_settings_frame(cui_ctx *ui);     /* each frame before the window: applie
 
 /* the settings window (views/settingsview.c) */
 void ui_settings_open(int page);         /* -1: the page shown last */
+void ui_settings_open_panel(const char *path);   /* a plugin's panel ("owner/name#panel") */
 void ui_settings_close(void);
 void ui_settings_window(cui_ctx *ui);    /* each frame, over the window */
 bool ui_settings_shown(void);
 enum { SET_PAGE_GENERAL, SET_PAGE_APPEARANCE, SET_PAGE_EDITOR, SET_PAGE_FILES, SET_PAGE_AGENTS, SET_PAGE_ACCOUNTS, SET_PAGE_TERMINAL,
        SET_PAGE_ROLES, SET_PAGE_SKILLS, SET_PAGE_MCP, SET_PAGE_GIT, SET_PAGE_USAGE, SET_PAGE_STORAGE, SET_PAGE_PERMISSIONS, SET_PAGE_KEYS, SET_PAGE_ABOUT,
-       SET_PAGE_TOOLBOX, SET_PAGE_TOOL_KEYS,
+       SET_PAGE_TOOLBOX,
        SET_PAGE_CHAT, SET_PAGE_LIST, SET_PAGE_NOTIFY, SET_PAGE_TRANSLATION, SET_PAGE_MODELS, SET_PAGE_COLLAB,
-       SET_PAGE_ENV, SET_PAGES };
+       SET_PAGE_ENV, SET_PAGE_PLUGINS, SET_PAGE_PANEL, SET_PAGES };   /* PANEL: a plugin's, which one: ui_settings_open_panel */
 int ui_settings_test_rows(void);         /* self test: setting rows built last frame */
 void ui_settings_test_scroll(float y);   /* self test: the body scrolled there next frame */
 float ui_settings_test_overflow(void);   /* self test: how much wider the body's content is than its view (0: fits) */

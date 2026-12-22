@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "rcode/toolbox",
+  "version": "1.0.0",
+  "name": { "en-US": "Toolbox", "zh-CN": "工具箱" },
+  "description": {
+    "en-US": "Screenshots, recording, voice typing, translation, clipboard history and notes, from any app.",
+    "zh-CN": "在任何应用里截图、录屏、语音输入、翻译，还有剪贴板历史和笔记本。"
+  },
+  "author": "RCode",
+  "homepage": "https://github.com/rayelzz/RCode/tree/main/src/toolbox",
+  "license": "Apache-2.0 AND AGPL-3.0-only",
+  "platforms": ["macos"],
+  "contributes": {
+    "commands": [
+      { "id": "shot", "title": { "en-US": "Screenshot", "zh-CN": "截图" }, "icon": "camera", "menu": true },
+      { "id": "record", "title": { "en-US": "Screen recording", "zh-CN": "录屏" }, "icon": "video", "menu": true },
+      { "id": "voice", "title": { "en-US": "Dictation", "zh-CN": "语音输入" }, "icon": "mic", "menu": true, "composer": true },
+      { "id": "translate", "title": { "en-US": "Translate", "zh-CN": "翻译" }, "icon": "globe", "menu": true, "selection": true },
+      { "id": "clipboard", "title": { "en-US": "Clipboard history", "zh-CN": "剪贴板" }, "icon": "clipboard", "menu": true },
+      { "id": "notes", "title": { "en-US": "Notebook", "zh-CN": "笔记本" }, "icon": "notebook-pen", "menu": true },
+      { "id": "saveNote", "title": { "en-US": "Save note", "zh-CN": "存笔记" }, "icon": "notebook-pen", "selection": true, "palette": false },
+      { "id": "scroll", "title": { "en-US": "Scrolling screenshot", "zh-CN": "滚动长截图" }, "icon": "camera" },
+      { "id": "ocr", "title": { "en-US": "Capture text", "zh-CN": "截图取字" }, "icon": "type" },
+      { "id": "shotTranslate", "title": { "en-US": "Translate screenshot", "zh-CN": "截图翻译" }, "icon": "globe" },
+      { "id": "pause", "title": { "en-US": "Pause or resume recording", "zh-CN": "暂停或继续录屏" }, "icon": "pause" },
+      { "id": "stop", "title": { "en-US": "Stop recording", "zh-CN": "结束录屏" }, "icon": "square" },
+      { "id": "input", "title": { "en-US": "Text translation", "zh-CN": "文本翻译" }, "icon": "globe" },
+      { "id": "newNote", "title": { "en-US": "New note", "zh-CN": "快速记一条" }, "icon": "square-pen" },
+      { "id": "history", "title": { "en-US": "Transcription history", "zh-CN": "转写历史" }, "icon": "history" }
+    ],
+    "panels": [
+      { "id": "settings", "title": { "en-US": "Toolbox", "zh-CN": "工具箱" }, "icon": "briefcase", "place": "settings" },
+      { "id": "keys", "title": { "en-US": "Global shortcuts", "zh-CN": "全局快捷键" }, "icon": "command", "place": "settings" }
+    ]
+  },
+  "program": {
+    "command": "${pluginDir}/bin/RCodeToolbox",
+    "background": true,
+    "uses": ["ai", "providers", "selection"]
+  }
+}

@@ -121,7 +121,7 @@ typedef struct {
     char *lists[ROLE_DIRS_MAX];
 } scan_job;
 
-static char *list_of(const char *skills_dir) {   /* a role's skills, for an agent that reads them itself (ACP) */
+char *yc_skills_list_of(const char *skills_dir) {   /* a role's skills, for an agent that reads them itself (ACP) */
     yc_buf b = { 0 };
     uv_fs_t req;
     int k = 0;
@@ -207,7 +207,7 @@ static void scan_work(void *u) {
             uv_fs_t sr;
             bool has = uv_fs_scandir(NULL, &sr, sd, 0, NULL) > 0;
             uv_fs_req_cleanup(&sr);
-            if (has) { make_plugin(rd); j->lists[j->nroles] = list_of(sd); yc_snprintf(j->roles[j->nroles++], sizeof j->roles[0], "%s", e.name); }
+            if (has) { make_plugin(rd); j->lists[j->nroles] = yc_skills_list_of(sd); yc_snprintf(j->roles[j->nroles++], sizeof j->roles[0], "%s", e.name); }
             free(rd); free(sd);
         }
     }

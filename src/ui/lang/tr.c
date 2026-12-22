@@ -4,6 +4,7 @@
  * its variants, the default's key starred), \x06 (the select's end). Plural rules after Winc's
  * locales (crates/winc-i18n, Apache-2.0): English has one and other, Chinese only other. */
 #include "ui/lang/tr.h"
+#include "ui/lang/pack.h"
 #include "base/util.h"   /* yc_snprintf */
 #include <assert.h>
 #include <stdbool.h>
@@ -20,10 +21,19 @@
 #endif
 
 static int current;   /* YC_TR_* */
+static const yc_tr_pack *pack;   /* a plugin's language over it (pack.h), NULL none */
+
+static unsigned revision;        /* goes up when what the messages say changes */
+
+void yc_tr_use(const yc_tr_pack *p) { pack = p; revision++; }
 
 void yc_tr_set_locale(int locale) {
-    if (locale >= 0 && locale < YC_TR_LOCALES) current = locale;
+    if (locale < 0 || locale >= YC_TR_LOCALES || locale == current) return;
+    current = locale;
+    revision++;
 }
+
+unsigned yc_tr_revision(void) { return revision; }
 
 int yc_tr_locale(void) { return current; }
 
@@ -57,14 +67,17 @@ int yc_tr_find(const char *name) {
     return -1;
 }
 
-static const char *pattern(int locale, int id) {
+static const char *pattern(int locale, int id, const yc_tr_pack **from) {
+    const char *own = pack ? yc_tr_pack_text(pack, id) : NULL;
+    if (from) *from = own ? pack : NULL;
+    if (own) return own;
     const char *p = yc_tr_tables[locale][id];
     return p ? p : yc_tr_tables[YC_TR_EN_US][id];
 }
 
 /* ---- formatting ---- */
 
-typedef struct { char *out; size_t cap, n; const yc_targ *args; int nargs; int locale; bool cut; } fmt;   /* cut: full, nothing more goes in */
+typedef struct { char *out; size_t cap, n; const yc_targ *args; int nargs; int locale; bool cut; const yc_tr_pack *pack; } fmt;   /* cut: full, nothing more goes in */
 
 static void put(fmt *f, const char *s, size_t len) {
     if (f->cap == 0 || f->cut) return;
@@ -114,7 +127,7 @@ static const char *select_at(fmt *f, const char *p) {
     const char *val = "", *cat = NULL;
     if (nlen == 8 && !memcmp(name, "platform", 8)) val = TR_PLATFORM;
     else if (a && a->s) val = a->s;
-    else if (a) { yc_snprintf(value, sizeof value, "%lld", a->n); val = value; cat = plural(f->locale, a->n); }
+    else if (a) { yc_snprintf(value, sizeof value, "%lld", a->n); val = value; cat = f->pack ? yc_tr_pack_plural(f->pack, a->n) : plural(f->locale, a->n); }
     /* first pass: which variant (an exact key, then the plural category, then the default) */
     const char *chosen = NULL, *by_cat = NULL, *dflt = NULL;
     const char *q = p;
@@ -163,8 +176,16 @@ static const char *run(fmt *f, const char *p, char stop) {
 const char *yc_tr_fmt(char *out, size_t cap, int id, int nargs, const yc_targ *args) {
     if (cap) out[0] = 0;
     if (id < 0 || id >= TR_COUNT) return out;
-    fmt f = { out, cap, 0, args, nargs, current, false };
-    run(&f, pattern(current, id), 0);
+    fmt f = { out, cap, 0, args, nargs, current, false, NULL };
+    const char *p = pattern(current, id, &f.pack);
+    run(&f, p, 0);
+    return out;
+}
+
+const char *yc_tr_pattern(char *out, size_t cap, const struct yc_tr_pack *from, const char *p) {
+    if (cap) out[0] = 0;
+    fmt f = { out, cap, 0, NULL, 0, current, false, from };
+    run(&f, p, 0);
     return out;
 }
 
@@ -181,7 +202,9 @@ static char *platform_text[YC_TR_LOCALES][TR_COUNT];
 
 const char *yc_tr(int id) {
     if (id < 0 || id >= TR_COUNT) return "";
-    if (yc_tr_kinds[id] == 0) return pattern(current, id);
+    const yc_tr_pack *from;
+    const char *p = pattern(current, id, &from);
+    if (yc_tr_kinds[id] == 0 || (from && yc_tr_kinds[id] == 1)) return p;   /* (a pack's: the system filled in already) */
     assert(yc_tr_kinds[id] == 1 && "a message with variables: use TRF or TRS");
     if (yc_tr_kinds[id] != 1) return yc_tr_rot(id, 0, NULL);
     char **slot = &platform_text[current][id];

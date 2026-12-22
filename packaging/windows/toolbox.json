@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "rcode/toolbox",
+  "name": {"en-US": "Toolbox", "zh-CN": "工具箱"},
+  "description": {
+    "en-US": "Screenshots, OCR, recording, voice typing, translation, clipboard history and notes.",
+    "zh-CN": "截图、截图取字、录屏、语音输入、翻译，还有剪贴板历史和笔记本。"
+  },
+  "author": "RCode",
+  "platforms": ["windows"],
+  "contributes": {
+    "commands": [
+      {"id": "shot", "title": "toolbox-shot", "menu": true, "palette": true},
+      {"id": "ocr", "title": "toolbox-ocr", "menu": true, "palette": true},
+      {"id": "shotTranslate", "title": "toolbox-shot-translate", "menu": true, "palette": true},
+      {"id": "record", "title": "toolbox-record", "menu": true, "palette": true},
+      {"id": "voice", "title": "toolbox-voice", "menu": true, "palette": true},
+      {"id": "translate", "title": "toolbox-translate", "menuTitle": "tools-run", "menu": true, "palette": true},
+      {"id": "clipboard", "title": "toolbox-clipboard", "menu": true, "palette": true},
+      {"id": "notes", "title": "toolbox-notes", "menu": true, "palette": true}
+    ]
+  }
+}

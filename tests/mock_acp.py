@@ -86,6 +86,12 @@ def run_prompt(rid, sid, text):
         update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": uuid.uuid4().hex,
                      "content": {"type": "text", "text": "ycode tools: " + (", ".join(names) if names else "none")}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}}); return
+    if "what were you given" in text:   # the plugins': the stdio servers handed over, the skills it was told of
+        servers = ["%s=%s" % (s["name"], " ".join([s.get("command", "")] + s.get("args", []))) for s in sessions.get(sid, {}).get("mcp", []) if s.get("command")]
+        told = [l for l in text.splitlines() if "SKILL.md" in l]
+        update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": uuid.uuid4().hex,
+                     "content": {"type": "text", "text": "servers: %s; skills: %s" % (", ".join(servers) or "none", " ".join(told) or "none")}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}}); return
     if "Continue where you left off" in text or "the app was restarted while you were working" in text:   # J50: on with it, at once
         update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": uuid.uuid4().hex, "content": {"type": "text", "text": "Went on."}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn", "usage": USAGE}}); return
@@ -224,7 +230,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentInfo": {"name": "mock", "version": "1"},
               "authMethods": [], "agentCapabilities": {"loadSession": False, "sessionCapabilities": {"resume": {}},
                                                       "mcpCapabilities": {"http": True},
-                                                      "promptCapabilities": {"image": bool(os.environ.get("RCODE_IMPORT_FIXTURE"))}}}})
+                                                      "promptCapabilities": {"image": False}}}})
     elif m in ("session/new", "session/resume"):
         sid = p.get("sessionId") or ("mock-" + uuid.uuid4().hex[:8])
         sessions[sid] = {"cwd": p.get("cwd", "."), "new": m == "session/new", "mcp": p.get("mcpServers") or []}
@@ -251,14 +257,6 @@ for line in sys.stdin:
                 f.write(("new " if s0.get("new") else "resumed ") + str(p.get("sessionId")) + "\n" + text)
             with open(os.path.join(os.environ["RCODE_DATA_DIR"], "mock-acp-blocks.txt"), "w", encoding="utf-8") as f:   # the blocks' order (pictures' labels)
                 f.write(",".join(b.get("type", "?") + (":" + b.get("text", "")[:16] if b.get("type") == "text" and b.get("text", "").startswith("[") else "") for b in p.get("prompt", [])))
-        if os.environ.get("RCODE_IMPORT_FIXTURE") and "RCODE-CHECK" in text:
-            import base64
-            images = [b for b in p["prompt"] if b["type"] == "image"]
-            assert len(images) == 1 and images[0]["mimeType"] == "image/png"
-            with open(os.path.join(os.environ["RCODE_DATA_DIR"], "received.png"), "xb") as f:
-                f.write(base64.b64decode(images[0]["data"], validate=True))
-            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-            continue
         threading.Thread(target=run_prompt, args=(rid, p["sessionId"], text), daemon=True).start()
     elif m == "session/cancel":
         cancelled.add(p.get("sessionId"))

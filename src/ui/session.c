@@ -360,9 +360,9 @@ static void read_state(yyjson_val *root, int64_t of) {
         int kind = (int)yyjson_get_int(yyjson_obj_get(t, "kind"));
         int64_t thread = yyjson_get_sint(yyjson_obj_get(t, "thread"));
         const char *path = yyjson_get_str(yyjson_obj_get(t, "path"));
-        if (kind == TAB_FILE || kind == TAB_FORGE || (kind == TAB_DIFF && thread < 0)) thread = 0;   /* the root's (version 3: a project's browse thread's diff) */
+        if (kind == TAB_FILE || kind == TAB_FORGE || kind == TAB_PANEL || (kind == TAB_DIFF && thread < 0)) thread = 0;   /* the root's (version 3: a project's browse thread's diff) */
         ui_thread *th = model_thread(thread);
-        bool ok = kind == TAB_FILE ? path != NULL : kind == TAB_FORGE || (kind == TAB_DIFF && (!thread || (th && th->root == of)));
+        bool ok = kind == TAB_FILE || kind == TAB_PANEL ? path != NULL : kind == TAB_FORGE || (kind == TAB_DIFF && (!thread || (th && th->root == of)));
         if (!ok || !of || M.ntabs >= UI_MAX_TABS) continue;   /* the tab strip holds UI_MAX_TABS */
         int64_t troot = th ? th->root : of;
         int same = -1;   /* one there already (read twice: the start's early restore and its own): not a second */
@@ -535,6 +535,7 @@ static void go_to(const place *p) {
     else if (p->kind == PLACE_THREAD) ui_select_thread(p->thread);
     else if (p->kind == TAB_FILE) ui_tab_open_file(p->root, p->path, false);
     else if (p->kind == TAB_FORGE) ui_tab_open_forge(p->root);
+    else if (p->kind == TAB_PANEL) ui_tab_open_panel(p->root, p->path);
     else ui_tab_open_diff(p->thread, p->root);
     S.going = true;
 }

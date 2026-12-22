@@ -5,10 +5,10 @@ int yc_audience(int kind) {
     switch (kind) {
     case EV_PROJECT: case EV_PROJECT_GONE: case EV_THREAD: case EV_THREAD_GONE: case EV_STATUS: case EV_SUMMARY:
     case EV_CONFIG: case EV_USAGE: case EV_COMMANDS: case EV_CHECKPOINTS: case EV_SETTINGS: case EV_MARKS: case EV_QUEUE:
-    case EV_WORKTREE: case EV_AGENT_NEXT: case EV_BOT: case EV_BOT_GONE: case EV_PROJECT_SUMMARY:
+    case EV_WORKTREE: case EV_AGENT_NEXT: case EV_BOT: case EV_BOT_GONE: case EV_PROJECT_SUMMARY: case EV_PLUGIN_COMMANDS:
         return YC_AUD_ALL;
     case EV_SIDEBAR: case EV_FORKED: case EV_TOAST: case EV_GIT_DONE: case EV_FILE_SAVED: case EV_FILE_OP: case EV_REPLACED: case EV_FORMATTED:
-    case EV_RUN_CONFIGS: case EV_ATTACHED: case EV_PROVIDER_MODELS: case EV_SKILL_STAGED: case EV_QUOTA_TEST:
+    case EV_RUN_CONFIGS: case EV_ATTACHED: case EV_PROVIDER_MODELS: case EV_SKILL_STAGED: case EV_PLUGIN_STAGED: case EV_QUOTA_TEST:
         return YC_AUD_REQUESTER;
     case EV_RES:
         return YC_AUD_SUBSCRIBERS;
@@ -20,7 +20,7 @@ int yc_audience(int kind) {
         return YC_AUD_ALL;
     case EV_BYE: case EV_CLIENTS:
         return YC_AUD_ALL;
-    case EV_TOOLBOX: case EV_HELLO: case EV_UI_STATE: case EV_LINK: case EV_PONG: case EV_RAISE: case EV_REMOTE:
+    case EV_TOOLBOX: case EV_HELLO: case EV_UI_STATE: case EV_LINK: case EV_PONG: case EV_RAISE: case EV_REMOTE: case EV_PLUGIN_ASK:
         return YC_AUD_ONE;
     default:
         return YC_AUD_NONE;
@@ -30,7 +30,7 @@ int yc_audience(int kind) {
 bool yc_audience_tray(int kind) {
     switch (kind) {
     case EV_THREAD: case EV_THREAD_GONE: case EV_STATUS: case EV_SUMMARY: case EV_MARKS: case EV_BOT: case EV_BOT_GONE:
-    case EV_TOOLBOX: case EV_SETTINGS: case EV_HELLO: case EV_BYE: case EV_CLIENTS:
+    case EV_TOOLBOX: case EV_SETTINGS: case EV_HELLO: case EV_BYE: case EV_CLIENTS: case EV_PLUGIN_COMMANDS: case EV_PLUGIN_ASK:
         return true;
     default:
         return false;

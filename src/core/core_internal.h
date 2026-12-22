@@ -41,6 +41,7 @@
  *     import_scan.c   finding those files (RK_IMPORTS) and making a thread of one (CMD_IMPORT_THREAD)
  *     textjob.c       a CLI asked once, its answer streamed, no session kept (Claude -p, Codex app-server ephemeral; TR2)
  *     textparse.c     those CLIs' messages read, the translation's prompt (pure: fuzz_textjob)
+ *     provider_ask.c  a provider's own API asked once, no session (a plugin's request: plugin/progapi.c)
  *     translate.c     a reply translated (docs/design/agent/translation.md): CMD_TRANSLATE, RK_TRANSLATION(S), the table
  *     sendtr.c        a message of the person's translated before it is sent (translation-send.md): its item's detail
  *   remote/access.c   远程环境身份、手机配对、授权与事件过滤
@@ -50,6 +51,15 @@
  *   mcp/              ycode's MCP service for the agents it runs
  *     http.c          just enough HTTP/1.1: requests from a connection's bytes (fuzz_http)
  *     mcp.c           the service on 127.0.0.1: a token per thread, list / read / start / wait threads
+ *   plugin/           plugins (docs in the marketplace's repository, rcode-plugins)
+ *     plugdef.c       rcode-plugin.json and the marketplace's index parsed, what a plugin can do worked out (pure: fuzz_plugin)
+ *     store.c         which are here, on or off (state.json), what each brings to the parts that use it, RK_PLUGINS
+ *     install.c       one fetched, checked, agreed to and put in place; updated, gone back, removed (CMD_PLUGIN)
+ *     program.c       a plugin's own program: started, spoken to over MCP, ended; its commands, panels and log (RK_PANEL)
+ *     progapi.c       what a program may ask for: a model's answer, the providers, a draft, a panel shown
+ *     paneldef.c      a panel as a program describes it, checked (pure: fuzz_panel)
+ *     moved.c         the macOS toolbox, once built in: its settings to the plugin's, whoever used it asked to install that
+ *     market.c        the marketplace's signed index: fetched, checked, kept (RK_MARKET), updates put in on their own
  *   git/              git, on the thread pool
  *     jobs.c          work on the pool: diffs, commit, push, checkpoints
  *     gitops.c        the git and gh commands those jobs run
@@ -321,21 +331,39 @@ void yc_core_handle(yc_msg *m);                /* runs one UI command (the loop 
 void yc_format(int64_t root, int seq, const char *rel, const char *text);   /* CMD_FORMAT */
 void yc_toast(const char *text, int tone);     /* 0 info, 1 success, 2 danger */
 
+/* plugin/: the plugins here and the marketplace (RK_PLUGINS, RK_MARKET, RK_LANGPACKS, CMD_PLUGIN) */
+#define YC_PLUGIN_TOOLBOX "rcode/toolbox"       /* built into the Windows version (on or off: the setting "plugins.toolbox"), a plugin like others elsewhere */
+enum { YC_PLUGIN_THEMES, YC_PLUGIN_SYNTAXES, YC_PLUGIN_LANGUAGES, YC_PLUGIN_SKILLS };   /* plugdef.h's kinds */
+void yc_plugins_load(void);                      /* at start: state.json, what each brings */
+void yc_plugins_stop(void);
+void yc_plugins_told(void);                      /* RK_PLUGINS again: what the page shows of them changed */
+void yc_market_start(void);                      /* its timer */
+void yc_plugin_cmd(const yc_msg *m);             /* CMD_PLUGIN */
+void yc_plugin_enable(const char *id, bool on);
+void yc_plugins_commands_emit(void);             /* EV_PLUGIN_COMMANDS, to a window that starts */
+void yc_programs_env(void);                      /* the login shell's environment came: the plugins' programs that waited for it start */
+void yc_programs_settings(void);                 /* the language or the theme may have changed: they are told */
+void yc_moved_start(void);                       /* plugin/moved.c: at start, the settings and the plugins read */
+void yc_moved_window(void);                      /* a window came */
+void yc_programs_providers(void);                /* the providers changed: the ones that read them are told */
+enum { YC_WINDOW_GONE, YC_WINDOW_OPEN, YC_WINDOW_GUEST };   /* GUEST: another computer's, here for this one's tools: gets only what it asked for */
+void yc_progapi_window(uint32_t client, int how);
+/* the enabled plugins' files of a kind, "path \t owner/name: file" a line (malloc'd; any thread), and a line of it taken off */
+char *yc_plugins_files(int kind);
+bool yc_plugins_file_next(const char **at, char *path, size_t npath, char *label, size_t nlabel);
+char *yc_plugins_skills(const yc_thread *t);     /* the folder with their skills for t's session (Claude's --plugin-dir; "skills" in it for Codex), NULL none */
+const char *yc_plugins_skill_list(const yc_thread *t);   /* the same as lines, for an agent told of them in its first message; NULL none */
+
 /* the settings (settings.c), core thread */
 /* update/update.c: the in-app update (RK_UPDATE, CMD_UPDATE) */
 void yc_update_start(void);     /* at start: its timer (the first check a minute later) */
 void yc_update_cmd(int op);     /* CMD_UPDATE's i1 (YC_UPDATE_*) */
 void yc_update_at_exit(void);   /* after the loop: a checked download put in place */
 void yc_update_stats(unsigned long *checks, unsigned long *downloads, unsigned long *failures);
-void yc_tool_text(int64_t id, const char *task, const char *system, const char *prompt);
-void yc_tool_cancel(int64_t id);
-void yc_tool_reply(int64_t id, const char *text, const char *error);
+/* toolbox_win.c: the toolbox built into the Windows version (toolbox_none.c: none; on macOS it is a plugin, src/toolbox) */
 void yc_toolbox_start(void);
-void yc_toolbox_settings(void);
 void yc_toolbox_command(const yc_msg *m);
-void yc_toolbox_history(uint32_t id,const char *text,const char *file);
-void yc_toolbox_connect(uint32_t client, const char *panel);
-void yc_toolbox_window(uint32_t client, bool joined);
+void yc_toolbox_window(uint32_t client);        /* a window came or went: what it asked for is dropped */
 void yc_toolbox_stop(void);
 void yc_settings_load(void);                   /* at start, from the database */
 void yc_settings_emit(void);                   /* EV_SETTINGS */
@@ -343,6 +371,7 @@ void yc_settings_set(const char *key, const char *value_json, int seq);   /* CMD
 bool yc_setting_bool(const char *key, bool dflt);
 bool yc_setting_str(const char *key, char *out, size_t cap);   /* a string setting; false not set */
 int yc_setting_int(const char *key, int dflt);
+char *yc_settings_with(const char *prefix);     /* those whose key starts so, a JSON object malloc'd; NULL none */
 void yc_settings_free(void);
 yc_project *yc_project_get(int64_t id);
 yc_project *yc_add_project_named(const char *path, const char *name);   /* core.c: NULL name its folder's; NULL when one already */
@@ -469,6 +498,7 @@ bool yc_skill_is_off(const char *name);
 char *yc_skills_off_joined(void);
 char *yc_skills_claude_settings(const yc_thread *t);
 char *yc_skills_claude_plugin(const yc_thread *t);
+char *yc_skills_list_of(const char *dir);         /* a folder's skills as lines ("- name: what for (read its file)"), malloc'd, NULL none; the pool */
 bool yc_skills_codex(const yc_thread *t, void *doc, void *cfg, char **extra_root);
 int yc_skills_catalog_size(void);
 const char *yc_skills_role_list(const yc_thread *t);   /* ACP: its role's own skills, lines; NULL none */
@@ -510,6 +540,7 @@ void yc_theme_new(void);                         /* CMD_THEME_NEW */
 void yc_themes_reveal(void);                     /* CMD_THEMES_REVEAL */
 void yc_syntaxes_start(void);                    /* fs/syntaxes.c (Y4): the folder made and watched, the core's set built */
 void yc_syntaxes_stop(void);
+void yc_syntaxes_changed(void);                  /* its files changed: a plugin's (plugin/store.c) */
 void yc_syntax_cmd(int op);                      /* CMD_SYNTAX (YC_SYNTAX_*) */
 void yc_syntaxes_stats(yc_buf *b);               /* RK_STATS' "syntaxes" line */
 /* Y5: the core's language set for a task, any thread: held until dropped (a set replaced meanwhile is kept for it); the
@@ -715,8 +746,8 @@ typedef struct {
 void yc_agents_load(void);                     /* built ins, then <data dir>/agents.json */
 const yc_agent *yc_agent_nth(int i);           /* the catalog's i-th, NULL past its end */
 const yc_agent *yc_agent_find(const char *id);
-bool yc_toolbox_model_exists(const yc_agent *a, const char *model);
-bool yc_toolbox_api(const yc_agent *a, const char *model, const char *system, const char *text, int64_t id,
+bool yc_provider_has_model(const yc_agent *a, const char *model);
+bool yc_provider_ask(const yc_agent *a, const char *model, const char *system, const char *text, int64_t id,
                     uint64_t serial, void (*done)(uint64_t,int64_t,const char *));
 
 /* ---- text jobs (agent/textjob.c; docs/design/agent/translation.md TR2): an agent CLI asked once, nothing kept by it ---- */

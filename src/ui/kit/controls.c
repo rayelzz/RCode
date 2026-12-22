@@ -251,8 +251,9 @@ const char *kit_month_short(int m) { return yc_tr(MONTH_SHORT[((m % 12) + 12) % 
 
 void kit_cui_strings(cui_ctx *ui) {
     static cui_strings t;
-    static int built = -1;
-    if (built != yc_tr_locale()) {   /* (TR's text is static a language: the pointers stay good) */
+    static unsigned built;
+    static bool any;
+    if (!any || built != yc_tr_revision()) {   /* (TR's pointers stay good until then) */
         static const int M[12] = { TR_cal_month_1, TR_cal_month_2, TR_cal_month_3, TR_cal_month_4, TR_cal_month_5, TR_cal_month_6,
                                    TR_cal_month_7, TR_cal_month_8, TR_cal_month_9, TR_cal_month_10, TR_cal_month_11, TR_cal_month_12 };
         static const int W[7] = { TR_cal_weekday_1, TR_cal_weekday_2, TR_cal_weekday_3, TR_cal_weekday_4, TR_cal_weekday_5, TR_cal_weekday_6, TR_cal_weekday_7 };
@@ -264,7 +265,8 @@ void kit_cui_strings(cui_ctx *ui) {
         t.prev_month = TR(cal_prev_month);
         t.next_month = TR(cal_next_month);
         t.details = TR(md_details);   /* (the Markdown preview's <details> with no <summary>) */
-        built = yc_tr_locale();
+        built = yc_tr_revision();
+        any = true;
     }
     cui_set_strings(ui, &t);
 }
@@ -490,7 +492,9 @@ int kit_search_field(cui_ctx *ui, const char *id, char *buf, size_t cap, const c
     int r = 0;
     cui_row(ui, .width = CUI_FILL, .height = CUI_PX(CONTROL_H), .align = CUI_ALIGN_CENTER, .radius = UI_RADIUS_ROW, .glass = true, .clip = true, .bg = ui_c(p->editor_bg),
             .border = f ? 1.5f : 1.0f, .border_color = ui_c(f ? p->accent : p->border), .pad_left = 4, .pad_right = 8, .gap = 2) {
+        cui_push_id(ui, id);   /* (two fields in one frame: the settings' own and a page's) */
         cui_canvas(ui, "kit-search-icon", CUI_PX(20), CUI_FILL, paint_search_icon, NULL, 0);
+        cui_pop_id(ui);
         r = cui_input(ui, id, buf, cap, .bare = true, .placeholder = placeholder, .height = 20, .width = CUI_FILL, .autofocus = autofocus);
     }
     if (focused) *focused = f;

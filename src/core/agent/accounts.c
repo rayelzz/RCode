@@ -248,7 +248,7 @@ static void account_after(void *u, bool ran) {
     } else if (ran && !j->err) {
         if (j->source) yc_toast(YC_T("core-toolbox-import-done"), 0);
         yc_agents_load();
-        yc_toolbox_settings();
+        yc_programs_providers();
         yc_res_invalidate((yc_rkey){ RK_AGENTS, 0, 0, NULL });
         yc_res_invalidate_kind(RK_AGENTOPTS);
         yc_res_invalidate_kind(RK_QUOTA);

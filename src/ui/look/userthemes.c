@@ -19,11 +19,26 @@ static struct {
     bool applied_once;
     struct { char name[128], why[160]; } bad[BAD_MAX];
     int nbad, more;
+    struct { char plugin[100], id[32]; } from[64];   /* the plugins' ones, whose each is */
+    int nfrom;
 } U;
+
+static void bad(const char *file, const char *why) {
+    if (U.nbad == BAD_MAX) return;
+    yc_snprintf(U.bad[U.nbad].name, sizeof U.bad[0].name, "%s", file);
+    yc_snprintf(U.bad[U.nbad++].why, sizeof U.bad[0].why, "%s", why);
+}
+
+/* a plugin's file ("owner/name: file"; the person's own have no "/"): its theme does not take the place of the person's,
+ * of another plugin's, or of RCode's own two */
+static bool taken(const yc_theme_tokens *t) {
+    const yc_theme_tokens *x = yc_theme_find(t->id);
+    return x && (yc_theme_is_file(x) || x == yc_theme_default(true) || x == yc_theme_default(false));
+}
 
 static void parse_all(const ui_res *r) {
     yc_theme_clear_added();
-    U.nbad = U.more = 0;
+    U.nbad = U.more = U.nfrom = 0;
     const char *p = r->blob, *end = r->blob + r->n;
     while (p && p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -37,15 +52,20 @@ static void parse_all(const ui_res *r) {
         long long len = atoll(tab + 1);
         if (!strcmp(head, "more")) { U.more = (int)len; continue; }
         if (len < 0 || len > end - p) {   /* too large (or a blob cut short) */
-            if (U.nbad < BAD_MAX) { yc_snprintf(U.bad[U.nbad].name, sizeof U.bad[0].name, "%s", head); yc_snprintf(U.bad[U.nbad].why, sizeof U.bad[0].why, "%s", TR(themes_too_large)); U.nbad++; }
+            bad(head, TR(themes_too_large));
             if (len > 0) break;
             continue;
         }
         yc_theme_tokens t;
         char why[160] = "";
         memset(&t, 0, sizeof t);
-        if (!yc_theme_parse(p, (size_t)len, &t, why, sizeof why) || !yc_theme_add(&t)) {
-            if (U.nbad < BAD_MAX) { yc_snprintf(U.bad[U.nbad].name, sizeof U.bad[0].name, "%s", head); yc_snprintf(U.bad[U.nbad].why, sizeof U.bad[0].why, "%s", why[0] ? why : TR(themes_full)); U.nbad++; }
+        const char *colon = strchr(head, '/') ? strstr(head, ": ") : NULL;
+        if (!yc_theme_parse(p, (size_t)len, &t, why, sizeof why)) bad(head, why);
+        else if (colon && taken(&t)) bad(head, TR(themes_id_taken));
+        else if (!yc_theme_add(&t)) bad(head, TR(themes_full));
+        else if (colon && U.nfrom < (int)(sizeof U.from / sizeof U.from[0])) {
+            yc_snprintf(U.from[U.nfrom].plugin, sizeof U.from[0].plugin, "%.*s", (int)(colon - head), head);
+            yc_snprintf(U.from[U.nfrom++].id, sizeof U.from[0].id, "%s", t.id);
         }
         p += len;
     }
@@ -75,3 +95,10 @@ int ui_themes_bad(int i, const char **name, const char **why) {
     return U.nbad;
 }
 int ui_themes_more(void) { return U.more; }
+
+/* a plugin's themes that are in the registry, the i-th; NULL past the last */
+const yc_theme_tokens *ui_themes_of(const char *plugin, int i) {
+    for (int k = 0; k < U.nfrom; k++)
+        if (!strcmp(U.from[k].plugin, plugin) && i-- == 0) return yc_theme_find(U.from[k].id);
+    return NULL;
+}

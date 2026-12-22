@@ -1,6 +1,6 @@
-/* 权限归属当前 RCode.app。只用系统查询结果判定授权，不记录用户曾点击的按钮。 */
+/* 权限归属启动工具箱的 RCode.app。只用系统查询结果判定授权，不记录用户曾点击的按钮。 */
 #import <AppKit/AppKit.h>
-#include "base/channel.h"
+#include "os/tool_host.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <AVFoundation/AVFoundation.h>
 #import <Speech/Speech.h>
@@ -45,7 +45,9 @@ char *yc_tools_status(bool local,bool busy) {
     }
 }
 
-/* 拖出的是当前应用的文件地址，用户仍在系统设置里自行打开开关。 */
+static NSImage *hostIcon(void) { return yc_host_path() ? [NSWorkspace.sharedWorkspace iconForFile:@(yc_host_path())] : NSApp.applicationIconImage; }
+
+/* 拖出的是 RCode 的文件地址，用户仍在系统设置里自行打开开关。 */
 @interface RCodePermissionTile : NSView <NSDraggingSource>
 @property(nonatomic,strong) NSURL *appURL;
 @end
@@ -57,7 +59,7 @@ char *yc_tools_status(bool local,bool busy) {
 - (void)mouseDragged:(NSEvent *)event {
     NSDraggingItem *item=[[NSDraggingItem alloc] initWithPasteboardWriter:self.appURL];
     NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
-    [item setDraggingFrame:NSMakeRect(p.x-24,p.y-24,48,48) contents:NSApp.applicationIconImage];
+    [item setDraggingFrame:NSMakeRect(p.x-24,p.y-24,48,48) contents:hostIcon()];
     [self beginDraggingSessionWithItems:@[item] event:event source:self];
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
@@ -125,10 +127,10 @@ static NSPanel *makeGuide(NSURL *appURL,NSString *title,NSString *drag,NSString 
     tile.appURL=appURL; tile.wantsLayer=YES;
     tile.layer.cornerRadius=11; tile.layer.borderWidth=1; tile.layer.borderColor=NSColor.separatorColor.CGColor;
     tile.layer.backgroundColor=[NSColor.labelColor colorWithAlphaComponent:.045].CGColor;
-    NSImageView *icon=[NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    NSImageView *icon=[NSImageView imageViewWithImage:hostIcon()];
     icon.frame=NSMakeRect(9,6,32,32); icon.imageScaling=NSImageScaleProportionallyUpOrDown;
     [tile addSubview:icon];
-    label(tile,@RCODE_APP_NAME,NSMakeRect(50,11,300,22),[NSFont systemFontOfSize:17 weight:NSFontWeightMedium]);
+    label(tile,@(yc_host_name()),NSMakeRect(50,11,300,22),[NSFont systemFontOfSize:17 weight:NSFontWeightMedium]);
     symbol(tile,@"hand.draw",NSMakeRect(411,20,20,19),NSColor.secondaryLabelColor);
     NSTextField *hint=label(tile,drag,NSMakeRect(393,4,56,14),[NSFont systemFontOfSize:10]);
     hint.alignment=NSTextAlignmentCenter; hint.textColor=NSColor.secondaryLabelColor;
@@ -159,8 +161,8 @@ static NSPoint guideOrigin(NSSize size,pid_t pid) {
 }
 
 static void presentGuide(yc_permission permission,const char *title,const char *drag,const char *close) {
-    NSURL *bundle=NSBundle.mainBundle.bundleURL;
-    if (![bundle.pathExtension.lowercaseString isEqual:@"app"]) return;
+    if (!yc_host_path()) return;
+    NSURL *bundle=[NSURL fileURLWithPath:@(yc_host_path())];
     guide=makeGuide(bundle,@(title),@(drag),@(close));
     [guide setFrameOrigin:guideOrigin(guide.frame.size,0)];
     [guide orderFrontRegardless];
@@ -170,8 +172,9 @@ static void presentGuide(yc_permission permission,const char *title,const char *
     monitor=[NSTimer scheduledTimerWithTimeInterval:.8 repeats:YES block:^(NSTimer *timer) {
         NSTimeInterval elapsed=NSProcessInfo.processInfo.systemUptime-start;
         NSRunningApplication *settings=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].firstObject;
-        if (!NSApp.isActive) left=YES;
-        if (!guide.visible || (left && NSApp.isActive) || (pid && !settings) || elapsed>=300 ||
+        BOOL back=yc_host_active();
+        if (!back) left=YES;
+        if (!guide.visible || (left && back) || (pid && !settings) || elapsed>=300 ||
             yc_permission_read(permission)==YC_PERM_GRANTED) { dismissGuide(); return; }
         if (settings && (!pid || elapsed<3)) {
             pid=settings.processIdentifier;

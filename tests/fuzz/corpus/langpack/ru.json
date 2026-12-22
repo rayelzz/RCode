@@ -1,0 +1,1 @@
+{"tag": "ru", "name": "R", "plural": "slavic", "messages": {"picker-files": "{ $n -> [one] { $n } a [few] { $n } b *[other] { $n } c }", "common-cancel": "{ \"{\" }x", "plugins-right-script": "{ $n -> [one] { $n -> [one] a *[other] b } *[other] c }"}}

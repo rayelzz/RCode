@@ -126,7 +126,7 @@ static int find_tab(int kind, int64_t thread, int64_t root, const char *path) {
         if (t->kind != kind) continue;
         if (kind == TAB_DIFF && t->thread == thread && (thread || t->root == root)) return i;
         if (kind == TAB_FORGE && t->root == root) return i;   /* one a folder, whatever page it shows */
-        if (kind == TAB_FILE && t->root == root && t->path && path && !strcmp(t->path, path)) return i;
+        if ((kind == TAB_FILE || kind == TAB_PANEL) && t->root == root && t->path && path && !strcmp(t->path, path)) return i;
     }
     return -1;
 }
@@ -216,6 +216,15 @@ void ui_tab_open_forge(int64_t root) {
     ui_tab_activate(i);
 }
 
+void ui_tab_open_panel(int64_t root, const char *path) {   /* a plugin's panel, beside the folder's files */
+    if (!root || !path) return;
+    M.panel_open = true;
+    M.panel_term = false;
+    int i = find_tab(TAB_PANEL, 0, root, path);
+    if (i < 0) i = add_tab(TAB_PANEL, 0, root, path, false);
+    ui_tab_activate(i);
+}
+
 void ui_tab_close(int i) {
     if (i < 0 || i >= M.ntabs) return;
     int pane = M.tabs[i].pane;
@@ -286,6 +295,7 @@ typedef struct {
     int kind;
     bool active, hovered, close_hovered, preview, divider, modified;
     char file[128];          /* the name the file icon is picked by */
+    const char *icon;        /* TAB_PANEL: its icon */
     char folder[128];        /* same-named files: the folders that tell them apart, after the name */
     float trail;             /* the gap after the tab, inside its canvas so the divider there is not clipped */
     float dx;                /* sliding to its place: drawn this far from it */
@@ -295,6 +305,7 @@ typedef struct {
 static void tab_title(const ui_tab *t, char *out, size_t cap) {
     if (t->kind == TAB_DIFF) yc_snprintf(out, cap, "%s", TR(common_changes));
     else if (t->kind == TAB_FORGE) ui_forge_title(t, out, cap);
+    else if (t->kind == TAB_PANEL) ui_panel_title(t->path, out, cap);
     else {
         const char *slash = t->path ? strrchr(t->path, '/') : NULL;
         yc_snprintf(out, cap, "%s", slash ? slash + 1 : t->path ? t->path : "");
@@ -318,6 +329,7 @@ static void paint_tab(cui_ctx *ui, cui_rect r, void *user) {
     if (t->kind == TAB_FILE) ui_icon_file(ui, ix, cy, t->file, p->dark);
     else if (t->kind == TAB_DIFF) ui_icon_git(ui, ix + 6, cy, 1.0f, ui_c(p->accent));
     else if (t->kind == TAB_FORGE) ui_icon_branch(ui, ix + 6, cy, ui_c(p->accent));
+    else if (t->kind == TAB_PANEL && t->icon) cui_draw_icon(ui, t->icon, (cui_rect){ ix, r.y, 12, r.h }, 13, ui_c(p->accent));
     else if (t->kind == TAB_PSEUDO_TERM) ui_icon_terminal(ui, ix + 6, cy, t->active ? ui_c(p->text) : muted);
     float tx = ix + 12 + 7, right = r.x + r.w - 6 - 16 - 6;
     cui_push_clip(ui, (cui_rect){ tx, r.y, right - tx, r.h });
@@ -450,6 +462,7 @@ void ui_tabs_strip(cui_ctx *ui, int leaf, float max_w) {
         tab_title(t, tp.name, sizeof tp.name);
         yc_snprintf(tp.file, sizeof tp.file, "%s", tp.name);
         tp.kind = t->kind;
+        if (t->kind == TAB_PANEL) tp.icon = ui_panel_icon(t->path);
         tp.active = i == shown;
         tp.preview = t->preview;
         tp.modified = t->kind == TAB_FILE && ui_editor_dirty(t->root, t->path);

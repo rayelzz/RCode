@@ -94,6 +94,11 @@ static const provider PROVIDERS[] = {
     { RK_TRANSLATION, YC_LANE_DB, false, yc_res_translation, yc_res_translation_now, WATCH_NONE, ID_THREAD, 0 },
     { RK_TRANSLATIONS, YC_LANE_DB, false, yc_res_translations, NULL, WATCH_NONE, ID_THREAD, 0 },
     { RK_UPDATE, YC_LANE_IO, false, NULL, yc_res_update_now, WATCH_NONE, ID_NONE, 0 },
+    { RK_PLUGINS, YC_LANE_IO, false, NULL, yc_res_plugins_now, WATCH_NONE, ID_NONE, 0 },   /* plugin/store.c: in memory */
+    { RK_MARKET, YC_LANE_IO, false, NULL, yc_res_market_now, WATCH_NONE, ID_NONE, 0 },   /* plugin/market.c: the kept index, asked for again when old */
+    { RK_LANGPACKS, YC_LANE_IO, false, yc_res_langpacks, NULL, WATCH_NONE, ID_NONE, 0 },
+    { RK_PANEL, YC_LANE_IO, false, NULL, yc_res_panel_now, WATCH_NONE, ID_NONE, 0 },   /* plugin/program.c: as its program last sent it */
+    { RK_PLUGIN_LOG, YC_LANE_IO, false, NULL, yc_res_plugin_log_now, WATCH_NONE, ID_NONE, 0 },
     { RK_PROMPTS, YC_LANE_DB, false, yc_res_prompts, NULL, WATCH_NONE, ID_NONE, 0 },   /* Up in the composer (state.c) */   /* update/update.c: in memory */        /* batch 13 (usage/quota.c): in memory; invalidated as answers come */   /* S6 (fs/themes.c: its own watch) */   /* a bot's automations and runs (bot/auto.c) */
 };
 

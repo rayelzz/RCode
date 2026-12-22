@@ -1,7 +1,8 @@
 RCode
 RCode 基于 YCode 工作台源码开发，调整了桌面界面、会话和远程访问等功能。
-macOS 工具箱包含从 RayType 移植和修改的代码。相关许可见 native/macos/LICENSE
-及应用包内的 Contents/Resources/RayType-AGPL-3.0.txt。
+macOS 工具箱包含从 RayType 移植和修改的代码，在 src/toolbox、src/os/tool*、src/os/tools_mac.m
+和 src/media/scroll*。它是单独的插件程序，不在应用安装包内。相关许可见 native/macos/LICENSE
+及工具箱安装包内的 RayType-AGPL-3.0.txt。
 
 ycode
 Copyright 2026 The ycode Authors

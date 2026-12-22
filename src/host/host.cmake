@@ -2,7 +2,6 @@
 if(NOT UNIX)
     message(FATAL_ERROR "远程主机支持 Linux 和 macOS")
 endif()
-list(REMOVE_ITEM YCODE_CORE_SOURCES src/core/toolbox_api.c src/core/toolbox_text.c)
 add_executable(rcode-host src/host/main.c ${YCODE_CORE_SOURCES})
 set_target_properties(rcode-host PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 target_include_directories(rcode-host PRIVATE src third_party/wuffs third_party/cui/third_party)

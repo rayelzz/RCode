@@ -24,6 +24,7 @@
 
 enum { YC_TR_EN_US = 0, YC_TR_ZH_CN, YC_TR_LOCALES };
 
+struct yc_tr_pack;
 typedef struct { const char *name; const char *s; long long n; } yc_targ;
 #define TS(name, v) ((yc_targ){ (name), (v) ? (v) : "", 0 })
 #define TN(name, v) ((yc_targ){ (name), NULL, (long long)(v) })
@@ -31,6 +32,7 @@ typedef struct { const char *name; const char *s; long long n; } yc_targ;
 const char *yc_tr(int id);                                   /* the text of a message with no variables */
 const char *yc_tr_fmt(char *out, size_t cap, int id, int nargs, const yc_targ *args);
 const char *yc_tr_rot(int id, int nargs, const yc_targ *args);   /* into one of 32 rotating buffers of 512 */
+const char *yc_tr_pattern(char *out, size_t cap, const struct yc_tr_pack *from, const char *p);   /* pack.c: a pattern with no variables, its text */
 int yc_tr_find(const char *name);                            /* "settings-title" -> its id, -1 when none */
 /* Text from the core (proto/msg.h YC_T, yc_t): a marked message in the current language, its variables
  * ($a, $b) filled in, into out; any other text as it is. Returns out, or s itself when it has no mark. */
@@ -49,6 +51,8 @@ const char *yc_tr_core_rot(const char *s);                    /* the same in a r
 /* the language in use; set it from the setting (ui/settings.c). "auto" or NULL: the system's */
 void yc_tr_set_locale(int locale);
 int yc_tr_locale(void);
+unsigned yc_tr_revision(void);                               /* another number once the texts changed (a language, a plugin's over it): what
+                                                                keeps texts made from them, or yc_tr's pointers, across frames goes by it */
 int yc_tr_match(const char *tag);                            /* "zh-Hans-CN", "en_GB.UTF-8" -> a locale; -1 none */
 const char *yc_tr_tag(int locale);                           /* "en-US" */
 const char *yc_tr_native_name(int locale);                   /* "English", "简体中文": shown in that language */

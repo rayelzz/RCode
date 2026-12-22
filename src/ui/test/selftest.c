@@ -588,6 +588,11 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
             if (rc) { next(100); finish(rc < 0); }
             break;
         }
+        if (t && getenv("YCODE_SELFTEST_PLUGINAPP")) {
+            int rc = ui_test_plugin_program(ui);
+            if (rc) { next(100); finish(rc < 0); }
+            break;
+        }
         if (t && getenv("YCODE_SELFTEST_WINTER")) {
             int rc = ui_test_winter(ui, getenv("YCODE_SELFTEST_WINTER"));
             if (rc) { next(100); finish(rc < 0); }
@@ -1257,62 +1262,26 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
             S.step_t = yc_now() - 1.6;
             break;
         }
-#ifdef __APPLE__
-        if (getenv("RCODE_TOOLBOX_TEST") && yc_now() - S.step_t > 1.5) {
+        if (getenv("YCODE_SELFTEST_TAKEOVER") && yc_now() - S.step_t > 1.5) {   /* the providers of another version of the app taken over: what is new is shown, its keys left behind */
             static int stage;
             static double at;
-            ui_thread *t = model_thread(M.selected);
-            if (!t || S.shot_pending || (stage && yc_now() - at < 0.65)) break;
+            if (S.shot_pending || (stage && yc_now() - at < 0.65)) break;
             at = yc_now();
             switch (stage++) {
             case 0:
-                ui_pref_set(PREF_LANGUAGE,2);
-                ui_toolbox_set("toolbox.agent","mock-codex");
-                ui_toolbox_set("toolbox.translateAgent","mock-claude");
-                ui_settings_open(SET_PAGE_TOOLBOX); break;
-            case 1: shot("rcode-tools"); break;
-            case 2: ui_settings_test_search(TR(toolbox_retention)); break;
-            case 3: shot("rcode-clipboard"); break;
-            case 4: ui_settings_test_search(TR(toolbox_order)); break;
-            case 5: shot("rcode-translation"); break;
-            case 6: ui_settings_test_search("OCR"); break;
-            case 7: shot("rcode-search"); break;
-            case 8:
-                ui_settings_close();
-                if (!getenv("RCODE_IMPORT_FIXTURE")) { stage=11; break; }
                 ui_settings_open(SET_PAGE_ACCOUNTS);
-                ui_cmd(CMD_AGENT_ACCOUNT,0,0,NULL,NULL,4,0); break;
-            case 9: shot("rcode-import"); break;
-            case 10:
-                if (!ui_provider_import_apply()) stage--;
-                break;
-            case 11:
-                if (getenv("RCODE_IMPORT_FIXTURE") && !model_agent("rcode-import-test")) { stage--; break; }
-                ui_settings_close();
-                ui_go_to_thread(t->id);
-                yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "existing draft");
-                ui_cmd(CMD_TOOLBOX,t->project,t->id,"testText","<text>\nRCODE-CHECK\n</text>",0,0); break;
-            case 12:
-                if (!strstr(ui_draft(t),"RCODE-CHECK")) { stage--; break; }
-                fprintf(stderr, "selftest: toolbox returned=%d kept=%d\n",1,!strncmp(ui_draft(t),"existing draft\n",15));
-                if (getenv("RCODE_IMPORT_FIXTURE")) ui_cmd(CMD_TOOLBOX,t->project,t->id,"testImage",NULL,0,0);
-                break;
-            case 13:
-                if (getenv("RCODE_IMPORT_FIXTURE") && (t->nattach != 1 || !strstr(ui_draft(t), "RCODE-CHECK"))) { stage--; break; }
-                shot("rcode-draft"); break;
-            case 14:
-                /* 仅自测脚本显式配置的本机 mock 允许模拟点击发送。 */
-                if (getenv("RCODE_IMPORT_FIXTURE") && t->agent && !strcmp(t->agent,"mock")) ui_composer_test_send(t);
-                break;
+                ui_cmd(CMD_AGENT_ACCOUNT, 0, 0, NULL, NULL, 4, 0); break;
+            case 1: shot("provider-import"); break;
+            case 2: if (!ui_provider_import_apply()) stage--; break;
+            case 3: if (!model_agent("rcode-import-test")) stage--; break;
             default:
-                if (ui_thread_busy(t)) { stage--; break; }
-                ui_draft(t)[0] = 0;
-                clear_env("RCODE_TOOLBOX_TEST");
+                fprintf(stderr, "selftest: takeover taken=%d mine=%d\n", model_agent("rcode-import-test") != NULL, model_agent("mock") && strcmp(model_agent("mock")->name, "Theirs"));
+                ui_settings_close();
+                clear_env("YCODE_SELFTEST_TAKEOVER");
                 S.step_t = yc_now() - 1.6;
             }
             break;
         }
-#endif
         if (getenv("YCODE_SELFTEST_SETTINGS") && yc_now() - S.step_t > 1.5) {   /* the settings window: pages, a change kept, Chinese, search */
             static int phase, stored, rows, found;
             static double at;   /* each step waits for the card's motion to settle */
@@ -1368,8 +1337,8 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
                 { SET_PAGE_TRANSLATION, "settings-translation" }, { SET_PAGE_MODELS, "settings-models" },
                 { SET_PAGE_COLLAB, "settings-collaboration" }, { SET_PAGE_ENV, "settings-environment" },
                 { SET_PAGE_ABOUT, "settings-updates" }, { SET_PAGE_TERMINAL, "settings-terminal" },
-#ifdef __APPLE__
-                { SET_PAGE_TOOL_KEYS, "settings-global-keys" }, { SET_PAGE_TOOLBOX, "settings-toolbox" },
+#ifdef _WIN32
+                { SET_PAGE_TOOLBOX, "settings-toolbox" },
 #endif
             };
             int k=(phase-21)/2;
@@ -10922,6 +10891,298 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
             S.step_t = yc_now() - 1.0;
             break;
         }
+        static char plug_said[300];   /* a toast is there for one frame, and the steps below skip some */
+        if (M.toast_text) yc_snprintf(plug_said, sizeof plug_said, "%s", M.toast_text);
+        if (getenv("YCODE_SELFTEST_PLUGINS") && yc_now() - S.step_t > 1.5) {
+            /* plugins (core/plugin/, views/pluginview.c) from a signed marketplace on this machine (tests/fake_market.py in
+             * $YCODE_TEST_MARKET). =1: a pair of themes put in with a click and used, a language, a skill with a server asked
+             * about first and given to an agent, a package that is not the one listed and one that does more than it says both
+             * refused; the next index: the themes updated on their own, the reviewer (it wants more) asked about; back to the
+             * version before, which then stays; an older index not taken; one of the person's own, a saved change shown at once,
+             * a broken description said; a .zip; the toolbox turned off and on; two uninstalled. =2, a start after it with the
+             * marketplace gone: what is here, the list kept. =off: no list at all.
+             * =real (by hand, over the network: RCODE_MARKET_URL and _PUBKEY the real ones): each plugin of RCode's own put in and used */
+            static int phase, offers, themed, changed, japanese, asked, given, refused, sly, updated, held, back, old, own, seen, broken, mended, zip, tools, gone, kept;
+            static double at;
+            static int64_t th;
+            static char cancel[60], renamed[60];
+            char id[600], rights[600], v[600], up[600], bad[600];
+            const char *dir = getenv("YCODE_TEST_MARKET"), *how = getenv("YCODE_SELFTEST_PLUGINS");
+            char now[1200], mine[1200];
+            char *data = yc_data_dir();
+            yc_snprintf(now, sizeof now, "%s/now", dir ? dir : "");
+            yc_snprintf(mine, sizeof mine, "%s/plugins/mine/my-colors", data);
+            free(data);
+#define PLUG_SHOT(name, to) do { if (yc_now() - at < 0.8) { cui_request_redraw(ui); break; } shot(name); at = yc_now(); S.step_t = at - 1.3; phase = to; } while (0)
+#define PLUG_NEXT(to) do { at = yc_now(); S.step_t = at - 1.4; phase = to; } while (0)
+            if (phase == 0) {
+                if (!strcmp(how, "used")) ui_pref_set_json("toolbox.clipDays", "9");   /* (someone who had the toolbox before it was a plugin) */
+                if (!strcmp(how, "used") || !strcmp(how, "moved") || !strcmp(how, "settled")) { PLUG_NEXT(*how == 'm' ? 60 : 65); break; }
+                ui_settings_open(SET_PAGE_PLUGINS);
+                ui_plugin_test_page(!strcmp(how, "2"), NULL, NULL, 0);
+                PLUG_NEXT(!strcmp(how, "off") ? 90 : !strcmp(how, "2") ? 80 : !strcmp(how, "real") ? 70 : 1); break;
+            }
+            if (phase == 1) { if (STILL_WAITING(!ui_plugin_test_offers(), at, 15)) break; offers = ui_plugin_test_offers(); PLUG_NEXT(2); break; }
+            if (phase == 2) { PLUG_SHOT("plugins-market", 3); break; }
+            if (phase == 3) { ui_plugin_run(YC_PLUGIN_INSTALL, "acme/nord", 0); PLUG_NEXT(4); break; }
+            if (phase == 4) {   /* only looks: nothing asked */
+                if (STILL_WAITING(ui_plugin_test_here("acme/nord", v, up, bad, sizeof v) != 1 || ui_plugin_test_use("acme/nord", false) != 1, at, 15)) break;
+                ui_plugin_test_use("acme/nord", true);
+                PLUG_NEXT(5); break;
+            }
+            if (phase == 5) {
+                themed = !strcmp(ui_pref_theme(true), "acme-nord") && !strcmp(ui_pref_theme(false), "acme-snow") && ui_plugin_test_use("acme/nord", false) == 2;
+                ui_plugin_test_page(0, "acme/nord", NULL, 0); PLUG_NEXT(6); break;
+            }
+            if (phase == 6) { PLUG_SHOT("plugins-details", 7); break; }
+            if (phase == 7) { yc_snprintf(cancel, sizeof cancel, "%s", TR(common_cancel)); yc_snprintf(renamed, sizeof renamed, "%s", TR(common_rename)); ui_plugin_test_page(0, NULL, NULL, 0); ui_plugin_run(YC_PLUGIN_INSTALL, "acme/japanese", 0); PLUG_NEXT(8); break; }
+            if (phase == 8) {
+                if (STILL_WAITING(ui_plugin_test_use("acme/japanese", false) != 1, at, 15)) break;
+                ui_plugin_test_use("acme/japanese", true);
+                PLUG_NEXT(9); break;
+            }
+            if (phase == 9) {   /* its messages, the others as before; the one that would not show right left out */
+                int used, left;
+                if (STILL_WAITING(strcmp(TR(common_cancel), "\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab"), at, 15)) break;
+                japanese = ui_langs_test(&used, &left) && used == 5 && left == 1 && !strcmp(TR(common_rename), renamed);
+                PLUG_NEXT(10); break;
+            }
+            if (phase == 10) { PLUG_SHOT("plugins-japanese", 11); break; }
+            if (phase == 11) {
+                ui_pref_set_text(PREF_TEXT_LANGUAGE_PACK, NULL);
+                ui_plugin_run(YC_PLUGIN_INSTALL, "acme/reviewer", 0);
+                PLUG_NEXT(12); break;
+            }
+            if (phase == 12) { if (STILL_WAITING(!ui_plugin_test_staged(id, rights, sizeof id), at, 15)) break; asked = !strcmp(id, "acme/reviewer") && !strcmp(rights, "skill\treview-change\nscript\t1\nrun\tnode ./server.js --stdio\n"); PLUG_NEXT(13); break; }
+            if (phase == 13) { PLUG_SHOT("plugins-confirm", 14); break; }
+            if (phase == 14) {
+                changed = !strcmp(TR(common_cancel), cancel);   /* (back from Japanese) */
+                ui_plugin_test_answer(true); PLUG_NEXT(15); break;
+            }
+            if (phase == 15) {   /* an agent started now has them */
+                if (STILL_WAITING(ui_plugin_test_here("acme/reviewer", v, up, bad, sizeof v) != 1, at, 15)) break;
+                if (yc_now() - at < 1.0) break;   /* (its skills linked) */
+                yc_msg *m = yc_msg_new(CMD_NEW_THREAD);
+                m->project = M.projects[0].id;
+                m->s1 = yc_strdup("mock"); m->s2 = yc_strdup("what were you given?");
+                yc_core_send(m);
+                th = 0;
+                PLUG_NEXT(16); break;
+            }
+            if (phase == 16) {
+                static char reply[900];
+                for (int i = 0; i < M.nthreads; i++) {
+                    ui_thread *t = M.threads[i];
+                    if (!t->title || !strstr(t->title, "what were you given")) continue;
+                    if (th <= 0) { th = t->id; ui_select_thread(t->id); }
+                    for (int k = t->nitems - 1; k >= 0 && !reply[0]; k--)
+                        if (t->items[k].kind == IT_TEXT && t->items[k].text.len && strstr(t->items[k].text.p, "servers:")) yc_snprintf(reply, sizeof reply, "%.*s", (int)t->items[k].text.len, t->items[k].text.p);
+                }
+                if (STILL_WAITING(!reply[0], at, 20)) break;
+                given = strstr(reply, "notes=node ") && strstr(reply, "/server.js --stdio") && strstr(reply, "review-change") && !strstr(reply, "${pluginDir}");
+                if (!given) fprintf(stderr, "selftest: plugins reply=%s\n", reply);
+                ui_settings_open(SET_PAGE_PLUGINS);
+                plug_said[0] = 0;
+                ui_plugin_run(YC_PLUGIN_INSTALL, "acme/tampered", 0);
+                PLUG_NEXT(17); break;
+            }
+            if (phase == 17) {
+                if (STILL_WAITING(!strstr(plug_said, "core-plugin-not-signed"), at, 15)) break;
+                refused = ui_plugin_test_here("acme/tampered", v, up, bad, sizeof v) == -1;
+                plug_said[0] = 0;
+                ui_plugin_run(YC_PLUGIN_INSTALL, "acme/sly", 0);
+                PLUG_NEXT(18); break;
+            }
+            if (phase == 18) {
+                if (STILL_WAITING(!strstr(plug_said, "core-plugin-not-signed"), at, 15)) break;
+                sly = ui_plugin_test_here("acme/sly", v, up, bad, sizeof v) == -1 && !ui_plugin_test_staged(id, rights, sizeof id);
+                yc_write_atomic(now, "2", 1);
+                ui_plugin_run(YC_PLUGIN_REFRESH, "", 0);
+                PLUG_NEXT(19); break;
+            }
+            if (phase == 19) {   /* the themes' new version by itself, the reviewer's not: it wants more */
+                if (STILL_WAITING(ui_plugin_test_here("acme/nord", v, up, bad, sizeof v) != 1 || strcmp(v, "1.1.0"), at, 20)) break;
+                ui_plugin_test_here("acme/reviewer", v, up, bad, sizeof v);
+                updated = !strcmp(v, "1.0.0") && !strcmp(up, "2.0.0");
+                ui_plugin_test_page(1, NULL, NULL, 0);
+                PLUG_NEXT(20); break;
+            }
+            if (phase == 20) { PLUG_SHOT("plugins-mine", 21); break; }
+            if (phase == 21) { ui_plugin_run(YC_PLUGIN_UPDATE, "acme/reviewer", 0); PLUG_NEXT(22); break; }
+            if (phase == 22) { if (STILL_WAITING(!ui_plugin_test_staged(id, rights, sizeof id), at, 15)) break; PLUG_NEXT(23); break; }
+            if (phase == 23) { PLUG_SHOT("plugins-update", 24); break; }
+            if (phase == 24) {
+                held = strstr(rights, "") && ui_plugin_test_staged(id, rights, sizeof id) && strstr(rights, "net\ttracker.example.com\n") != NULL;
+                ui_plugin_test_answer(false);
+                ui_plugin_run(YC_PLUGIN_ROLLBACK, "acme/nord", 0);
+                PLUG_NEXT(25); break;
+            }
+            if (phase == 25) {
+                if (STILL_WAITING(ui_plugin_test_here("acme/nord", v, up, bad, sizeof v) != 1 || strcmp(v, "1.0.0"), at, 15)) break;
+                ui_plugin_test_here("acme/reviewer", v, up, bad, sizeof v);
+                held = held && !strcmp(v, "1.0.0");
+                yc_write_atomic(now, "3", 1);   /* an older list, rightly signed */
+                ui_plugin_run(YC_PLUGIN_REFRESH, "", 0);
+                PLUG_NEXT(26); break;
+            }
+            if (phase == 26) {
+                if (yc_now() - at < 2.5) { cui_request_redraw(ui); break; }
+                old = ui_plugin_test_offers() == offers && ui_plugin_test_here("acme/nord", v, up, bad, sizeof v) == 1 && !strcmp(up, "1.1.0");
+                back = !strcmp(v, "1.0.0");   /* (gone back from: not put in again by itself) */
+                ui_plugin_run(YC_PLUGIN_NEW, "My Colors", 0);
+                PLUG_NEXT(27); break;
+            }
+            if (phase == 27) {
+                const yc_theme_tokens *t = ui_themes_of("local/my-colors", 0);
+                if (STILL_WAITING(ui_plugin_test_here("local/my-colors", v, up, bad, sizeof v) != 1 || !t, at, 15)) break;
+                own = t && !strcmp(t->name, "My Colors");
+                char p[1400];
+                static const char NEW[] = "{\"id\": \"my-colors\", \"name\": \"Changed\", \"dark\": true, \"base\": \"night\", \"accent\": \"#FF8800\"}";
+                yc_snprintf(p, sizeof p, "%s/themes/my-colors.json", mine);
+                yc_write_atomic(p, NEW, sizeof NEW - 1);
+                PLUG_NEXT(28); break;
+            }
+            if (phase == 28) {
+                const yc_theme_tokens *t = ui_themes_of("local/my-colors", 0);
+                if (STILL_WAITING(!t || strcmp(t->name, "Changed"), at, 15)) break;
+                seen = 1;
+                char p[1400];
+                yc_snprintf(p, sizeof p, "%s/rcode-plugin.json", mine);
+                yc_write_atomic(p, "{\"schema\": 1, ", 14);
+                PLUG_NEXT(29); break;
+            }
+            if (phase == 29) {
+                ui_plugin_test_here("local/my-colors", v, up, bad, sizeof v);
+                if (STILL_WAITING(!strstr(bad, "core-plugin-bad-json"), at, 15)) break;
+                broken = ui_themes_of("local/my-colors", 0) != NULL;   /* (it keeps what it had) */
+                PLUG_NEXT(30); break;
+            }
+            if (phase == 30) { PLUG_SHOT("plugins-broken", 31); break; }
+            if (phase == 31) {
+                char p[1400];
+                static const char GOOD[] = "{\"schema\": 1, \"id\": \"local/my-colors\", \"version\": \"0.2.0\", \"name\": \"My Colors\", \"contributes\": {\"themes\": [\"themes/my-colors.json\"]}}";
+                yc_snprintf(p, sizeof p, "%s/rcode-plugin.json", mine);
+                yc_write_atomic(p, GOOD, sizeof GOOD - 1);
+                PLUG_NEXT(32); break;
+            }
+            if (phase == 32) {
+                ui_plugin_test_here("local/my-colors", v, up, bad, sizeof v);
+                if (STILL_WAITING(bad[0] || strcmp(v, "0.2.0"), at, 15)) break;
+                mended = 1;
+                char p[1400];
+                yc_snprintf(p, sizeof p, "%s/own.zip", dir);
+                ui_plugin_run(YC_PLUGIN_ADD, p, 0);
+                PLUG_NEXT(33); break;
+            }
+            if (phase == 33) {
+                if (STILL_WAITING(ui_plugin_test_here("me/own", v, up, bad, sizeof v) != 1, at, 15)) break;
+                zip = 1;
+#ifndef _WIN32
+                tools = !ui_picker_test_offers(TR_toolbox_shot) && ui_plugin_test_here("rcode/toolbox", v, up, bad, sizeof v) == -1;   /* a plugin like others: not here till it is installed */
+                PLUG_NEXT(36); break;
+#endif
+                tools = ui_toolbox_on() && ui_picker_test_offers(TR_toolbox_shot);
+                ui_plugin_run(YC_PLUGIN_ENABLE, "rcode/toolbox", 0);
+                PLUG_NEXT(34); break;
+            }
+            if (phase == 34) {
+                if (STILL_WAITING(ui_toolbox_on() || ui_plugin_test_here("rcode/toolbox", v, up, bad, sizeof v) != 0, at, 15)) break;
+                tools = tools && !ui_picker_test_offers(TR_toolbox_shot) && !ui_picker_test_offers(TR_toolbox_setup);
+                PLUG_NEXT(35); break;
+            }
+            if (phase == 35) { PLUG_SHOT("plugins-no-tools", 36); break; }
+            if (phase == 36) {
+#ifdef _WIN32
+                ui_plugin_run(YC_PLUGIN_ENABLE, "rcode/toolbox", 1);
+#endif
+                ui_plugin_run(YC_PLUGIN_REMOVE, "acme/nord", 0);
+                ui_plugin_run(YC_PLUGIN_REMOVE, "local/my-colors", 0);
+                PLUG_NEXT(37); break;
+            }
+            if (phase == 37) {
+                if (STILL_WAITING(ui_plugin_test_here("acme/nord", v, up, bad, sizeof v) != -1 || ui_plugin_test_here("local/my-colors", v, up, bad, sizeof v) != -1 ||
+                                  ui_themes_of("acme/nord", 0), at, 15)) break;
+                if (yc_now() - at < 1.0) break;
+                char p[1400];
+                yc_snprintf(p, sizeof p, "%s/AGENTS.md", mine);
+                data = yc_data_dir();
+                char *store = yc_printf("%s/plugins/store/acme.nord", data);
+                gone = yc_file_exists(p) && !yc_file_exists(store);   /* the person's own folder stays, an installed one's goes */
+                free(store); free(data);
+                phase = 99;
+            }
+            static const char *const REAL[] = { "rcode/rose-pine", "rcode/everforest", "rcode/traditional-chinese", "rcode/plugin-maker" };
+            static int real;
+            if (phase == 70) { if (STILL_WAITING(!ui_plugin_test_offers(), at, 40)) break; offers = ui_plugin_test_offers(); PLUG_NEXT(71); break; }
+            if (phase == 71) { PLUG_SHOT("plugins-real", 72); break; }
+            if (phase == 72) {   /* asked about first when it does more than change looks */
+                if (real == 4) { ui_plugin_test_page(1, NULL, NULL, 0); PLUG_NEXT(75); break; }
+                ui_plugin_run(YC_PLUGIN_INSTALL, REAL[real], 0); PLUG_NEXT(73); break;
+            }
+            if (phase == 73) {
+                if (ui_plugin_test_staged(id, rights, sizeof id)) { asked++; ui_plugin_test_answer(true); }
+                if (STILL_WAITING(ui_plugin_test_here(REAL[real], v, up, bad, sizeof v) != 1, at, 60)) break;
+                PLUG_NEXT(74); break;
+            }
+            if (phase == 74) {
+                if (yc_now() - at < 1.0) break;
+                if (ui_plugin_test_use(REAL[real], false) == 1) { ui_plugin_test_use(REAL[real], true); themed++; }
+                real++; PLUG_NEXT(72); break;
+            }
+            if (phase == 75) {
+                int used = 0, left = 0;
+                if (STILL_WAITING(!ui_langs_test(&used, &left), at, 15)) break;
+                japanese = used; seen = left;
+                PLUG_NEXT(76); break;
+            }
+            if (phase == 76) { PLUG_SHOT("plugins-real-mine", 77); if (phase != 77) break; }
+            if (phase == 60) {   /* asked about on its own, with no settings open */
+                if (STILL_WAITING(!ui_plugin_test_staged(id, rights, sizeof id), at, 20)) break;
+                asked = !strcmp(id, "rcode/toolbox") && !ui_settings_shown();
+                PLUG_NEXT(61); break;
+            }
+            if (phase == 61) { PLUG_SHOT("plugins-moved", 62); break; }
+            if (phase == 62) { ui_plugin_test_answer(true); ui_settings_open(SET_PAGE_PLUGINS); PLUG_NEXT(63); break; }
+            if (phase == 63) { if (STILL_WAITING(ui_plugin_test_here("rcode/toolbox", v, up, bad, sizeof v) != 1, at, 15)) break; given = 1; ui_plugin_run(YC_PLUGIN_REMOVE, "rcode/toolbox", 0); PLUG_NEXT(64); break; }
+            if (phase == 64) { if (STILL_WAITING(ui_plugin_test_here("rcode/toolbox", v, up, bad, sizeof v) != -1, at, 15)) break; PLUG_NEXT(66); break; }
+            if (phase == 65) {   /* nothing asked */
+                if (!ui_settings_shown()) ui_settings_open(SET_PAGE_PLUGINS);
+                if (yc_now() - at < 4) { cui_request_redraw(ui); break; }
+                kept = !ui_plugin_test_staged(id, rights, sizeof id) && ui_plugin_test_here("rcode/toolbox", v, up, bad, sizeof v) == -1;
+                PLUG_NEXT(66); break;
+            }
+            if (phase == 80) {
+                if (STILL_WAITING(ui_plugin_test_here("acme/reviewer", v, up, bad, sizeof v) != 1 || ui_plugin_test_here("me/own", v, up, bad, sizeof v) != 1, at, 15)) break;
+                ui_plugin_test_page(0, NULL, NULL, 0);
+                PLUG_NEXT(81); break;
+            }
+            if (phase == 81) {
+                if (STILL_WAITING(!ui_plugin_test_offers() || strcmp(ui_plugin_test_market_state(), "failed"), at, 40)) break;
+                kept = ui_plugin_test_offers();
+                PLUG_NEXT(82); break;
+            }
+            if (phase == 82) { PLUG_SHOT("plugins-stale", 83); if (phase != 83) break; }
+            if (phase == 90) {
+                const ui_res *r = ui_res_peek(ui_rkey(RK_MARKET, 0));
+                if (STILL_WAITING(!r || r->state != RS_ERROR, at, 40)) break;
+                kept = r && r->error && !strcmp(r->error, yc_tr_core_rot(YC_T("core-plugin-market-unreachable")));   /* (in the window's language) */
+                PLUG_NEXT(91); break;
+            }
+            if (phase == 91) { PLUG_SHOT("plugins-unreachable", 92); if (phase != 92) break; }
+            if (phase != 99 && yc_now() - at < 0.3) { cui_request_redraw(ui); break; }   /* (the shot is taken: not of the window going) */
+            if (phase == 77) fprintf(stderr, "selftest: plugins real offers=%d in=%d asked=%d used=%d messages=%d left_out=%d\n", offers, real, asked, themed, japanese, seen);
+            else if (phase == 83) fprintf(stderr, "selftest: plugins kept=%d\n", kept);
+            else if (phase == 66) fprintf(stderr, "selftest: plugins %s asked=%d given=%d quiet=%d\n", how, asked, given, kept);
+            else if (phase == 92) fprintf(stderr, "selftest: plugins unreachable=%d\n", kept);
+            else fprintf(stderr, "selftest: plugins offers=%d themed=%d japanese=%d back=%d asked=%d given=%d refused=%d sly=%d updated=%d held=%d rolled=%d old=%d own=%d seen=%d broken=%d mended=%d zip=%d tools=%d gone=%d\n",
+                         offers, themed, japanese, changed, asked, given, refused, sly, updated, held, back, old, own, seen, broken, mended, zip, tools, gone);
+#undef PLUG_SHOT
+#undef PLUG_NEXT
+            ui_settings_close();
+            clear_env("YCODE_SELFTEST_PLUGINS");
+            S.step_t = yc_now() - 1.0;
+            break;
+        }
         if (getenv("YCODE_SELFTEST_CODEXPERM") && yc_now() - S.step_t > 1.5) {
             /* 12-17: mock-codex asks for more than its sandbox gives (item/permissions/requestApproval: the network and a
              * folder to write), then a command its network rules stopped: each a request with what it asks in its title
@@ -15376,7 +15637,7 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
             S.step_t = yc_now() - 1.6;
             break;
         }
-        if (yc_now() - S.step_t > 1.5) {
+        if (yc_now() - S.step_t > 1.6) {   /* later than the scenarios above: the clock is read again here, and at the same 1.5 one could be passed over */
             shot("07-files");
             char first[64];
             ui_editor_first_line(first, sizeof first);   /* the editor shows text files of any size */

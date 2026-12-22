@@ -10,7 +10,7 @@ for a in "$@"; do
     case "$a" in
         --dev) CHANNEL=dev ;;
         --release) CHANNEL=release ;;
-        --c99) ;;  # 兼容旧入口，工具箱已是默认功能
+        --c99) ;;  # 兼容旧入口
         --app) ZIP=0; KIT=0 ;;
         --dmg) DMG=1 ;;
         --zip) ZIP=1; KIT=1 ;;
@@ -20,7 +20,7 @@ for a in "$@"; do
 done
 source "$ROOT/tools/macos-channel.sh"
 cmake -S "$ROOT" -B "$B" -DRCODE_CHANNEL="$CHANNEL" -DRCODE_HOST_ONLY=OFF \
-    -DCMAKE_BUILD_TYPE=Release -DYCODE_ASAN=OFF -DYCODE_MACOS_BUNDLE=ON
+    -DCMAKE_BUILD_TYPE=Release -DYCODE_ASAN=OFF -DYCODE_MACOS_BUNDLE=ON -DRCODE_TOOLBOX=OFF
 cmake --build "$B" -j8
 BUILT="$B/$NAME.app"
 verify_app "$BUILT"
@@ -33,7 +33,6 @@ notarize() {   # <file to submit>
     xcrun notarytool submit "$1" --keychain-profile "$RCODE_NOTARY_PROFILE" --wait
 }
 if [ -n "${RCODE_SIGN_ID:-}" ]; then
-    codesign --force --identifier "$ID.RCodeTranslation" --options runtime --timestamp --sign "$RCODE_SIGN_ID" "$APP/Contents/Helpers/RCodeTranslation"
     codesign --force --options runtime --timestamp --sign "$RCODE_SIGN_ID" "$APP"
     if [ -n "${RCODE_NOTARY_PROFILE:-}" ] && [ $DMG = 0 ]; then
         ditto -c -k --keepParent "$APP" "$STAGING/submit.zip"

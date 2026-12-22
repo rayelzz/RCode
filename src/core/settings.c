@@ -84,16 +84,24 @@ void yc_settings_set(const char *key, const char *value, int seq) {
     }
     apply_core_settings();
     emit(seq);
-#ifdef RCODE_C99_TOOLS
-    /* 录屏面板已应用本次选择。下次打开会读取新值，无需重置语音转写。 */
-    if (!strncmp(key,"toolbox.record",14)) return;
-#endif
-    if (!strncmp(key, "toolbox.", 8) || !strcmp(key, "ui.language") || !strcmp(key, "ui.theme"))
-        yc_toolbox_settings();
+    if (!strcmp(key, "plugins.toolbox")) yc_plugins_told();
+    if (!strcmp(key, "ui.language") || !strcmp(key, "ui.languagePack") || !strcmp(key, "ui.theme")) yc_programs_settings();
     if (!strcmp(key, "bots.enabled")) yc_bots_emit();   /* (EV_BOT's "shown" bit follows it: the tray's Bots) */
 }
 
 static yyjson_mut_val *get(const char *key) { return yyjson_mut_obj_get(root(), key); }
+
+char *yc_settings_with(const char *prefix) {
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *o = yyjson_mut_obj(d), *k, *v;
+    yyjson_mut_doc_set_root(d, o);
+    size_t i, n;
+    yyjson_mut_obj_foreach(root(), i, n, k, v)
+        if (!strncmp(yyjson_mut_get_str(k), prefix, strlen(prefix))) yyjson_mut_obj_add(o, yyjson_mut_strcpy(d, yyjson_mut_get_str(k)), yyjson_mut_val_mut_copy(d, v));
+    char *json = yyjson_mut_obj_size(o) ? yyjson_mut_write(d, YYJSON_WRITE_PRETTY, NULL) : NULL;
+    yyjson_mut_doc_free(d);
+    return json;
+}
 
 bool yc_setting_bool(const char *key, bool dflt) {
     yyjson_mut_val *v = get(key);

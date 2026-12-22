@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "acme/todo",
+  "version": "1.0.0",
+  "name": {"en-US": "To-do list", "zh-CN": "待办清单"},
+  "description": {"en-US": "A list of what is left to do, beside the code.", "zh-CN": "把要做的事记在代码旁边。"},
+  "author": "Acme",
+  "license": "Apache-2.0",
+  "contributes": {
+    "commands": [
+      {"id": "add", "title": {"en-US": "Add to the to-do list", "zh-CN": "加入待办"}, "icon": "list-checks", "selection": true},
+      {"id": "count", "title": {"en-US": "How many are left", "zh-CN": "还剩几件"}, "icon": "circle-check", "menu": true},
+      {"id": "draft", "title": {"en-US": "Put the list in the message", "zh-CN": "把清单放进输入框"}, "icon": "notebook-pen", "composer": true},
+      {"id": "ask", "title": {"en-US": "What to do first", "zh-CN": "先做哪件"}, "icon": "sparkles", "menu": true},
+      {"id": "show", "title": {"en-US": "Open the list", "zh-CN": "打开清单"}, "menu": true},
+      {"id": "crash", "title": {"en-US": "End badly", "zh-CN": "异常退出"}, "palette": false}
+    ],
+    "panels": [
+      {"id": "list", "title": {"en-US": "To-do list", "zh-CN": "待办清单"}, "icon": "list-checks"},
+      {"id": "settings", "title": {"en-US": "To-do list", "zh-CN": "待办清单"}, "icon": "list-checks", "place": "settings"}
+    ]
+  },
+  "program": {"command": "python3", "args": ["-I", "${pluginDir}/main.py"], "uses": ["ai", "selection"]}
+}

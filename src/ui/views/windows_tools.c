@@ -86,6 +86,7 @@ static void queue_shortcut(int which) {
     T.after=yc_now()+.20; T.delayed=which;
 }
 void ui_win_tool(const char *op,const char *text) {
+    if (!ui_toolbox_on()) return;
     if (ui_remote()) { notice(L("请在本机窗口使用工具箱","Open tools in the local window")); return; }
     if (!strcmp(op,"shot")) queue_shortcut(WIN_SHOT);
     else if (!strcmp(op,"ocr")) queue_shortcut(WIN_OCR);
@@ -148,7 +149,7 @@ static bool insert(const char *text,bool image) {
     if (image) {
         if (!ui_win_attach_png(t,T.png,T.bytes)) { notice(TR(toolbox_target)); return false; }
         T.png=NULL;
-    } else if (!ui_toolbox_insert(t,text,NULL)) { notice(TR(toolbox_target)); return false; }
+    } else if (!ui_draft_insert(t,text,NULL,0)) { notice(TR(toolbox_target)); return false; }
     T.show=false;
     return true;
 }

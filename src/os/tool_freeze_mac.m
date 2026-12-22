@@ -123,12 +123,14 @@ static uint8_t *freezeScreen(void *window,bool next,bool primary,int *width,int 
         panel.styleMask=NSWindowStyleMaskTitled|NSWindowStyleMaskNonactivatingPanel|NSWindowStyleMaskFullSizeContentView;
         panel.titleVisibility=NSWindowTitleHidden;
         panel.titlebarAppearsTransparent=YES;
-        for (int i=0;i<3;i++) [panel standardWindowButton:i].hidden=YES;
         panel.level=NSStatusWindowLevel+1;
         panel.hasShadow=NO;
-        [panel setFrame:bounds display:NO];
+        [panel setFrame:bounds display:NO];      /* 层级高于菜单栏，CUI 的面板才不会被挪到菜单栏下面 */
         [panel makeFirstResponder:panel.contentView];
         [panel makeKeyAndOrderFront:nil];
+        /* 截图后系统的 ReplayKit 会把“可调整大小”加回来，三个按钮随之重建，逐个隐藏没有用，所以隐藏整条标题栏 */
+        for (NSView *bar in panel.contentView.superview.subviews)
+            if ([NSStringFromClass(bar.class) hasSuffix:@"TitlebarContainerView"]) bar.hidden=YES;
         return data;
     }
 }

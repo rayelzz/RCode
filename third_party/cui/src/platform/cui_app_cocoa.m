@@ -13,6 +13,16 @@
 
 @class CUIView;
 
+/* nonactivating_panel: AppKit keeps a titled window below the menu bar. One the app has put above the menu bar's level
+ * may cover the whole screen, menu bar included. */
+@interface CUIPanel : NSPanel
+@end
+@implementation CUIPanel
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
+    return self.level > NSStatusWindowLevel ? frame : [super constrainFrameRect:frame toScreen:screen];
+}
+@end
+
 @interface CUIPlat : NSObject <NSWindowDelegate, NSApplicationDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) CUIView *view;
@@ -415,7 +425,7 @@ bool cui__plat_init(cui_app *app) {
         NSRect frame = NSMakeRect(0, 0, app->desc.width, app->desc.height);
         NSWindow *w;
         if (app->desc.nonactivating_panel) {
-            NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame styleMask:style | NSWindowStyleMaskNonactivatingPanel
+            NSPanel *panel = [[CUIPanel alloc] initWithContentRect:frame styleMask:style | NSWindowStyleMaskNonactivatingPanel
                                                          backing:NSBackingStoreBuffered defer:NO];
             panel.hidesOnDeactivate = NO;
             panel.becomesKeyOnlyIfNeeded = YES;

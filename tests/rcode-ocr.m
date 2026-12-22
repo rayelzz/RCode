@@ -1,7 +1,7 @@
 /* 正好压在两处分块边界上的文字都只能出现一次，同一行从左到右。 */
 #import <Cocoa/Cocoa.h>
 #include "os/tools.h"
-#include "ui/views/tool_annotations.h"
+#include "toolbox/annotations.h"
 #include <assert.h>
 int main(int argc,char **argv) {
     @autoreleasepool {

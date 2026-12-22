@@ -319,7 +319,8 @@ static bool sock_start(yc_wake_fn wake) {
     free(run);
     S.endpoint = yc_core_endpoint(S.data_dir);
     S.remote = getenv("RCODE_REMOTE_ENV") != NULL;
-    S.exe = S.remote ? NULL : getenv("YCODE_CORE_EXE") ? yc_strdup(getenv("YCODE_CORE_EXE")) : yc_self_exe();
+    const char *exe = getenv("YCODE_CORE_EXE");   /* ("": what this is linked to is started by others, the toolbox's service) */
+    S.exe = S.remote || (exe && !*exe) ? NULL : exe ? yc_strdup(exe) : yc_self_exe();
     S.state = YC_LINK_CONNECTING;
     uv_mutex_init(&S.lock);
     uv_cond_init(&S.cond);

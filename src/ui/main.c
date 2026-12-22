@@ -4,11 +4,6 @@
 #include "ui/views/html_reply.h"
 #include "base/channel.h"
 #include "os/daemon.h"
-#ifdef RCODE_C99_TOOLS
-#include "os/tools.h"
-#include "os/tool_scroll.h"
-#include "media/scroll.h"
-#endif
 #include "os/selfupdate.h"
 #include "os/tray.h"
 #include "os/wake.h"
@@ -150,27 +145,6 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--core")) return ui_tray_wanted() ? ui_tray_resident() : yc_core_serve();
     /* a copy of this program the core started as it ended (os/selfupdate.h): the new app put in place, nothing else */
     if (argc > 1 && !strcmp(argv[1], "--apply-update")) return yc_selfupdate_apply();
-#ifdef RCODE_C99_TOOLS
-    if (argc==5 && !strcmp(argv[1],"--tool-whisper")) {
-        char *text=yc_tools_whisper(argv[2],argv[3],argv[4]);
-        if (!text) return 1;
-        fputs(text,stdout); free(text); return 0;
-    }
-    if (argc==3 && !strcmp(argv[1],"--tool-scroll")) {
-        yc_scroll session={0};
-        int result=yc_tools_scroll(argv[2],&session,yc_scroll_append,yc_scroll_png);
-        yc_scroll_end(&session);
-        return result;
-    }
-    if (((argc==3 || argc==5) && !strcmp(argv[1],"--tool-ocr")) || (argc==4 && !strcmp(argv[1],"--tool-speech"))) {
-        char *text=argc==4 ? yc_apple_speech(argv[2],argv[3]) :
-            yc_tools_ocr(argv[2],argc==5 ? argv[3] : "auto",argc==5 && !strcmp(argv[4],"layout"));
-        if (!text) return 1;
-        fputs(text,stdout); free(text);
-        return 0;
-    }
-    if (argc==2 && !strncmp(argv[1],"--tool=",7)) return ui_tool_panel(argv[1]+7);
-#endif
     double started = yc_now();   /* YCODE_BENCH=start: to the first frame built */
     /* from the tray (ui/tray/tray.c), or a second launch's (EV_RAISE): a thread to show, or the settings */
     const char *arg = argc > 1 ? argv[1] : NULL;
@@ -178,10 +152,6 @@ int main(int argc, char **argv) {
     bool open_settings = arg && !strcmp(arg, "--open-settings");
 #ifdef _WIN32
     const char *win_tool=arg && !strncmp(arg,"--open-tool=",12) ? arg+12 : NULL;
-#endif
-#ifdef RCODE_C99_TOOLS
-    int toolsPage=arg && !strcmp(arg,"--open-permissions") ? SET_PAGE_PERMISSIONS :
-                  arg && !strcmp(arg,"--open-toolbox") ? SET_PAGE_TOOLBOX : -1;
 #endif
     /* the link (research/ycode-core拆分设计.html 3, 5): a core of its own process, which keeps working with the window
      * closed (the resident process with its tray); in process for the self tests and benchmarks (they count on a core
@@ -278,6 +248,7 @@ int main(int argc, char **argv) {
         ui_res_frame_begin();
         ui_res_use(ui_rkey(RK_AGENTS, 0), YC_PRIO_BACKGROUND);   /* the catalog: the whole window uses it */
         ui_themes_frame(ui);   /* S6: the user's themes, the ones chosen applied */
+        ui_langs_frame();      /* the languages plugins bring, the one chosen over the built-in */
         ui_syntaxes_frame();   /* Y4: the user's language files, a new set swapped in */
         if (!restore) selftest_frame(ui, app);   /* the restart is measured alone, the steps would change the window */
         if (open_settings) { ui_settings_open(-1); open_settings = false; }
@@ -290,15 +261,8 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
             if (ra && !strncmp(ra,"--open-tool=",12)) win_tool=ra+12;
 #endif
-#ifdef RCODE_C99_TOOLS
-            if (ra && !strcmp(ra,"--open-permissions")) toolsPage=SET_PAGE_PERMISSIONS;
-            if (ra && !strcmp(ra,"--open-toolbox")) toolsPage=SET_PAGE_TOOLBOX;
-#endif
             selftest_raised(ra);
         }
-#ifdef RCODE_C99_TOOLS
-        if (toolsPage>=0) { ui_settings_open(toolsPage); toolsPage=-1; }
-#endif
 #ifdef _WIN32
         if (win_tool) { ui_win_tool(win_tool,NULL); win_tool=NULL; }
 #endif

@@ -16,6 +16,8 @@
 #include "os/menubar.h"
 #include "os/wake.h"
 #include "ui/ui_internal.h"
+#include "ui/tray/plugin_menu.h"
+#include "ui/tray/tool_menu.h"
 #include "proto/link.h"
 #include "text/fuzzy.h"
 #include <stdio.h>
@@ -120,30 +122,10 @@ static void c_copy_reference(cui_ctx *ui) { (void)ui; ui_editor_run(ED_COPY_REFE
 static void c_light(cui_ctx *ui) { (void)ui; ui_pref_set(PREF_THEME, 0); }
 static void c_dark(cui_ctx *ui) { (void)ui; ui_pref_set(PREF_THEME, 1); }
 static void c_system(cui_ctx *ui) { (void)ui; ui_pref_set(PREF_THEME, 2); }
-#if defined(__APPLE__) || defined(_WIN32)
-static void c_tool_shot(cui_ctx *ui) { ui_toolbox_run("shot",NULL); }
-static void c_tool_ocr(cui_ctx *ui) { ui_toolbox_run("ocr",NULL); }
-static void c_tool_shot_translate(cui_ctx *ui) { ui_toolbox_run("shotTranslate",NULL); }
-static void c_tool_record(cui_ctx *ui) { ui_toolbox_run("record",NULL); }
-#ifdef __APPLE__
-static void c_tool_pause(cui_ctx *ui) { ui_toolbox_run("pause",NULL); }
-static void c_tool_stop(cui_ctx *ui) { ui_toolbox_run("stop",NULL); }
-#endif
-static void c_tool_voice(cui_ctx *ui) { ui_toolbox_run("voice",NULL); }
-static void c_tool_translate(cui_ctx *ui) { ui_toolbox_run("translate",NULL); }
-#ifdef __APPLE__
-static void c_tool_input(cui_ctx *ui) { ui_toolbox_run("input",NULL); }
-static void c_tool_scroll(cui_ctx *ui) { ui_toolbox_run("scroll",NULL); }
-#endif
-static void c_tool_clipboard(cui_ctx *ui) { ui_toolbox_run("clipboard",NULL); }
-static void c_tool_notes(cui_ctx *ui) { ui_toolbox_run("notes",NULL); }
 #ifdef _WIN32
-static void c_tool_setup(cui_ctx *ui) { ui_win_tool("keys",NULL); }
-#else
-static void c_tool_history(cui_ctx *ui) { ui_toolbox_run("history",NULL); }
-static void c_tool_setup(cui_ctx *ui) { ui_settings_open(SET_PAGE_TOOLBOX); }
+static void c_tool_setup(cui_ctx *ui) { (void)ui; ui_win_tool("keys", NULL); }
 #endif
-#endif
+static void c_plugins(cui_ctx *ui) { (void)ui; ui_settings_open(SET_PAGE_PLUGINS); }
 static void c_remote(cui_ctx *ui) { (void)ui; ui_remote_open("manage"); }
 static void c_settings(cui_ctx *ui) { (void)ui; ui_settings_open(-1); }
 static void c_zoom_in(cui_ctx *ui) { (void)ui; ui_zoom_step(1); }
@@ -197,27 +179,9 @@ static const struct { int name; int keys; void (*run)(cui_ctx *); int group; } c
     { TR_cmd_system, UI_K_NONE, c_system, MG_VIEW },
     { TR_cmd_settings, UI_K_SETTINGS, c_settings, MG_FILE },
     { TR_cmd_remote, UI_K_NONE, c_remote, MG_FILE },
-#if defined(__APPLE__) || defined(_WIN32)
+    { TR_cmd_plugins, UI_K_NONE, c_plugins, MG_VIEW },
+#ifdef _WIN32
     { TR_toolbox_setup, UI_K_NONE, c_tool_setup, MG_VIEW },
-    { TR_toolbox_shot, UI_K_NONE, c_tool_shot, MG_VIEW },
-    { TR_toolbox_ocr, UI_K_NONE, c_tool_ocr, MG_VIEW },
-    { TR_toolbox_shot_translate, UI_K_NONE, c_tool_shot_translate, MG_VIEW },
-    { TR_toolbox_record, UI_K_NONE, c_tool_record, MG_VIEW },
-#ifdef __APPLE__
-    { TR_toolbox_pause, UI_K_NONE, c_tool_pause, MG_VIEW },
-    { TR_toolbox_stop, UI_K_NONE, c_tool_stop, MG_VIEW },
-#endif
-    { TR_toolbox_voice, UI_K_NONE, c_tool_voice, MG_VIEW },
-    { TR_toolbox_translate, UI_K_NONE, c_tool_translate, MG_VIEW },
-#ifdef __APPLE__
-    { TR_toolbox_input, UI_K_NONE, c_tool_input, MG_VIEW },
-    { TR_toolbox_scroll, UI_K_NONE, c_tool_scroll, MG_VIEW },
-#endif
-    { TR_toolbox_clipboard, UI_K_NONE, c_tool_clipboard, MG_VIEW },
-    { TR_toolbox_notes, UI_K_NONE, c_tool_notes, MG_VIEW },
-#ifdef __APPLE__
-    { TR_toolbox_history, UI_K_NONE, c_tool_history, MG_VIEW },
-#endif
 #endif
     { TR_cmd_zoom_in, UI_K_ZOOM_IN, c_zoom_in, MG_VIEW },
     { TR_cmd_zoom_out, UI_K_ZOOM_OUT, c_zoom_out, MG_VIEW },
@@ -225,15 +189,55 @@ static const struct { int name; int keys; void (*run)(cui_ctx *); int group; } c
     { TR_cmd_usage, UI_K_NONE, c_usage, MG_VIEW },
     { TR_cmd_agents, UI_K_NONE, c_agents, MG_THREAD },
 };
-#define NCOMMANDS ((int)(sizeof commands / sizeof commands[0]))
+/* RCode's own, then the built-in toolbox's (Windows: ui/tray/tool_menu.h), then the plugins': their commands and their panels */
+enum { NOWN = sizeof commands / sizeof commands[0], NTOOL = NOWN + TOOL_COMMANDS, NCOMMANDS = NTOOL + 2 * PLUGIN_ITEMS, NMENU = NTOOL + 48 };   /* NMENU: the ones in macOS's menu bar */
 
-static bool command_off(int i) {   /* 12-10: the bots' commands, with bots off */
+static const tool_command *tool_at(int i) {
+    if (i < NOWN) return NULL;
+    if (i >= NTOOL) return NULL;
+    return tool_command_at(TOOL_IN_PALETTE, i - NOWN);
+}
+static const plugin_item *plugin_at(int i) {
+    const plugin_item *of = NULL;
+    if (i < NTOOL) return NULL;
+    i -= NTOOL;
+    if (i < PLUGIN_ITEMS) return i < plugin_commands(&of) && (of[i].where & PLUGIN_IN_PALETTE) ? &of[i] : NULL;
+    return i - PLUGIN_ITEMS < plugin_panels(&of) ? &of[i - PLUGIN_ITEMS] : NULL;
+}
+static int command_name(int i) { const tool_command *c = tool_at(i); return c ? c->title : i < NOWN ? commands[i].name : -1; }
+static const char *command_text(int i, char *out, size_t cap) {   /* a plugin's: after its plugin's name, so its commands are together and it is known whose */
+    const plugin_item *p = plugin_at(i);
+    if (!p) { yc_snprintf(out, cap, "%s", command_name(i) >= 0 ? yc_tr(command_name(i)) : ""); return out; }
+    return TRF(out, cap, cmd_of_plugin, TS("plugin", plugin_text(p->name)), TS("title", plugin_text(p->title)));
+}
+static const char *command_keys(int i) {
+    const plugin_item *p = plugin_at(i);
+    return p ? p->shortcut : i < NOWN ? ui_keys(commands[i].keys) : NULL;
+}
+static int command_group(int i) { return i < NOWN ? commands[i].group : MG_VIEW; }
+static void command_run(cui_ctx *ui, int i) {
+    const tool_command *c = tool_at(i);
+    const plugin_item *p = plugin_at(i);
+    if (p && i < NTOOL + PLUGIN_ITEMS) ui_plugin_command(p, NULL, ui_shown_thread());
+    else if (p) ui_panel_open(p->plugin, p->id);
+    else if (c) ui_toolbox_run(c->id, NULL);
+    else if (i < NOWN) commands[i].run(ui);
+}
+
+static bool command_off(int i) {   /* 12-10: the bots' commands, with bots off; the built-in toolbox's with it off */
+    if (i >= NTOOL) return !plugin_at(i);
+    if (i >= NOWN || commands[i].name == TR_toolbox_setup) return !ui_toolbox_on() || (i >= NOWN && !tool_at(i));
     return !ui_bots_on() && (commands[i].name == TR_cmd_new_bot || commands[i].name == TR_cmd_bot_automations);
 }
 
 bool ui_picker_test_offers(int name) {
-    for (int i = 0; i < NCOMMANDS; i++) if (commands[i].name == name) return !command_off(i);
+    for (int i = 0; i < NTOOL; i++) if (!command_off(i) && command_name(i) == name) return true;
     return false;
+}
+int ui_picker_test_plugins(void) {   /* self test: the plugins' in the palette */
+    int n = 0;
+    for (int i = NTOOL; i < NCOMMANDS; i++) n += !command_off(i);
+    return n;
 }
 
 /* ">...": the commands by a fuzzy match of their names; all of them in order with no name */
@@ -244,7 +248,8 @@ static void rank_commands(void) {
     P.nhits = 0;
     for (int i = 0; i < NCOMMANDS; i++) {
         if (command_off(i)) continue;
-        long s = nq ? yc_fuzzy_score(needle, nq, yc_tr(commands[i].name), NULL) : -i;
+        char name[300];
+        long s = nq ? yc_fuzzy_score(needle, nq, command_text(i, name, sizeof name), NULL) : -i;
         if (nq && s < 0) continue;
         if (P.nhits == PICKER_ROWS && s <= best[PICKER_ROWS - 1]) continue;
         yc_topk_add(best, P.hits, &P.nhits, PICKER_ROWS, s, i);
@@ -258,30 +263,34 @@ static int menu_pending = -1;
 static void menu_picked(int id) { menu_pending = id - 1; yc_wake_ui(); }
 
 void ui_menubar_frame(cui_ctx *ui) {
-    if (menu_pending >= 0 && menu_pending < NCOMMANDS) { int i = menu_pending; menu_pending = -1; if (!command_off(i)) commands[i].run(ui); }
+    if (menu_pending >= 0 && menu_pending < NCOMMANDS) { int i = menu_pending; menu_pending = -1; if (!command_off(i)) command_run(ui, i); }
     static const int heads[MG_COUNT] = { 0, TR_menu_file, TR_menu_edit, TR_menu_view, TR_menu_go, TR_menu_thread };
     static unsigned was;
     static bool built;
-    unsigned h = (2166136261u ^ (unsigned)yc_tr_locale()) * 16777619u ^ (unsigned)ui_bots_on();
-    for (int i = 0; i < NCOMMANDS; i++) {
-        const char *k = ui_keys(commands[i].keys);
+    unsigned h = (2166136261u ^ yc_tr_revision()) * 16777619u ^ (unsigned)ui_bots_on() ^ (unsigned)ui_toolbox_on() << 1 ^ plugin_menu_serial() << 2;
+    for (int i = 0; i < NTOOL; i++) {
+        const char *k = command_keys(i);
         for (const char *c = k ? k : ""; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
         h = (h ^ (unsigned)i) * 16777619u;
+        if (command_name(i) >= 0) h = (h ^ (unsigned)(uintptr_t)yc_tr(command_name(i))) * 16777619u;   /* (a plugin's language: its own texts) */
     }
     if (built && h == was) return;
     built = true;
     was = h;
-    yc_menubar_item items[NCOMMANDS + MG_COUNT];
+    static char names[NMENU - NTOOL][200];
+    yc_menubar_item items[NMENU + MG_COUNT];
     int n = 0;
     for (int g = MG_FILE; g < MG_COUNT; g++) {
         items[n++] = (yc_menubar_item){ .label = yc_tr(heads[g]), .menu = true };
-        for (int i = 0; i < NCOMMANDS; i++)
-            if (commands[i].group == g && !command_off(i)) items[n++] = (yc_menubar_item){ .label = yc_tr(commands[i].name), .keys = ui_keys(commands[i].keys), .id = i + 1 };
+        for (int i = 0; i < NTOOL; i++)
+            if (command_group(i) == g && !command_off(i)) items[n++] = (yc_menubar_item){ .label = yc_tr(command_name(i)), .keys = command_keys(i), .id = i + 1 };
+        for (int i = NTOOL, k = 0; g == MG_VIEW && i < NCOMMANDS && k < NMENU - NTOOL; i++)   /* (their keys are their programs': not RCode's to press) */
+            if (!command_off(i)) { items[n++] = (yc_menubar_item){ .label = command_text(i, names[k], sizeof names[k]), .id = i + 1 }; k++; }
     }
     yc_menubar_set(items, n, menu_picked);
 }
 
-typedef struct { char name[96], keys[32]; bool selected, hovered; } command_paint;
+typedef struct { char name[200], keys[48]; bool selected, hovered; } command_paint;
 
 static void paint_command_row(cui_ctx *ui, cui_rect r, void *user) {
     const command_paint *c = user;
@@ -508,7 +517,7 @@ static cui_ctx *choose_ui;
 static void choose(int64_t root, int i) {
     if (P.query[0] == '>') {   /* a command: the card closes first, so one that opens it again keeps it */
         picker_close(choose_ui);
-        if (i >= 0 && i < P.nhits && choose_ui) commands[P.hits[i]].run(choose_ui);
+        if (i >= 0 && i < P.nhits && choose_ui) command_run(choose_ui, P.hits[i]);
         return;
     }
     if (P.query[0] == ':') {   /* go to a line of the open file */
@@ -820,8 +829,8 @@ void ui_picker(cui_ctx *ui, float width) {
                 for (int i = 0; i < P.nhits && command_mode; i++) {
                     command_paint cp;
                     memset(&cp, 0, sizeof cp);
-                    yc_snprintf(cp.name, sizeof cp.name, "%s", yc_tr(commands[P.hits[i]].name));
-                    yc_snprintf(cp.keys, sizeof cp.keys, "%s", ui_keys(commands[P.hits[i]].keys) ? ui_keys(commands[P.hits[i]].keys) : "");
+                    command_text(P.hits[i], cp.name, sizeof cp.name);
+                    yc_snprintf(cp.keys, sizeof cp.keys, "%s", command_keys(P.hits[i]) ? command_keys(P.hits[i]) : "");
                     cp.selected = i == P.sel;
                     char id[24];
                     yc_snprintf(id, sizeof id, "pcmd-%d", i);

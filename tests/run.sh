@@ -47,6 +47,8 @@ if "$PY" -I "$ROOT/tools/gen-brand-icons.py" --check; then echo "ok    agent mar
 else echo "FAIL  agent marks table (run tools/gen-brand-icons.py)"; keep_out $LINENO; fail=1; fi
 if "$PY" -I "$ROOT/tools/gen-i18n.py" --check; then echo "ok    interface text tables up to date"
 else echo "FAIL  interface text tables (run tools/gen-i18n.py)"; keep_out $LINENO; fail=1; fi
+if "$PY" -I "$ROOT/tools/gen-iconnames.py" --check; then echo "ok    icon names table up to date"
+else echo "FAIL  icon names table (tools/gen-iconnames.py)"; fail=1; fi
 if "$PY" -I "$ROOT/tools/gen-third-party-licenses.py" --check; then echo "ok    third-party licenses up to date"
 else echo "FAIL  third-party licenses (run tools/gen-third-party-licenses.py)"; keep_out $LINENO; fail=1; fi
 # rename() does not replace a file on Windows: yc_rename (base/util.c, libuv's) instead; only POSIX-only files may use it
@@ -72,6 +74,13 @@ pid_kill() { if [ -n "${MSYSTEM:-}" ]; then taskkill //F //PID "$1" >/dev/null 2
 link_dir() {   # link_dir <folder> <link>: a symlink; on Windows a junction (MSYS' ln -s copies the folder)
     if [ -n "$WINDOWS" ]; then cmd //c mklink //J "$(cygpath -w "$2")" "$(cygpath -w "$1")" >/dev/null; else ln -s "$1" "$2"; fi
 }
+core_end() {   # the core of this group's data folder ended, and gone: the next one must not find it
+    local p i
+    for p in $(lsof -t "$WORK/data/run/core.lock" 2>/dev/null); do
+        kill "$p" 2>/dev/null
+        for i in $(seq 1 60); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    done
+}
 TRUE_EXE=/usr/bin/true; [ -n "${MSYSTEM:-}" ] && TRUE_EXE=$(cygpath -m /usr/bin/true.exe)   # (native programs start it; "command -v true" is the builtin)
 
 sock() {   # sock <name> <scenario> <its result line, a grep -E pattern> [VAR=value ...]
@@ -82,6 +91,22 @@ sock() {   # sock <name> <scenario> <its result line, a grep -E pattern> [VAR=va
     if grep -Eq "$want" <<<"$out" && grep -q "selftest: passed" <<<"$out" && ! grep -q "Sanitizer\|no core process" <<<"$out"
     then echo "ok    socket: $name"
     else echo "FAIL  socket: $name"; grep "selftest: \|Sanitizer\|ERROR\|timeout at step\|no core process" <<<"$out" | grep -v "selftest: \(thread\|tabs\|fonts\|queues\|wrote\) " | head -5; keep_out $LINENO; fail=1; fi
+}
+
+# a marketplace on this machine for a group (tests/fake_market.py): "market" its folder, "port" its port
+market_up() {
+    command -v minisign >/dev/null && command -v openssl >/dev/null || return 1
+    port=$("$PY" -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    market="$WORK/market"; mkdir -p "$market"
+    "$PY" -I "$ROOT/tests/fake_market.py" make "$market" "$port" && printf 1 > "$market/now" || return 1
+    "$PY" -I "$ROOT/tests/fake_market.py" serve "$market" "$port" > "$market/log" 2>&1 & market_pid=$!
+    sleep 1
+}
+market_down() { kill "$market_pid"; wait "$market_pid" 2>/dev/null; }
+plugins() {   # plugins <1|2|off|used|moved|settled>
+    env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_FILE=README.md \
+        YCODE_TEST_MARKET="$market" RCODE_MARKET_URL="https://127.0.0.1:$port/index.signed" RCODE_MARKET_PUBKEY="$(sed -n 2p "$market/key.pub")" \
+        YCODE_UPDATE_CACERT="$market/cert.pem" YCODE_SELFTEST_PLUGINS="$1" "$BIN" 2>&1
 }
 
 # T3: the groups below ("#@ group <name> [serial]"), each from a "fresh" data folder of its own, JOBS (6) at a time;
@@ -2600,6 +2625,104 @@ if grep -q "selftest: default-model=1" <<<"$out" && grep -q "selftest: agentpick
    && grep -q "selftest: passed" <<<"$out" && grep -q "selftest: passed" <<<"$out2" && ! grep -q Sanitizer <<<"$out$out2"
 then echo "ok    the agents' catalog (probed) and the person's picks kept"
 else echo "FAIL  the agents' catalog and the person's picks"; grep "selftest: agentpick\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out$out2" | head -5; keep_out $LINENO; fail=1; fi
+
+#@ group plugins
+# plugins (core/plugin/, views/pluginview.c) from a signed marketplace on this machine (tests/fake_market.py, a throwaway
+# key): installed and used, asked about when one can do more, what is not the listed one refused, updated, gone back,
+# one of the person's own followed, a .zip, uninstalled; a start after it with the marketplace gone keeps the list. Shots plugins-*
+if market_up; then
+    fresh; out=$(plugins 1); market_down; out2=$(plugins 2)
+    if grep -q "selftest: plugins offers=46 themed=1 japanese=1 back=1 asked=1 given=1 refused=1 sly=1 updated=1 held=1 rolled=1 old=1 own=1 seen=1 broken=1 mended=1 zip=1 tools=1 gone=1" <<<"$out" \
+       && grep -q "selftest: plugins kept=46" <<<"$out2" && [ "$(grep -c "selftest: passed" <<<"$out$out2")" = 2 ] && ! grep -q Sanitizer <<<"$out$out2"
+    then echo "ok    plugins: marketplace, install, rights, update, roll back, one's own, kept with no marketplace"
+    else echo "FAIL  plugins"; grep "selftest: plugins\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out$out2" | head -6; keep_out $LINENO; fail=1; fi
+else echo "skip  plugins (needs minisign and openssl)"; fi
+
+#@ group plugin-offline
+# no marketplace and no list kept: said
+if market_up; then
+    market_down; fresh; out=$(plugins off)
+    if grep -q "selftest: plugins unreachable=1" <<<"$out" && grep -q "selftest: passed" <<<"$out" && ! grep -q Sanitizer <<<"$out"
+    then echo "ok    plugins with no marketplace to reach"
+    else echo "FAIL  plugins with no marketplace to reach"; grep "selftest: plugins\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out" | head -6; keep_out $LINENO; fail=1; fi
+else echo "skip  plugins with no marketplace to reach (needs minisign and openssl)"; fi
+
+#@ group plugin-moved
+# the toolbox was in the macOS app (core/plugin/moved.c): who used it is asked once to install the plugin, its settings
+# handed over and its data where it was; removed later it is not asked about again. Shot plugins-moved
+if [ "$(uname)" = Darwin ] && market_up; then
+    moved() { YCODE_LINK=socket YCODE_CORE_LINGER=0 YCODE_TRAY_TEST="$WORK/moved-menu.txt" plugins "$1"; core_end; }
+    printf 4 > "$market/now"
+    fresh; out=$(moved used); mkdir -p "$WORK/data/toolbox/data"; echo mine > "$WORK/data/toolbox/data/note"
+    out2=$(moved moved); out3=$(moved settled); market_down
+    if grep -q "selftest: plugins used asked=0 given=0 quiet=1" <<<"$out" && grep -q "selftest: plugins moved asked=1 given=1" <<<"$out2" && grep -q "selftest: plugins settled asked=0 given=0 quiet=1" <<<"$out3" \
+       && [ "$(grep -c "selftest: passed" <<<"$out$out2$out3")" = 3 ] && ! grep -q "Sanitizer\|gave up" <<<"$out$out2$out3" \
+       && grep -q '"toolbox.clipDays": 9' "$WORK/data/toolbox/settings.json" && grep -q mine "$WORK/data/toolbox/data/note"
+    then echo "ok    the toolbox once built in: asked about once, settings and data kept"
+    else echo "FAIL  the toolbox once built in"; grep "selftest: plugins\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out$out2$out3" | head -6; keep_out $LINENO; fail=1; fi
+else echo "skip  the toolbox once built in (needs macOS, minisign and openssl)"; fi
+
+#@ group provider-import
+# the providers of another version of the app taken over (views/providerview.c, core/agent/accounts.c): shown first, what is
+# already here kept, neither keys nor commands taken unasked, the other's file not touched. Shot provider-import
+fresh
+mkdir -p "$WORK/import/.ycode"
+cat > "$WORK/import/.ycode/agents.json" <<'JSON'
+[{"id":"rcode-import-test","name":"Import test","url":"http://127.0.0.1:9/v1","base":"codex-cli","key":"donor-secret","models":["fixture-text"],"env":{"TOKEN":"private"},"args":["unused"]},
+ {"id":"mock","name":"Theirs","url":"https://duplicate.invalid","base":"codex-cli"},
+ {"id":"rc-legacy","name":"Old storage","url":"https://legacy.invalid","base":"codex-cli","wire":"storage.legacy"},
+ {"id":"rc-login","name":"A login","base":"claude-code","home":"~/.other"},
+ {"id":"rc-exec","name":"A command","command":"unused","url":"https://cmd.invalid","base":"codex-cli"}]
+JSON
+cp "$WORK/import/.ycode/agents.json" "$WORK/import/before.json"
+out=$(env HOME="$WORK/import" YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_FILE=README.md YCODE_SELFTEST_TAKEOVER=1 "$BIN" 2>&1)
+if grep -q "selftest: takeover taken=1 mine=1" <<<"$out" && grep -q "selftest: passed" <<<"$out" && ! grep -q "Sanitizer\|donor-secret" <<<"$out" \
+   && cmp -s "$WORK/import/before.json" "$WORK/import/.ycode/agents.json" && "$PY" -I - "$WORK/data/agents.json" <<'PYEOF'
+import json, os, sys
+taken = [a for a in json.load(open(sys.argv[1])) if a["id"].startswith("rc")]
+assert taken == [{"id": "rcode-import-test", "name": "Import test", "url": "http://127.0.0.1:9/v1", "base": "codex-cli", "models": ["fixture-text"]}], taken
+assert os.name == "nt" or os.stat(sys.argv[1]).st_mode & 0o777 == 0o600
+PYEOF
+then echo "ok    providers taken over from another version: shown first, no keys, nothing overwritten"
+else echo "FAIL  providers taken over from another version"; grep "selftest: takeover\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out" | head -6; keep_out $LINENO; fail=1; fi
+
+#@ group plugin-program
+# a plugin with a program of its own (tests/plugins/todo, core/plugin/program.c, views/panelview.c), its core another
+# process: agreed to, its panel typed and clicked in, its commands from the palette's list, a selection, the composer and
+# the tray, a draft, a model asked (mock Claude), its settings, ended badly and started again, given up on and started by
+# hand, its log, the language changed, uninstalled with what it keeps left and with it gone. In a small window. Shots program-*
+fresh
+WORK_PP="$WORK/program"; rm -rf "$WORK_PP"; mkdir -p "$WORK_PP"
+out=$(env YCODE_LINK=socket YCODE_CORE_LINGER=0 YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" \
+      YCODE_TRAY_TEST="$WORK_PP/menu.txt" YCODE_WINDOW=900x700 YCODE_SELFTEST_FILE=README.md YCODE_TEST_PLUGIN="$ROOT/tests/plugins/todo" YCODE_SELFTEST_PLUGINAPP=1 "$BIN" 2>&1)
+core_end
+if grep -q "selftest: plugin program asked=1 there=1 added=1 picked=1 many=1 checked=1 cleared=1 drafted=1 model=1 refused=1 opened=1 told=1 set=1 named=1 crashed=1 stopped=1 restarted=1 chinese=1 tray=1 kept=1 back=1 gone=1" <<<"$out" \
+   && grep -q "selftest: passed" <<<"$out" && ! grep -q Sanitizer <<<"$out"
+then echo "ok    a plugin's program: its panel, commands, drafts, models, restarts and what it keeps"
+else echo "FAIL  a plugin's program"; grep "selftest: plugin program\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out" | head -6; keep_out $LINENO; fail=1; fi
+
+#@ group core-client
+# the core alone, spoken to over its socket (tests/core_client.py): a conversation handed from one agent to another, the
+# models and switches of the providers, where the agents' commands are found, a plugin's model requests over the three
+# protocols, a page in an answer. macOS: they start the core with a login shell and a WebKit of its own
+if [ "$(uname)" = Darwin ]; then
+    for t in handoff models provider-env providers visual; do
+        RCODE_TEST_EXE="$BIN" "$PY" "$ROOT/tests/rcode-$t.py" > "$WORK/$t.txt" 2>&1 && echo ok > "$WORK/$t.ok" &
+    done
+    wait
+    for t in handoff models provider-env providers visual; do
+        if [ -f "$WORK/$t.ok" ] && ! grep -q Sanitizer "$WORK/$t.txt"; then echo "ok    core alone: $t"
+        else echo "FAIL  core alone: $t"; out=$(cat "$WORK/$t.txt"); tail -4 <<<"$out"; keep_out $t; fail=1; fi
+    done
+fi
+
+#@ group toolbox
+# the toolbox's own program (src/toolbox, a plugin), RCode played by tests/toolbox_host.py: its panels, pictures, dictation,
+# windows, translation, notes and clipboard. Its live transcription needs Python's websockets
+if [ "$(uname)" = Darwin ] && [ -x "$(dirname "$BIN")/toolbox/bin/RCodeToolbox" ]; then
+    if out=$("$PY" "$ROOT/tests/toolbox.py" "$(dirname "$BIN")/toolbox/bin/RCodeToolbox" 2>&1); then echo "ok    the toolbox's program"
+    else echo "FAIL  the toolbox's program"; tail -12 <<<"$out"; keep_out $LINENO; fail=1; fi
+else echo "ok    the toolbox's program (skipped: macOS with RCODE_TOOLBOX)"; fi
 
 #@ group sidebar-sort
 fresh

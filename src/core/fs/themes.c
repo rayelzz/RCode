@@ -11,7 +11,7 @@
 #include <string.h>
 #include <uv.h>
 
-#define YC_THEME_FILES 30          /* the UI's registry holds 32 added themes */
+#define YC_THEME_FILES 62          /* the person's and the plugins' together: the UI's registry holds 64 added themes */
 #define YC_THEME_BYTES (64u << 10) /* a larger file: named, its length -1 (the settings say it is too large) */
 
 static uv_fs_event_t watch;
@@ -20,6 +20,16 @@ static bool watching;
 static char *themes_dir(void) { return CORE.data_dir ? yc_printf("%s/themes", CORE.data_dir) : NULL; }
 
 static int cmp_names(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static void add_file(yc_buf *b, const char *path, const char *name) {
+    size_t len = 0;
+    char *data = yc_read_file(path, YC_THEME_BYTES, &len);
+    char head[600];
+    yc_snprintf(head, sizeof head, "%s\t%lld\n", name, data ? (long long)len : -1LL);
+    yc_buf_puts(b, head);
+    if (data) yc_buf_append(b, data, len);
+    free(data);
+}
 
 /* RK_THEMES (the IO lane): "name \t length \n bytes" for each .json, in name order; "more \t N \n" when some were left */
 char *yc_res_themes(const char *root, yc_rkey key, const char *extra, size_t *n, char **err) {
@@ -39,19 +49,24 @@ char *yc_res_themes(const char *root, yc_rkey key, const char *extra, size_t *n,
     }
     if (dir) uv_fs_req_cleanup(&req);
     yc_qsort(names, (size_t)nn, sizeof names[0], cmp_names);
+    int taken = 0;
     for (int i = 0; i < nn; i++) {
-        if (i >= YC_THEME_FILES) { more++; free(names[i]); continue; }
-        char *path = yc_printf("%s/%s", dir, names[i]);
-        size_t len = 0;
-        char *data = yc_read_file(path, YC_THEME_BYTES, &len);
-        char head[600];
-        yc_snprintf(head, sizeof head, "%s\t%lld\n", names[i], data ? (long long)len : -1LL);
-        yc_buf_puts(&b, head);
-        if (data) yc_buf_append(&b, data, len);
-        free(data);
-        free(path);
+        if (taken == YC_THEME_FILES) more++;
+        else {
+            char *path = yc_printf("%s/%s", dir, names[i]);
+            add_file(&b, path, names[i]);
+            taken++;
+            free(path);
+        }
         free(names[i]);
     }
+    char *plugins = yc_plugins_files(YC_PLUGIN_THEMES), path[2048], label[300];   /* the enabled plugins', after the person's own */
+    for (const char *p = plugins; yc_plugins_file_next(&p, path, sizeof path, label, sizeof label);) {
+        if (taken == YC_THEME_FILES) { more++; continue; }
+        add_file(&b, path, label);
+        taken++;
+    }
+    free(plugins);
     if (more) { char m[32]; yc_snprintf(m, sizeof m, "more\t%d\n", more); yc_buf_puts(&b, m); }   /* ("more" has no .json: not a file's) */
     free(dir);
     *n = b.len;
@@ -67,7 +82,7 @@ typedef struct { char *dir; bool ok; } mkdir_job;
 static void mkdir_work(void *u) { mkdir_job *j = u; j->ok = yc_mkdirs(j->dir); }
 static void mkdir_after(void *u, bool ran) {
     mkdir_job *j = u;
-    if (ran && j->ok && !watching && uv_fs_event_init(&CORE.loop, &watch) == 0) {
+    if (ran && j->ok && !watching && !CORE.quitting && uv_fs_event_init(&CORE.loop, &watch) == 0) {
         watching = uv_fs_event_start(&watch, on_change, j->dir, 0) == 0;
         if (!watching) uv_close((uv_handle_t *)&watch, NULL);
     }

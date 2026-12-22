@@ -203,9 +203,16 @@ char *yc_role_preamble(const yc_thread *t, const char *prompt) {
     const yc_role *r = yc_role_of_thread(t);
     const char *skills = yc_skills_role_list(t);   /* J33: its own skills, which this agent cannot be given otherwise */
     bool bg = r && r->background && *r->background;
+    const char *plugins = yc_plugins_skill_list(t);   /* the plugins' skills, for a session without a role or whose role leaves them open */
+    if (plugins && (!r || (!bg && !skills)))
+        return yc_printf("[rcode skills]\nSkills you can use (read a skill's file before you use it):\n%s[/rcode skills]\n\n%s", plugins, prompt ? prompt : "");
     if (!r || (!bg && !skills)) return NULL;
-    return yc_printf("[ycode role: %s]\n%s%s%s%s[/ycode role]\n\n%s", r->name, bg ? r->background : "", bg ? "\n" : "",
+    char *all = plugins ? yc_printf("%s%s", skills ? skills : "", plugins) : NULL;
+    if (all) skills = all;
+    char *out = yc_printf("[ycode role: %s]\n%s%s%s%s[/ycode role]\n\n%s", r->name, bg ? r->background : "", bg ? "\n" : "",
                      skills ? "Skills of yours (read a skill's file before you use it):\n" : "", skills ? skills : "", prompt ? prompt : "");
+    free(all);
+    return out;
 }
 
 /* the starting choices a role gives a new session, as want_config's JSON merged over the draft's own (the draft's

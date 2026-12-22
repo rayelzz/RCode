@@ -9,11 +9,13 @@
  *   session.c     the window's state, saved and restored: each root's tabs and panes, back and forward
  *   keys.c        the shortcut table: the keys menus, the palette and tooltips show
  *   settings.c    the settings (settings.h): values, defaults, the core's copy, what a change does
- *   lang/         the interface's text in the language chosen (tr.h); tr_table.c, tr_ids.h generated from locales/
+ *   lang/         the interface's text in the language chosen (tr.h); tr_table.c, tr_ids.h generated from locales/;
+ *                 pack.c a plugin's language, read (pure, fuzzed), userlang.c the ones there are, the one chosen put to use
  *   winter.c      冬日模式的会话反馈、飘雪和桌面提醒，look/winter.c 绘制角色与场景
  *   view.c        the frame: shortcuts, toasts, what goes in the cards
  *   kit/          the components the views share (kit.h): rows, group headers, fields, buttons, tools, cards, popovers;
  *                 tile.c a project's tile (batch 14), tilefx.c its state and one-shot animations (pure)
+ *                 press.c the window moved by its bars, double clicks, a painted part's hover
  *                 loaders.c the loaders (dots, bars, pulse, orbit, grid) and the composer's running glow
  *   look/         how things look
  *     look.c      the theme's palette handed to CUI, and the sizes (metrics.h)
@@ -68,6 +70,11 @@
  *     providerview.c  the Agent page's providers and the dialog that adds or changes one (its models fetched, ticked)
  *     permsview.c the settings' Permissions page: what the system lets ycode reach (RK_PERMS), how to give the rest
  *     mcpview.c   the settings' MCP page: ycode's servers, Claude Code's own (importable), the repository's .mcp.json (RK_MCP)
+ *     pluginview.c  the settings' Plugins page: the marketplace, the plugins here, one's details, what a new one can do
+ *     panelview.c   a plugin's panel (RK_PANEL) in a tab or as a settings page: its program's nodes drawn with kit
+ *     pluginmenu.c  the plugins' commands in the window's menus: the status bar's tools, the composer, a selected text
+ *     draftin.c     a text or files from a tool on their way into a composer (EV_PLUGIN_ASK, EV_TOOLBOX)
+ *     keyrecord.c   a shortcut's control: its keys, changed by pressing others (os/shortcut.h)
  *     skillsview.c  the settings' Skills page: every skill on disk, who sees it, a link or not (RK_SKILLS)
  *     storageview.c the settings' Storage page: the worktrees ycode made, their size, kept, deleted, restored
  *     usageview.c the settings' Usage page: the statistics (RK_USAGE: figures, bars, calendar, ranking) and each agent's usage limits
@@ -91,6 +98,8 @@
  *     termpanel.c the terminal panel across the window: a root's terminals (shared by its threads), a tab each, maximize, hide
  *   tray/tray.c   the resident process's tray (`ycode --core`: the core on a thread, this on the main one; base, proto,
  *                 os, lang; no CUI): the menu bar item
+ *     tool_menu.c Windows: the built-in toolbox's menu, shortcuts and commands (packaging/windows/toolbox.json), for the tray and the window
+ *     plugin_menu.c what the plugins with a program add (EV_PLUGIN_COMMANDS): commands and panels, for the tray and the window
  *   layout/       工作台的窗口结构
  *     workbench.c 侧栏、会话、编辑面板和终端
  *     split.c     分栏、宽度调整、最大化和窄窗口覆盖
@@ -253,7 +262,7 @@ void ui_window(cui_ctx *ui);
 void ui_set_view(cui_ctx *ui, int view);
 void ui_view_switch(cui_ctx *ui);
 void ui_preview_modes(cui_ctx *ui);               /* chrome.c: Markdown's source / split / preview, when the active tab previews */
-void ui_drag_area(cui_ctx *ui, const char *id, cui_size w);   /* chrome.c: an empty part of a bar in the title bar's band: moves the window */                 /* chrome.c: 文件区的视图切换 */
+void ui_drag_area(cui_ctx *ui, const char *id, cui_size w);   /* kit/press.c: an empty part of a bar in the title bar's band: moves the window */                 /* chrome.c: 文件区的视图切换 */
 enum { ICON_SIDEBAR, ICON_SIDEBAR_CLOSED, ICON_PLUS, ICON_REFRESH, ICON_ADD_FILE, ICON_ADD_FOLDER, ICON_COLLAPSE_ALL,
        ICON_LOCATE, ICON_MORE, ICON_GEAR, ICON_CLOSE, ICON_NEW_THREAD, ICON_WORKTREE, ICON_CODE, ICON_SPLIT, ICON_EYE, ICON_FILTER, ICON_TERMINAL, ICON_FILES, ICON_GIT,
        ICON_CLEAR_RESULTS, ICON_EXPAND_ALL, ICON_BACK, ICON_FORWARD, ICON_SEARCH, ICON_MAXIMIZE, ICON_RESTORE, ICON_PANEL, ICON_PANEL_OPEN, ICON_FAST,
@@ -360,10 +369,53 @@ void ui_reveal(cui_ctx *ui, const char *id, cui_rect row, float inset, float nee
 
 /* ---- actions (actions.c) ---- */
 
-void ui_toolbox_dialog(cui_ctx *ui);
-int ui_tool_panel(const char *name);
-void ui_toolbox_end_recording(void);
+/* views/draftin.c: a text and files for a composer, from a tool; into project / thread's while it is shown, else asked */
+enum { UI_DRAFT_TOOLBOX, UI_DRAFT_PLUGIN, UI_DRAFT_PLUGIN_HERE };   /* who is told it was taken: PLUGIN_HERE this computer's, in a window on another's */
+void ui_draft_offer(const char *text, const char *const *files, int nfiles, int64_t project, int64_t thread, uint64_t ver, int from);
+void ui_draft_dialog(cui_ctx *ui);
+int ui_drafts_waiting(void);
+void ui_drafts_menu(cui_ctx *ui);
+bool ui_draft_insert(ui_thread *t, const char *text, const char *const *files, int n);   /* views/composer.c: added to what is typed, all or nothing */
+void ui_plugin_asked(const yc_msg *m);           /* EV_PLUGIN_ASK */
+/* views/pluginmenu.c */
+struct plugin_item;                              /* tray/plugin_menu.h */
+void ui_plugin_command(const struct plugin_item *it, const char *text, const ui_thread *t);
+const char *ui_tools_name(void);                 /* the status bar's tools menu; NULL nothing in it */
+void ui_tools_menu(cui_ctx *ui, ui_thread *t);
+const struct plugin_item *ui_composer_mic(void);
+void ui_composer_commands(cui_ctx *ui, ui_thread *t);
+int ui_selection_menu(cui_ctx *ui, bool any);    /* what can be done with a selected text: the one picked, for ui_selection_use; -1 none */
+int ui_selection_buttons(cui_ctx *ui);
+int ui_selection_test_own(void);                 /* self test: a plugin's first pick */
+void ui_selection_use(int pick, const char *text);
+bool ui_selection_wanted(void);
+void ui_text_selected(const char *text);
+/* views/panelview.c: path "owner/name#panel" */
+void ui_panel_open(const char *plugin, const char *id);   /* where its place says; id NULL its first */
+void ui_panel_tab(cui_ctx *ui);
+void ui_panel_page(cui_ctx *ui, const char *path);
+void ui_panel_title(const char *path, char *out, size_t cap);
+const char *ui_panel_icon(const char *path);
+void ui_panel_dialogs(cui_ctx *ui);
+bool ui_panel_test_has(const char *text);                /* self test: the panel shown has it */
+cui_rect ui_panel_test_rect(const char *act, int nth);   /* where its nth control that runs act was last frame */
+void ui_panel_test_answer(void);                         /* yes to the question of a button that asks first */
+void ui_tab_open_panel(int64_t root, const char *path);
+/* views/keyrecord.c */
+bool ui_shortcut_control(cui_ctx *ui, const char *id, const char *value, bool enabled, char *out, size_t cap);   /* true: *out is the new one, "" none */
+const char *ui_shortcut_why(const char *id);     /* why the keys pressed were not taken, "" nothing to say */
+void ui_shortcut_end(void);
+void ui_shortcut_frame(void);
+bool ui_model_menu(cui_ctx *ui, int kind, const char *agent, const char *model, char *to_agent, size_t acap, char *to_model, size_t mcap);   /* views/settingsview.c: YC_MODEL_*'s providers and their models, in a menu */
+/* views/toolbox.c, views/windows_tools.c: the toolbox built into the Windows version; on the others it is a plugin of its own (src/toolbox) */
 #ifdef _WIN32
+bool ui_toolbox_on(void);                        /* it is on: its entrances are shown */
+void ui_toolbox_run(const char *op, const char *text);
+void ui_toolbox_menu(cui_ctx *ui);
+void ui_toolbox_event(const yc_msg *m);
+void ui_toolbox_prefs(const char *json);
+void ui_toolbox_set(const char *key, const char *value);
+const char *ui_toolbox_value(const char *key);
 bool ui_win_attach_png(ui_thread *t, unsigned char *png, size_t n);
 void ui_win_tool_settings(cui_ctx *ui);
 void ui_win_tool(const char *op,const char *text);
@@ -371,21 +423,13 @@ void ui_win_tool_result(const yc_msg *m);
 void ui_win_tools_frame(cui_ctx *ui);
 void ui_win_tool_init(void);
 void ui_win_tool_keys(bool enabled);
+#else
+static inline bool ui_toolbox_on(void) { return false; }
+static inline void ui_toolbox_run(const char *op, const char *text) { (void)op; (void)text; }
+static inline void ui_toolbox_menu(cui_ctx *ui) { (void)ui; }
+static inline void ui_toolbox_event(const yc_msg *m) { (void)m; }
+static inline void ui_toolbox_prefs(const char *json) { (void)json; }
 #endif
-void ui_toolbox_run(const char *action, ui_thread *target);
-#ifdef RCODE_C99_TOOLS
-void ui_toolbox_selected(const char *text);
-#endif
-void ui_toolbox_menu(cui_ctx *ui, ui_thread *target);
-void ui_toolbox_page(cui_ctx *ui, int page);
-bool ui_toolbox_search(cui_ctx *ui, const char *q, bool (*match)(const char *, const char *));
-bool ui_toolbox_model_menu(cui_ctx *ui, int kind, const char *ak, const char *mk, bool active);
-void ui_toolbox_set(const char *key, const char *value);
-int ui_toolbox_uses(const char *id, int uses[8]);
-const char *ui_toolbox_value(const char *key);
-void ui_toolbox_event(const yc_msg *m);
-void ui_toolbox_prefs(const char *json);
-bool ui_toolbox_insert(ui_thread *t, const char *text, const char *path);
 void ui_cmd(int kind, int64_t project, int64_t thread, const char *s1, const char *s2, int i1, int seq);
 void ui_cmd_blob(int kind, int64_t project, int64_t thread, int seq, char *blob, size_t n);   /* blob handed over */
 void ui_agent_account_add(const char *base, const char *name, const char *folder);   /* CMD_AGENT_ACCOUNT: an account added */
@@ -1046,7 +1090,16 @@ void ui_wallpaper_release(cui_ctx *ui);
 void ui_wallpaper_settings(cui_ctx *ui);
 bool ui_theme_cards(cui_ctx *ui, const char *query, bool (*matches)(const char *, const char *));
 void ui_theme_dialog(cui_ctx *ui);
+void ui_langs_frame(void);                               /* lang/userlang.c: the languages plugins bring, the one chosen used, each frame */
+int ui_langs(int i, const char **tag, const char **name);   /* how many there are, the i-th's tag and name */
+const char *ui_langs_from(int i);                        /* the plugin ("owner/name") the i-th comes with */
+const char *ui_language_tag(void);                       /* the interface's language, a plugin's when one is in use: "ja-JP" */
+const char *ui_language_name(void);                      /* as its speakers write it */
+int ui_langs_base(void);                                 /* the built-in language the one in use is based on; -1: none in use */
+bool ui_langs_test(int *used, int *bad);                 /* self test */
+void ui_language_apply(void);                            /* settings.c: the language in use, from the settings and the pack */
 void ui_themes_frame(cui_ctx *ui);                       /* look/userthemes.c (S6): the user's themes, each frame */
+const yc_theme_tokens *ui_themes_of(const char *plugin, int i);   /* a plugin's themes, the i-th; NULL past the last */
 int ui_themes_bad(int i, const char **name, const char **why);   /* the files not loaded: their count; i < count fills name, why */
 int ui_themes_more(void);                                /* the files left out past the limit */
 /* views/roles.c (batch 8): RK_ROLES decoded, the settings' Roles page, the role's dialog */
@@ -1067,6 +1120,22 @@ void ui_role_delete_dialog(cui_ctx *ui);        /* roles.c, J7: a bot with a hom
 void ui_skills_page(cui_ctx *ui);                /* views/skillsview.c (batch 8 step 4) */
 void ui_skill_staged(const yc_msg *m);           /* EV_SKILL_STAGED: its confirmation */
 void ui_skill_dialogs(cui_ctx *ui);              /* "add a skill", its confirmation */
+void ui_plugins_page(cui_ctx *ui);               /* views/pluginview.c: the marketplace, the plugins here */
+void ui_plugin_staged(const yc_msg *m);          /* EV_PLUGIN_STAGED: asked about */
+void ui_plugin_dialogs(cui_ctx *ui);             /* that, one's details, adding one, removing one */
+void ui_plugin_run(int op, const char *what, int more);   /* CMD_PLUGIN: YC_PLUGIN_* */
+void ui_plugin_test_page(int tab, const char *details_of, const char *query, int kind);   /* self test: the marketplace (0) or the ones here (1), one's details */
+int ui_plugin_test_here(const char *id, char *version, char *update, char *bad, size_t cap);   /* 1 on, 0 off, -1 not here */
+int ui_plugin_test_offers(void);
+int ui_plugin_test_rows(void);
+bool ui_plugin_test_busy(void);
+const char *ui_plugin_test_market_state(void);
+bool ui_plugin_test_staged(char *id, char *rights, size_t cap);
+void ui_plugin_test_answer(bool yes);
+int ui_plugin_test_use(const char *id, bool now);
+const char *ui_plugin_test_program(const char *id);   /* its program: "running", ... */
+bool ui_plugin_test_log(const char *has);
+void ui_plugin_test_show(const char *log_of, const char *remove, bool data);
 void ui_ago(int64_t then, int64_t now, char *out, size_t cap);   /* views/threadlist.c: "now", "5m", "2h", "3d", "1w" */
 void ui_mcp_page(cui_ctx *ui);                   /* views/mcpview.c (batch 8 step 5) */
 void ui_mcp_dialog(cui_ctx *ui);                 /* "add a server" / editing one */
@@ -1099,6 +1168,7 @@ void ui_role_test_open(const char *id);
 void ui_role_test_bottom(void);
 void ui_role_test_resave(const char *id, const char *name, bool sessions);
 void ui_role_test_set_bot(const char *id, bool bot);
+int ui_picker_test_plugins(void);
 bool ui_picker_test_offers(int name);   /* picker.c, self test: the command (TR_*) is in the palette and the menus */
 void ui_role_test_close(void);
 int ui_role_test_avatars(bool reset);

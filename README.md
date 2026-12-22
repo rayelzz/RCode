@@ -73,6 +73,8 @@ Both the installer and portable ZIP run RCode DEV. Open Toolbox from the status 
 
 ## macOS Toolbox
 
+Screenshots, screen recording, translation, dictation, clipboard history, and the notebook come as a separate plugin. Install it from **Settings → Plugins**. Versions 0.1.1 and earlier have it built in.
+
 Select text in another app to translate it, get an explanation, rewrite it, or save it as a note. If you can’t copy an error message, choose **Toolbox → Screenshot** from the menu bar, select the error, and click **Text**. Check the text and click **Ask AI** to add it to your draft. Add the steps to reproduce the error before sending.
 
 [![macOS Toolbox settings for screenshots, text recognition, dictation, and translation](assets/screenshots/toolbox.en.png)](assets/screenshots/toolbox.en.png)
@@ -81,7 +83,7 @@ Select text in another app to translate it, get an explanation, rewrite it, or s
 | --- | --- |
 | Toolbox | Screenshots, screen recording, the selection toolbar, translation, dictation, and clipboard history |
 | Global shortcuts | Single presses, double presses, and long presses for actions such as capture and dictation |
-| Environments & permissions | Accessibility for text selection, screen recording for screenshots, and microphone access for dictation |
+| System permissions | Accessibility for text selection, screen recording for screenshots, and microphone access for dictation |
 
 Text recognition runs on your Mac. Dictation can use a local model. If you enable rewriting, RCode sends the transcript to the model you chose for that step. Apple’s translation service requires macOS 26 and installed language packs.
 
@@ -132,7 +134,8 @@ flowchart TD
 | [Core](src/core/) | A libuv event loop coordinates projects, threads, Git operations, and terminals. SQLite stores conversations and messages. |
 | [Agent drivers](src/core/agent/) | Codex and Claude Code have dedicated drivers. Other compatible clients use ACP. Each driver maps streamed replies, tool calls, and approvals to workspace events. |
 | [Headless host](src/host/) and [remote access](remote/) | The headless host reuses the desktop core. Go handles SSH connections, pairing, and the web gateway. The mobile client uses HTML, CSS, and JavaScript. |
-| [System integration](src/os/) | On macOS, Objective-C connects the toolbox to screen capture, text recognition, and audio services. A separate Swift helper handles system translation. |
+| [System integration](src/os/) | Everything that differs by platform, including the screen capture, text recognition, and audio services the toolbox uses. |
+| [Plugins](src/core/plugin/) and [toolbox](src/toolbox/) | Installs and updates signed plugins, runs their programs, and draws their panels with RCode's own controls. The toolbox is one of them, packaged on its own. A separate Swift helper handles system translation. |
 
 When you approve a request on your phone, the gateway checks device and project permissions, then forwards your choice to the core. The core passes it to the waiting agent and sends the resulting state to clients viewing the thread.
 

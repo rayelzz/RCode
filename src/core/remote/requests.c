@@ -122,7 +122,8 @@ bool yc_remote_admit(yc_msg *m) {
     rc_peer *p = &rc_peers[m->from];
     if (yc_remote_expired(m->from)) return false;
     m->to = p->generation;
-    if (p->kind == RC_TOOLS) return m->kind==CMD_HELLO || m->kind==CMD_TOOLBOX || m->kind==CMD_PING;
+    if (p->kind == RC_TOOLS) return m->kind==CMD_HELLO || m->kind==CMD_PING ||
+        (m->kind==CMD_PLUGIN && (m->i1==YC_PLUGIN_RUN || m->i1==YC_PLUGIN_RECEIVED || m->i1==YC_PLUGIN_SELECTED));
     switch (m->kind) {
     case CMD_HELLO: case CMD_PING: case CMD_REMOTE: return true;
     case CMD_HTML_THEME: return p->kind==RC_SSH;

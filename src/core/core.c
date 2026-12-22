@@ -1949,6 +1949,7 @@ static void cmd_quit(void) {
     yc_mcp_lib_stop();
     yc_mcp_oauth_stop();
     yc_files_shutdown();
+    yc_plugins_stop();   /* its watches and timers */
     yc_themes_stop();   /* S6: its watch, so the loop can end */
     yc_syntaxes_stop();   /* Y4: the same */
     yc_usage_stop();      /* batch 13: its batch stops at the next file */
@@ -2143,6 +2144,7 @@ static void handle(yc_msg *m) {
     case CMD_EXPORT_THREAD: if (t) export_thread(t, m->s1); break;   /* F9 */
     case CMD_THEME_NEW: yc_theme_new(); break;   /* S6 */
     case CMD_THEMES_REVEAL: yc_themes_reveal(); break;
+    case CMD_PLUGIN: yc_plugin_cmd(m); break;
     case CMD_SYNTAX: yc_syntax_cmd(m->i1); break;   /* Y4 */
     case CMD_USAGE: yc_usage_refresh(m->i1 == 1); break;   /* batch 13 */
     case CMD_QUOTA: yc_quota_refresh(m->s1); break;
@@ -2374,6 +2376,7 @@ static void env_arrived(void) {
     ENV.held = ENV.held_tail = NULL;
     ENV.nheld = 0;
     restart_chain();
+    yc_programs_env();
 }
 
 /* V11: the shell answered after the kept environment was used: what depends on it again, when it differs (an agent
@@ -2666,6 +2669,7 @@ static void core_main(void *arg) {
     yc_bots_load();
     yc_memory_load();
     yc_autos_load();
+    yc_plugins_load();   /* what the plugins bring, before the first who reads it */
     yc_themes_start();   /* S6: <data>/themes made and watched */
     yc_syntaxes_start();   /* Y4: <data>/syntaxes made and watched, the core's language set built */
     yc_wt_startup();   /* worktrees the last run left half made: rolled back */
@@ -2673,11 +2677,13 @@ static void core_main(void *arg) {
     for (yc_thread *t = CORE.threads; t; t = t->next) if (!t->parent) yc_prune_children(t->id);
     yc_attach_sweep();
     yc_provider_sweep();
+    yc_market_start();
     yc_update_start();   /* 启动 10 秒后首次检查更新 */
     yc_meta_start();   /* models.dev's table from the cache (and a fetch when there is none or it is a week old) */
     yc_usage_start();  /* batch 13: the usage statistics' index, a first look a little later */
     yc_quota_start();  /* batch 13: the quotas' last answers, a timer for the ones shown */
     yc_settings_load();
+    yc_moved_start();   /* (the plugins and the settings are read) */
     yc_toolbox_start();
     fts_backfill_start();   /* F3: the conversations of before the search, indexed a few at a time */
     yc_purge_kick();        /* C7: what the last run left deleted */
@@ -2711,23 +2717,12 @@ static void emit_thread_all(yc_thread *t) {
  * its name: "local", or none, is the window's of before), then EV_HELLO with the epoch and its id. All in memory. */
 void yc_greet(uint32_t client, const char *name) {
     if (yc_remote_hello(client)) return;
-#ifdef RCODE_C99_TOOLS
-    if (name && !strncmp(name,"tool:",5)) {
-        yc_msg *hello=yc_msg_new(EV_HELLO);
-        hello->to=yc_client_bit(client);
-        hello->i1=YC_PROTO_VERSION;
-        hello->i2=(int)client;
-        hello->ver=yc_res_epoch();
-        yc_emit(hello);
-        yc_toolbox_connect(client,name+5);
-        return;
-    }
-#endif
     yc_route_only(yc_client_bit(client));
     yc_settings_emit();
     for (yc_project *p = CORE.projects; p; p = p->next) yc_emit_project(p);
     yc_projsum_all();   /* their summaries, to it */
     yc_bots_emit();
+    yc_plugins_commands_emit();
     for (yc_thread *t = CORE.threads; t; t = t->next)
         if (!t->parent) emit_thread_all(t);   /* B9: a sub-agent's conversation goes when its parent's items are looked at (yc_items_sub) */
     (void)name;
@@ -2746,7 +2741,9 @@ void yc_greet(uint32_t client, const char *name) {
     h->i3 = (int)(yc_clients_alone_for() + 0.999);   /* it ran with no window before this one (EV_HELLO's i3) */
     yc_emit(h);
     yc_route_only(0);
-    if (!yc_remote_active(client) && (!name || strcmp(name, "raise"))) yc_toolbox_window(client, true);
+    if (!yc_remote_active(client) && (!name || strcmp(name, "raise"))) yc_toolbox_window(client);
+    if (!yc_remote_web(client) && (!name || strcmp(name, "raise"))) yc_progapi_window(client, YC_WINDOW_OPEN);
+    if (!yc_remote_active(client) && (!name || strcmp(name, "raise"))) yc_moved_window();
 }
 
 /* the loop and what runs on it, before its thread (in process) or this one (a core process) runs it */

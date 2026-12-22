@@ -9,6 +9,7 @@ bool selftest_enabled(void);
 void selftest_frame(cui_ctx *ui, cui_app *app);   /* before view_frame */
 bool selftest_acp_received(const char *want, const char *exclude);
 int ui_test_sidebar_sort(cui_ctx *ui, const char *scenario);
+int ui_test_plugin_program(cui_ctx *ui);
 int ui_test_winter(cui_ctx *ui, const char *scenario);
 cui_rect ui_winter_test_shelf(bool *lifted, bool *plowing);
 int ui_test_conversation_fork(cui_ctx *ui, const char *scenario);

@@ -94,7 +94,7 @@ bool yc_online_start(const char *device,void (*send)(const void *,size_t)) {
 }
 bool yc_mic_start(const char *root,const char *device) {
     if (!device || !*device) return yc_tools_listen(root);
-    NSString *dir=[[NSString stringWithUTF8String:root] stringByAppendingPathComponent:@"toolbox/data/recordings"];
+    NSString *dir=[[NSString stringWithUTF8String:root] stringByAppendingPathComponent:@"data/recordings"];
     if (![NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES
         attributes:@{NSFilePosixPermissions:@0700} error:NULL]) return false;
     NSURL *file=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"wav"]]];

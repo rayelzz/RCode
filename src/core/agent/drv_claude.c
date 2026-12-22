@@ -1111,7 +1111,7 @@ static bool start(yc_thread *t, const char *resume_at, bool fork) {
     char *err = NULL;
     char **base = a ? yc_agent_argv(a, &err) : NULL;
     if (!base) { yc_ev_turn_ended(t, NULL, err ? err : YC_T("core-unknown-agent")); free(err); return false; }
-    char *argv[36];   /* base 8, fixed 8, resume 3, choices 3, MCP 2, role 2, library 3, skills 4, NULL */
+    char *argv[38];   /* base 8, fixed 8, resume 3, choices 3, MCP 2, role 2, library 3, skills 4, plugins 2, NULL */
     int n = 0;
     for (int i = 0; base[i] && n < 8; i++) argv[n++] = base[i];
     argv[n++] = "--output-format=stream-json";
@@ -1157,6 +1157,8 @@ static bool start(yc_thread *t, const char *resume_at, bool fork) {
     char *sk_settings = yc_skills_claude_settings(t), *sk_plugin = yc_skills_claude_plugin(t);
     if (sk_settings) { argv[n++] = "--settings"; argv[n++] = sk_settings; }
     if (sk_plugin) { argv[n++] = "--plugin-dir"; argv[n++] = sk_plugin; }
+    char *plugins = yc_plugins_skills(t);   /* the enabled plugins' skills, a folder of the same kind */
+    if (plugins) { argv[n++] = "--plugin-dir"; argv[n++] = plugins; }
     argv[n] = NULL;
     char *extra[] = { "CLAUDE_CODE_ENTRYPOINT=ycode", "CLAUDE_CODE_SDK_READS_SESSION_STATE=1", mcp ? "MCP_TOOL_TIMEOUT=3700000" : NULL, NULL };
     char **env = yc_agent_env(a, extra, &err);   /* a profile's home and variables; NULL: one it uses is not set (err) */

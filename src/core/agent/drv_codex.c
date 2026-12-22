@@ -410,13 +410,16 @@ static void open_thread(yc_thread *t) {
     }
     if (s->mcp_port) configure_builtin_mcp(d, cfg, s->mcp_port);
     if (any || s->mcp_port) yyjson_mut_obj_add_val(d, p, "config", cfg);
-    if (extra_root) {
+    char *plugins = yc_plugins_skills(t);   /* the enabled plugins' skills */
+    if (extra_root || plugins) {
         yyjson_mut_doc *rd = yyjson_mut_doc_new(NULL);
         yyjson_mut_val *rp = yyjson_mut_obj(rd), *roots = yyjson_mut_arr(rd);
-        yyjson_mut_arr_add_strcpy(rd, roots, extra_root);
+        if (extra_root) yyjson_mut_arr_add_strcpy(rd, roots, extra_root);
+        if (plugins) { char *skills = yc_printf("%s/skills", plugins); yyjson_mut_arr_add_strcpy(rd, roots, skills); free(skills); }
         yyjson_mut_obj_add_val(rd, rp, "extraRoots", roots);
         yc_rpc_request(s->rpc, "skills/extraRoots/set", rd, rp);   /* (before thread/start: the app-server takes them in order) */
         free(extra_root);
+        free(plugins);
     }
     s->phase = PH_THREAD;
     s->thread_req = yc_rpc_request_by(s->rpc, t->fork_session ? "thread/fork" : t->session ? "thread/resume" : "thread/start", d, p, 60);   /* G5 */

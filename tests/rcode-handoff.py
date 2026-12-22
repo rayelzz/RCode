@@ -2,14 +2,13 @@
 import json
 import os
 from pathlib import Path
-import runpy
 import sqlite3
-import subprocess
 import sys
 import tempfile
 
+from core_client import core
+
 tests = Path(__file__).resolve().parent
-fixture = runpy.run_path(str(tests / "rcode-c99.py"))
 
 
 def wait_turn(client, thread):
@@ -34,10 +33,7 @@ def run(mode, folder):
     (data / "plan.txt").write_text(answer)
     env = dict(PATH=os.environ["PATH"], HOME=str(folder), RCODE_DATA_DIR=str(data), YCODE_NO_TRAY="1",
                SHELL="/bin/sh", YCODE_SELFTEST=str(project), USER=os.environ["USER"], LANG="en_US.UTF-8")
-    process = subprocess.Popen([fixture["exe"], "--core"], env=env)
-    try:
-        fixture["wait_until"](lambda: (data / "run/core.sock").exists())
-        client = fixture["Client"](data, "local")
+    with core(data, env) as client:
         client.send(str(project), kind="CMD_ADD_PROJECT")
         project_id = client.receive(kind="EV_PROJECT")[1][1]
         client.send("test-codex", "handoff-plan", kind="CMD_NEW_THREAD", project=project_id)
@@ -59,23 +55,16 @@ def run(mode, folder):
         assert any(answer in text for _, text in history) == (mode in ("full", "lost"))
         prompt = log[-1][1][0]["text"]
         assert prompt.endswith("检查改动") and ("按方案实施" in prompt) == (mode == "legacy")
-        client.send(kind="CMD_QUIT")
-        process.wait(timeout=10)
-        client.sock.close()
-        # 关闭后台后核对两次交接的方向和当轮模型，纯文字回复也要保存。
-        with sqlite3.connect((data / "state.sqlite").as_uri() + "?mode=ro", uri=True) as db:
-            turns = [json.loads(raw or "{}") for (raw,) in db.execute(
-                "SELECT detail FROM items WHERE thread_id=? AND kind=1 ORDER BY seq", (thread,))]
-        assert len(turns) == 3 and "handoffAgent" not in turns[0]
-        for i, (source, target) in enumerate([("codex", "claude"), ("claude", "codex")], 1):
-            assert turns[i]["handoffAgent"] == "test-" + source and turns[i]["workAgent"] == "test-" + target
-            assert turns[i]["handoffModel"] == turns[i-1]["workModel"]
-            assert turns[i]["handoffLabel"] == turns[i-1]["workLabel"]
-        print("交接验证通过", mode)
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=10)
+    # 关闭后台后核对两次交接的方向和当轮模型，纯文字回复也要保存。
+    with sqlite3.connect((data / "state.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+        turns = [json.loads(raw or "{}") for (raw,) in db.execute(
+            "SELECT detail FROM items WHERE thread_id=? AND kind=1 ORDER BY seq", (thread,))]
+    assert len(turns) == 3 and "handoffAgent" not in turns[0]
+    for i, (source, target) in enumerate([("codex", "claude"), ("claude", "codex")], 1):
+        assert turns[i]["handoffAgent"] == "test-" + source and turns[i]["workAgent"] == "test-" + target
+        assert turns[i]["handoffModel"] == turns[i-1]["workModel"]
+        assert turns[i]["handoffLabel"] == turns[i-1]["workLabel"]
+    print("交接验证通过", mode)
 
 
 if __name__ == "__main__":

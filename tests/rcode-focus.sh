@@ -13,7 +13,7 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST
-xcrun clang -fobjc-arc -Isrc tests/rcode-focus.m src/os/tool_selection_mac.m -framework Carbon -framework Cocoa -framework AVFoundation -framework NaturalLanguage -o "$work/probe"
+xcrun clang -fobjc-arc -Isrc tests/rcode-focus.m src/os/shortcut_mac.m src/os/tool_host_mac.m src/os/tool_selection_mac.m -framework Carbon -framework Cocoa -framework AVFoundation -framework NaturalLanguage -o "$work/probe"
 cp "$work/probe" "$app/MacOS/target"
 codesign --force --sign - "$work/Target.app"
 "$app/MacOS/target" "$work" &

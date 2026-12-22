@@ -1,0 +1,1 @@
+{"tag": "ja-JP", "name": "日本語", "base": "en-US", "plural": "other", "messages": {"common-cancel": "キャンセル", "settings-version": "バージョン { $version }", "picker-files": "{ $n } 個", "settings-title": "{ $bad }"}}

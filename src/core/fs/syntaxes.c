@@ -65,6 +65,15 @@ static void read_files(syn_files *f) {
         free(path);
     }
     free(dir);
+    char *plugins = yc_plugins_files(YC_PLUGIN_SYNTAXES), path[2048], label[300];   /* the enabled plugins', after the person's own */
+    for (const char *p = plugins; yc_plugins_file_next(&p, path, sizeof path, label, sizeof label);) {
+        if (f->n >= YC_SYN_FILES) { f->more++; continue; }
+        size_t len = 0;
+        f->names[f->n] = yc_strdup(label);
+        f->texts[f->n] = yc_read_file(path, YC_SYN_FILE_BYTES, &len);
+        f->lens[f->n++] = len;
+    }
+    free(plugins);
 }
 
 static void files_free(syn_files *f) {
@@ -180,17 +189,21 @@ static void reload(void) {
     yc_sched(&(yc_task_opts){ .lane = YC_LANE_BULK, .prio = YC_PRIO_BACKGROUND, .key = "syntaxes:load" }, load_work, load_after, j);
 }
 
+void yc_syntaxes_changed(void) {
+    yc_res_invalidate((yc_rkey){ RK_SYNTAXES, 0, 0, NULL });
+    if (lock_made) reload();   /* (before yc_syntaxes_start: it builds the set itself) */
+}
+
 static void on_change(uv_fs_event_t *h, const char *file, int events, int status) {
     (void)h; (void)file; (void)events; (void)status;
-    yc_res_invalidate((yc_rkey){ RK_SYNTAXES, 0, 0, NULL });
-    reload();
+    yc_syntaxes_changed();
 }
 
 typedef struct { char *dir; bool ok; } mkdir_job;
 static void mkdir_work(void *u) { mkdir_job *j = u; j->ok = yc_mkdirs(j->dir); }
 static void mkdir_after(void *u, bool ran) {
     mkdir_job *j = u;
-    if (ran && j->ok && !watching && uv_fs_event_init(&CORE.loop, &watch) == 0) {
+    if (ran && j->ok && !watching && !CORE.quitting && uv_fs_event_init(&CORE.loop, &watch) == 0) {
         watching = uv_fs_event_start(&watch, on_change, j->dir, 0) == 0;
         if (!watching) uv_close((uv_handle_t *)&watch, NULL);
     }

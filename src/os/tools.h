@@ -3,19 +3,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* 原版初始快捷键。空对象代表用户已主动清空。 */
-#define YC_TOOL_DEFAULT_KEYS "{\"hold:fn\":\"voice\",\"tap:cmd+alt+a\":\"shot\",\"tap:cmd+alt+o\":\"clipboard\"}"
-
-/* 监听只在常驻进程的主线程注册。字符串由调用方复制。 */
+/* 监听只在常驻进程的主线程注册。字符串由调用方复制。bindings 是快捷键的 JSON，空对象代表没有快捷键；
+ * 用户没改过时，由调用方传工具箱插件清单里的初始值（ui/tray/tool_menu.h）。 */
 typedef void (*yc_system_action)(const char *action, const char *value, const char *source);
 typedef void (*yc_system_image)(const void *data,size_t size,const char *source);
 void yc_tools_watch(bool selection, bool clipboard, bool plain, yc_system_image image, const char *exclude, const char *bindings, yc_system_action send);
 void yc_tools_unwatch(void);
 
-/* 只在设置窗口编辑一行时接收本地按键，返回当前预览或已完成的组合。 */
-enum { YC_KEY_WAIT, YC_KEY_DONE, YC_KEY_CANCEL, YC_KEY_CLEAR, YC_KEY_INVALID };
-void yc_tools_record_shortcut(void *window);
-int yc_tools_read_shortcut(char *key, size_t cap);
 void yc_tools_desktop(const char *action, const char *text, const char *source, yc_system_action send);
 char *yc_tools_status(bool local,bool busy);
 bool yc_apple_speech_allowed(void);

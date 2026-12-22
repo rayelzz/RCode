@@ -140,7 +140,7 @@ void yc_palette_build(const yc_theme_tokens *t, yc_palette *p) {
 /* ---- built-in themes ---- */
 
 static yc_theme_tokens yc__builtin[2];
-static yc_theme_tokens yc__added[32];
+static yc_theme_tokens yc__added[64];
 static int yc__nadded;
 static bool yc__ready;
 

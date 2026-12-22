@@ -29,6 +29,7 @@ static bool ask(int what) {
 }
 + (instancetype)sharedWorkspace { return [self new]; }
 - (BOOL)openURL:(NSURL *)url { target=url; opens++; return canOpen; }
+- (NSImage *)iconForFile:(NSString *)path { return [[NSImage alloc] initWithSize:NSMakeSize(48,48)]; }
 @end
 #define AVCaptureDevice PermissionProbe
 #define SFSpeechRecognizer PermissionProbe

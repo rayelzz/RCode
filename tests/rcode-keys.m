@@ -10,6 +10,7 @@
 - (NSRunningApplication *)shortcutTestFront { return (id)[KeyTarget new]; }
 @end
 #define frontmostApplication shortcutTestFront
+#import "../src/os/shortcut_mac.m"
 #import "../src/os/tools_mac.m"
 #include <assert.h>
 #include <stdio.h>
@@ -35,29 +36,29 @@ static void verifyCapture(void) {
     NSEvent *drop=keyInput(NSEventTypeFlagsChanged,58,cmd,@"");
     NSEvent *end=keyInput(NSEventTypeFlagsChanged,55,0,@"");
     recordEvent(first);
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_WAIT && !strcmp(chord,"leftCmd"));
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_WAIT && !strcmp(chord,"leftCmd"));
     recordEvent(second);
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_WAIT && !strcmp(chord,"cmd+alt"));
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_WAIT && !strcmp(chord,"cmd+alt"));
     recordEvent(down); recordEvent(drop); recordEvent(up); recordEvent(end);
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"cmd+alt+a"));
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"cmd+alt+a"));
     shortcuts=@{@"tap:cmd+alt+a":@"shot",@"tap:leftCmd":@"newNote",@"tap:cmd+alt":@"notes"};
     for (NSEvent *e in @[first,second,down,drop,up,end,first,second,down,up,drop,end]) keyEvent(e);
     assert([events isEqualToArray:(@[@"shot",@"shot"])]);
     for (NSEvent *e in @[first,second,drop,end]) { recordEvent(e); keyEvent(e); }
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"cmd+alt"));
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"cmd+alt"));
     assert([events.lastObject isEqual:@"notes"] && events.count==3);
     recordEvent(keyInput(NSEventTypeKeyDown,kVK_F8,NSEventModifierFlagFunction,@""));
     recordEvent(keyInput(NSEventTypeKeyUp,kVK_F8,0,@""));
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"f8"));
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"f8"));
     recordEvent(keyInput(NSEventTypeKeyDown,0,0,@"a"));
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_INVALID);
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_INVALID);
     recordEvent(keyInput(NSEventTypeKeyDown,kVK_Escape,0,@""));
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_CANCEL);
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_CANCEL);
     recordEvent(keyInput(NSEventTypeKeyDown,kVK_Delete,0,@""));
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_CLEAR);
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_CLEAR);
     recordEvent(keyInput(NSEventTypeFlagsChanged,63,NSEventModifierFlagFunction,@""));
     recordEvent(keyInput(NSEventTypeFlagsChanged,63,0,@""));
-    assert(yc_tools_read_shortcut(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"fn"));
+    assert(yc_shortcut_read(chord,sizeof chord)==YC_KEY_DONE && !strcmp(chord,"fn"));
     shortcuts=@{@"double:cmd+alt+a":@"ocr",@"hold:cmd+alt+a":@"voice"};
     for (NSEvent *e in @[down,up,down,up]) keyEvent(e);
     assert([events.lastObject isEqual:@"ocr"]);
@@ -77,7 +78,7 @@ static void localCapture(void) {
     [NSApplication sharedApplication];
     NSWindow *w=[[ShortcutWindow alloc] initWithContentRect:NSMakeRect(0,0,240,100)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    yc_tools_record_shortcut((__bridge void *)w);
+    yc_shortcut_record((__bridge void *)w);
     for (int i=0;i<2;i++) {
         NSEvent *e=[NSEvent keyEventWithType:i ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint
             modifierFlags:NSEventModifierFlagCommand|NSEventModifierFlagOption timestamp:0 windowNumber:w.windowNumber
@@ -85,10 +86,10 @@ static void localCapture(void) {
         [NSApp sendEvent:e];
     }
     char key[80];
-    assert(yc_tools_read_shortcut(key,sizeof key)==YC_KEY_DONE && !strcmp(key,"cmd+alt+k"));
+    assert(yc_shortcut_read(key,sizeof key)==YC_KEY_DONE && !strcmp(key,"cmd+alt+k"));
     [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:w];
-    assert(yc_tools_read_shortcut(key,sizeof key)==YC_KEY_CANCEL);
-    yc_tools_record_shortcut(NULL);
+    assert(yc_shortcut_read(key,sizeof key)==YC_KEY_CANCEL);
+    yc_shortcut_record(NULL);
     puts("设置窗口本地组合键录制和失焦取消通过");
 }
 

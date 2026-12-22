@@ -9,6 +9,7 @@
  * from the base URL (Cindy's model discovery), unless the profile says (models_url). */
 #include "core/core_internal.h"
 #include "core/sched.h"
+#include "os/curl.h"
 #include "os/env.h"
 #include "os/proc.h"
 #include <uv.h>
@@ -16,8 +17,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MODELS_BODY_MAX (8u << 20)   /* a list's bytes read at most: past it, an error */
-#define MODELS_SECONDS 20            /* each request's time, curl's --max-time (the job's deadline a little more) */
 #define CANDIDATES 5                 /* URLs tried, in order, until one lists models */
 
 typedef struct {
@@ -29,60 +28,8 @@ typedef struct {
     char *models, *err;  /* the answer */
 } fetch_job;
 
-/* a curl config string: quoted, its quotes and backslashes escaped, no line breaks */
-static void cfg_str(yc_buf *b, const char *s) {
-    yc_buf_puts(b, "\"");
-    for (; s && *s; s++) {
-        if (*s == '"' || *s == '\\') yc_buf_append(b, "\\", 1);
-        if ((unsigned char)*s >= 0x20) yc_buf_append(b, s, 1);
-    }
-    yc_buf_puts(b, "\"\n");
-}
-
-/* headers: NULL, or a NULL ended list sent instead of the key's two (a profile's own mapping: its header, its key in it);
- * method NULL: GET; body: POST's, NULL none */
-static bool write_cfg_ex(const char *path, const char *url, const char *key, const char *method, const char *const *headers, const char *body) {
-    yc_buf b = { 0 };
-    bool tool = strstr(path, "-tool") && body && method && !strcmp(method,"POST");
-    yc_buf_puts(&b, "silent\nshow-error\n");
-    if (!tool) yc_buf_puts(&b,"location\n");
-    char *t = yc_printf("max-time = %d\n", tool ? 100 : MODELS_SECONDS);
-    yc_buf_puts(&b, t);
-    free(t);
-    yc_buf_puts(&b, "write-out = \"\\n%{http_code}\"\nurl = ");
-    cfg_str(&b, url);
-    if (method && *method) { yc_buf_puts(&b, "request = "); cfg_str(&b, method); }
-    if (body) { yc_buf_puts(&b, "data-raw = "); cfg_str(&b, body); }
-    for (int i = 0; headers && headers[i]; i++) { yc_buf_puts(&b, "header = "); cfg_str(&b, headers[i]); }
-    if (!headers && key && *key) {
-        char *h = yc_printf("Authorization: Bearer %s", key);
-        yc_buf_puts(&b, "header = ");
-        cfg_str(&b, h);
-        free(h);
-        h = yc_printf("x-api-key: %s", key);
-        yc_buf_puts(&b, "header = ");
-        cfg_str(&b, h);
-        free(h);
-    }
-    yc_buf_puts(&b, "header = \"anthropic-version: 2023-06-01\"\n");
-    uv_fs_t req;
-    int fd = uv_fs_open(NULL, &req, path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_TRUNC, 0600, NULL);
-    uv_fs_req_cleanup(&req);
-    bool ok = fd >= 0;
-    if (ok) {
-        uv_buf_t buf = uv_buf_init(b.p, (unsigned)b.len);
-        ok = uv_fs_write(NULL, &req, fd, &buf, 1, -1, NULL) == (int)b.len;
-        uv_fs_req_cleanup(&req);
-        uv_fs_close(NULL, &req, fd, NULL);
-        uv_fs_req_cleanup(&req);
-    }
-    yc_buf_free(&b);
-    return ok;
-}
-
-/* On the pool: a GET of url with curl, its config (the URL, the key's headers) in a 0600 file at cfg removed after.
- * Returns the HTTP status (0: no answer), *out the whole output (the body, then a line with the status; NULL when
- * curl could not run), *err set to a reason when there is no answer. */
+/* On the pool: a GET of url with curl (os/curl.h). Returns the HTTP status (0: no answer), *out the whole output (the body,
+ * then a line with the status; NULL when curl could not run), *err set to a reason when there is no answer. */
 int yc_curl_get(const char *cfg, const char *url, const char *key, char **out, size_t *body, char **err) {
     return yc_curl_req(cfg, url, key, NULL, NULL, NULL, out, body, err);
 }
@@ -90,17 +37,11 @@ int yc_curl_get(const char *cfg, const char *url, const char *key, char **out, s
 /* yc_curl_get with a method, headers of its own (instead of the key's two) and a body (docs/design/product/usage.md Q8) */
 int yc_curl_req(const char *cfg, const char *url, const char *key, const char *method, const char *const *headers, const char *data,
                 char **out, size_t *body, char **err) {
-    *out = NULL;
-    *body = 0;
-    if (!write_cfg_ex(cfg, url, key, method, headers, data)) { yc_replace(err, YC_T("core-provider-tmp-failed")); return 0; }
-    char *argv[] = { "curl", "-K", (char *)cfg, NULL };
-    int rc = yc_run(NULL, argv, NULL, out, MODELS_BODY_MAX);
-    remove(cfg);
-    if (rc == YC_RUN_FAILED && !*out) { yc_replace(err, "curl could not be run (is it installed?)."); return 0; }
-    if (rc == YC_RUN_TIMEOUT || rc == YC_RUN_CANCELLED) { free(*out); *out = NULL; yc_replace(err, YC_T("core-provider-too-long")); return 0; }
-    const char *nl = *out ? strrchr(*out, '\n') : NULL;
-    *body = nl ? (size_t)(nl - *out) : 0;
-    return nl ? atoi(nl + 1) : 0;
+    int why = YC_CURL_OK, code = yc_curl_run(cfg, url, key, method, headers, data, out, body, &why);
+    if (why == YC_CURL_FILE) yc_replace(err, YC_T("core-provider-tmp-failed"));
+    else if (why == YC_CURL_MISSING) yc_replace(err, "curl could not be run (is it installed?).");
+    else if (why == YC_CURL_SLOW) yc_replace(err, YC_T("core-provider-too-long"));
+    return code;
 }
 
 /* on the pool: each URL until one lists models */
@@ -159,7 +100,7 @@ void yc_provider_models(int64_t seq, const char *url, const char *key, const cha
         fetch_after(j, true);
         return;
     }
-    yc_sched(&(yc_task_opts){ .lane = YC_LANE_NET, .key = "provider-models", .seconds = MODELS_SECONDS + 5 }, fetch_work, fetch_after, j);
+    yc_sched(&(yc_task_opts){ .lane = YC_LANE_NET, .key = "provider-models", .seconds = YC_CURL_SECONDS + 5 }, fetch_work, fetch_after, j);
 }
 
 /* at start: a config file left by a core that ended mid-request (it holds a key) */

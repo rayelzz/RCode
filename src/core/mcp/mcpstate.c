@@ -7,6 +7,7 @@
  * session/new's mcpServers; a role's whitelist (J44), at most YC_MCP_INJECT_MAX, ${VAR} from the login shell. */
 #include "core/core_internal.h"
 #include "core/mcp/mcplib.h"
+#include "core/plugin/plugins.h"
 #include "core/res.h"
 #include "core/sched.h"
 #include "base/util.h"
@@ -572,6 +573,9 @@ static int given(const yc_thread *t, const yc_mcp_server **out, bool claude) {  
     int k = 0;
     for (int i = 0; i < lib()->n && k < YC_MCP_INJECT_MAX; i++)
         if (L->s[i].enabled && !(claude && L->s[i].from_claude) && yc_role_mcp_allowed(t, L->s[i].name)) out[k++] = &L->s[i];
+    const yc_mcp_server *theirs[YC_MCP_INJECT_MAX];   /* the enabled plugins': one with a name of the library's own gives way to it */
+    int n = yc_plugins_mcp(theirs, YC_MCP_INJECT_MAX);
+    for (int i = 0; i < n && k < YC_MCP_INJECT_MAX; i++) if (!find(theirs[i]->name) && yc_role_mcp_allowed(t, theirs[i]->name)) out[k++] = theirs[i];
     return k;
 }
 

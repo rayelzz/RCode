@@ -219,7 +219,10 @@ static void pane_leaf(cui_ctx *ui, int leaf) {
     else if (tab && tab->kind == TAB_FILE) ui_editor_view_idle(ui, tab);
     else if (tab)
         cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
-            kit_text(ui, tab->kind == TAB_FORGE ? TR(forge_title) : TR(common_changes), .tone = KIT_TONE_DIM);
+            char title[200];
+            if (tab->kind == TAB_PANEL) ui_panel_title(tab->path, title, sizeof title);
+            else yc_snprintf(title, sizeof title, "%s", tab->kind == TAB_FORGE ? TR(forge_title) : TR(common_changes));
+            kit_text(ui, title, .tone = KIT_TONE_DIM);
         }
     ui_editor_use(ui_pane_focused());
 }
@@ -243,6 +246,7 @@ static void main_content(cui_ctx *ui) {
     } else if (tab && tab->kind==TAB_FILE) ui_file_view(ui);
     else if (tab && tab->kind == TAB_DIFF) ui_diff_tab(ui);
     else if (tab && tab->kind == TAB_FORGE) ui_forge_tab(ui);
+    else if (tab && tab->kind == TAB_PANEL) ui_panel_tab(ui);
 }
 
 /* The link to a core process down or stuck (research/ycode-core拆分设计.html 11, 14): a strip at the top of the window,
@@ -294,6 +298,7 @@ void view_frame(cui_ctx *ui) {
     ui_role_dialog(ui);   /* batch 8 */
     ui_role_delete_dialog(ui);
     ui_skill_dialogs(ui);   /* J31 */
+    ui_plugin_dialogs(ui);
     ui_mcp_dialog(ui);      /* step 5 */
     ui_paste_drain(ui);     /* U19: pastes made PNG on their thread (whether or not a composer is on screen) */
     ui_menubar_frame(ui);   /* L7: the macOS menus kept up with the language and the shortcuts; a pick run */
@@ -306,7 +311,12 @@ void view_frame(cui_ctx *ui) {
     ui_import_dialog(ui);
     ui_delete_dialog(ui);
     ui_settings_window(ui);
-    ui_toolbox_dialog(ui);
+#ifdef _WIN32
+    ui_win_tools_frame(ui);
+#endif
+    ui_draft_dialog(ui);
+    ui_panel_dialogs(ui);
+    ui_shortcut_frame();
     ui_update_frame(ui);   /* a new version found, or downloaded: asked once */
     toasts(ui);
     link_banner(ui);

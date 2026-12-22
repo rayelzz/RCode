@@ -1871,14 +1871,12 @@ static void quote_bar(cui_ctx *ui, ui_thread *t, cui_rect view) {
     bool show = quote_text[0] && !(where && w.dragging) && mid >= view.y && mid <= view.y + view.h;
     if (show) cui_popover_open(ui, "quote-pop"); else cui_popover_close(ui, "quote-pop");
     kit_popover(ui, "quote-pop", .anchor = quote_at, .placement = CUI_PLACE_BOTTOM, .pad = 4, .keep_open = true) {
-        bool hit=false, translate=false, note=false;
+        bool hit=false;
+        int pick=-1;
         cui_row(ui,.gap=4,.align=CUI_ALIGN_CENTER) {
             hit=kit_button(ui,"quote",TR(chat_quote),KIT_BUTTON_GHOST,true);
             quote_action = cui_last_rect(ui);   /* 测试点引用按钮，整行中间可能是翻译 */
-#if defined(__APPLE__) || defined(_WIN32)
-            translate=kit_button(ui,"translate",TR(toolbox_translate),KIT_BUTTON_GHOST,true);
-            note=kit_button(ui,"note",TR(toolbox_save_note),KIT_BUTTON_GHOST,true);
-#endif
+            pick=ui_selection_buttons(ui);
         }
         if (show) {
             /* 松开选区后按下任一按钮都会清掉选择。保留整行，直到点击完成。 */
@@ -1886,13 +1884,9 @@ static void quote_bar(cui_ctx *ui, ui_thread *t, cui_rect view) {
             quote_btn = quote_action;
             if (last.x + last.w > quote_btn.x + quote_btn.w) quote_btn.w = last.x + last.w - quote_btn.x;
         }
-        if ((hit || translate || note) && quote_text[0]) {
+        if ((hit || pick>=0) && quote_text[0]) {
             if (hit) quote_into(ui, t, quote_text, &quote_where, view);
-#ifdef _WIN32
-            else ui_win_tool(note?"notes":"translate",quote_text);
-#else
-            else ui_cmd(CMD_TOOLBOX,0,0,note ? "saveNote" : "translate",quote_text,0,0);
-#endif
+            else ui_selection_use(pick,quote_text);
             quote_text[0] = 0; quote_down = false;
             cui_popover_close(ui, "quote-pop");
         }

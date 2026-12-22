@@ -133,8 +133,8 @@ bool yc_remote_connect(uint32_t id, const yc_msg *h, bool owner) {
     if (h->i3 != 1 || !setup()) return false;
     rc_peer p = {0};
     if (owner && rc_eq(h->s2,"rc:admin")) p.kind = RC_ADMIN;
-#ifdef RCODE_C99_TOOLS
-    else if (owner && rc_eq(h->s2,"rc:tools")) p.kind = RC_TOOLS;
+#ifndef RCODE_HOST_ONLY
+    else if (owner && rc_eq(h->s2,"rc:tools")) p.kind = RC_TOOLS;   /* this computer's plugins, for a window on another's (remote/desktop.go) */
 #endif
     else if (owner && !strncmp(h->s2,"rc:ssh:",7) && rc_hex(h->s2+7,32) && rc_eq(env,h->s4)) {
         p.kind = RC_SSH;
@@ -165,7 +165,6 @@ bool yc_remote_expired(uint32_t id) {
     return yc_remote_active(id) && rc_peers[id].last && rc_peers[id].last <= time(NULL) - IDLE;
 }
 void yc_remote_disconnect(uint32_t id) {
-    if (rc_peers[id].kind == RC_TOOLS) yc_toolbox_window(id,false);
     remotes &= ~yc_client_bit(id);
     rc_peers[id] = (rc_peer){0};
 }
@@ -186,7 +185,12 @@ bool yc_remote_hello(uint32_t id) {
     e->project = p->project;
     e->thread = time(NULL);
     yc_emit(e);
-    if (p->kind == RC_TOOLS) yc_toolbox_window(id,true);
+    if (p->kind == RC_TOOLS) {
+        yc_route_only(id);
+        yc_plugins_commands_emit();
+        yc_route_only(0);
+        yc_progapi_window(id,YC_WINDOW_GUEST);
+    }
     return p->kind != RC_SSH && p->kind != RC_WEB;
 }
 
@@ -396,7 +400,7 @@ void rc_logout(uint32_t id) {
 static bool allowed_event(const rc_peer *p, const yc_msg *m) {
     if (m->kind == EV_REMOTE) return !!m->to;
     if (m->kind == EV_PONG || m->kind == EV_BYE) return true;
-    if (p->kind == RC_TOOLS) return m->kind == EV_TOOLBOX && !!m->to;
+    if (p->kind == RC_TOOLS) return m->kind == EV_PLUGIN_COMMANDS || (m->kind == EV_PLUGIN_ASK && !!m->to);
     if (p->kind == RC_SSH)
         return m->kind != EV_RAISE && m->kind != EV_TOOLBOX && m->kind != EV_CLIENTS && m->kind != EV_SETTINGS;
     if (p->kind != RC_WEB) return false;

@@ -1,48 +1,21 @@
 """隔离 DEV 后台，验证 ACP 首问、目录缓存、供应商开关和额度。"""
 import json
-import os
 from pathlib import Path
-import re
-import runpy
-import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
 
-api = runpy.run_path(str(Path(__file__).with_name("rcode-c99.py")))
-assert api["identity"]["CFBundleIdentifier"] == "com.rayelzz.rcode.dev"
-resources = re.findall(r"RK_[A-Z_0-9]+", api["header"].split("RK_NONE =", 1)[1].split("}", 1)[0])
-wait = api["wait_until"]
+import core_client
+from core_client import wait_until as wait
 
 
 def read(client, resource, path):
-    code = resources.index(resource) + 1
-    client.send(path, kind="CMD_SUB", i1=code, i3=0x100)
-    while True:
-        values, fields = client.receive(kind="EV_RES")
-        if fields[6] == code and values[0] == path:
-            assert fields[8] == 1
-            return json.loads(values[-1])
+    return client.resource(resource, path)
 
 
-@contextmanager
 def core(probe):
     env = dict(HOME=str(root), PATH=str(root)+":/usr/bin:/bin", TERM="xterm",
-               YCODE_SELFTEST=str(project), YCODE_NO_TRAY="1", RCODE_DATA_DIR=str(data), YCODE_PROBE=probe)
-    p = subprocess.Popen([api["exe"], "--core"], env=env, cwd=root, stdin=subprocess.DEVNULL)
-    try:
-        wait(lambda: (data/"run/core.sock").exists() and (data/"run/core.pid").read_text().strip() == str(p.pid))
-        c = api["Client"](data, "test-catalog")
-        try:
-            yield c
-        finally:
-            c.send(kind="CMD_QUIT")
-            c.sock.close()
-            p.wait(timeout=10)
-    finally:
-        if p.poll() is None:
-            p.terminate()
-            p.wait(timeout=10)
+               YCODE_SELFTEST=str(project), YCODE_NO_TRAY="1", YCODE_PROBE=probe)
+    return core_client.core(data, env, "test-catalog", cwd=root)
 
 
 def switch(c, name, enabled):
@@ -91,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="rcode-models-",dir="/tmp") as tmp:
         assert len(read(c, "RK_AGENTOPTS", "test-api")[0]["options"]) == 2
         print("重启后目录和开关保留，重新开启后配置完整")
         c.send(str(project),kind="CMD_ADD_PROJECT")
-        _, fields = c.receive(kind="EV_PROJECT")
+        _, fields = c.receive("EV_PROJECT")
         c.send("omp", "fixture", None, json.dumps(dict(model="mock-large",thought_level="medium")),
                kind="CMD_NEW_THREAD", project=fields[1])
         wait(lambda: logfile.exists() and "prompt" in logfile.read_text())

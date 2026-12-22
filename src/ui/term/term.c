@@ -502,11 +502,11 @@ static void selection_input(cui_ctx *ui, ui_term *x, cui_id id) {
         if (pointer_at(x, m, &ref, &cell, &pos)) ghostty_selection_gesture_event_set(x->g_release, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref);
         else ghostty_selection_gesture_event_set(x->g_release, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, NULL);
         ghostty_selection_gesture_event(x->gesture, x->term, x->g_release, NULL);
-#ifdef RCODE_C99_TOOLS
-        char *selected=selection_text(x);
-        ui_toolbox_selected(selected);
-        free(selected);
-#endif
+        if (ui_selection_wanted()) {
+            char *selected=selection_text(x);
+            ui_text_selected(selected);
+            free(selected);
+        }
         return;
     }
     GhosttySelectionGestureGeometry geo = gesture_geometry(x);
@@ -1209,13 +1209,12 @@ void term_view(cui_ctx *ui, int64_t root, int slot, float height) {
     kit_context_menu(ui, "term-menu") {
         bool any = has_selection(x);
         if (kit_menu_item(ui, TR(cmd_copy), .keys = UI_K_COPY, .disabled = !any)) copy_selection(x, ui);
-#ifdef __APPLE__
-        if (kit_menu_item(ui,TR(toolbox_translate),.disabled=!any)) {
+        int pick = ui_selection_menu(ui, any);
+        if (pick >= 0) {
             char *selected=selection_text(x);
-            if (selected) ui_cmd(CMD_TOOLBOX,0,0,"translate",selected,0,0);
+            ui_selection_use(pick, selected);
             free(selected);
         }
-#endif
         if (kit_menu_item(ui, TR(cmd_paste), .keys = UI_K_PASTE, .disabled = !x->started)) { clear_selection(x); paste(x, ui); }
         kit_menu_separator(ui);
         if (kit_menu_item(ui, TR(cmd_select_all), .keys = UI_K_SELECT_ALL)) select_all(x);

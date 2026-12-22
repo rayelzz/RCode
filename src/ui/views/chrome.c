@@ -21,11 +21,6 @@
 
 #define NSEG 3
 
-static struct {
-    bool drag_down;         /* the bar was pressed last frame */
-    double last_press;      /* for double clicks on the bar */
-} C;
-
 static void view_icon(cui_ctx *ui, int view, float cx, float cy, cui_color c) {
     float scale = BENCH_TOOL_ICON / 15.0f;
     switch (view) {
@@ -43,23 +38,6 @@ void ui_set_view(cui_ctx *ui, int view) {
     M.bench_files_closed = false;
     M.sidebar_shown = true;
     M.sidebar_view = view;
-}
-
-/* ---- the empty parts of the top bar move the window ---- */
-
-/* the window moves only from these (CUI's view tells AppKit it never moves it, so a press on a button
- * that slips does not drag); every bar in the title bar's band marks its empty parts with them */
-void ui_drag_area(cui_ctx *ui, const char *id, cui_size w) {
-    cui_canvas_result r = cui_canvas(ui, id, w, CUI_FILL, NULL, NULL, 0);
-    if (r.pressed && !C.drag_down) {
-        double now = cui_time(ui);
-        if (now - C.last_press < 0.35) { cui_app_titlebar_double_click(NULL); C.last_press = 0; C.drag_down = true; return; }
-        C.last_press = now;
-        cui_app_drag_window(NULL);
-        C.drag_down = false;   /* native drag consumes the press until mouse-up */
-        return;
-    }
-    C.drag_down = r.pressed;
 }
 
 #ifndef __APPLE__
@@ -235,18 +213,6 @@ static void paint_button(cui_ctx *ui, cui_rect r, void *user) {
     }
 }
 
-/* A hand-painted part's hover, known before it is submitted (its paint data is copied then):
- * the part under the pointer, hit tested by CUI against last frame's layout, so a row clipped
- * by its scroll area or under a header, menu or popup is not hovered. */
-bool ui_hovering(cui_ctx *ui, const char *id) {
-    cui_id hot = cui_hovered_id(ui);
-    return hot && hot == cui_make_id(ui, id);
-}
-
-cui_canvas_result ui_painted(cui_ctx *ui, const char *id, cui_size w, cui_size h, cui_paint_fn paint, const void *data, size_t size) {
-    return cui_canvas(ui, id, w, h, paint, data, size);
-}
-
 /* ---- a cut row, shown whole while hovered ----
  * As Winc's tree, change list and search results do (view/workspace/sidebar.rs
  * draw_overflow_band, panel/overflow.rs, Apache-2.0): a hand-painted row whose text does not fit
@@ -328,18 +294,6 @@ void ui_reveal_frame(cui_ctx *ui) {
     rp.band = (cui_rect){ RV.row.x + RV.inset, RV.row.y + 1, RV.w - 2 * RV.inset, RV.row.h - 2 };
     cui_paint_overlay(ui, paint_reveal, &rp, sizeof rp);
     RV.shown++;
-}
-
-/* A click that is the second on the same thing within 0.35 s: a double click. Call it on each click
- * with what was clicked (a path, an id); it remembers the last one. */
-bool ui_double_click(cui_ctx *ui, const char *what) {
-    static char last[512];
-    static double at;
-    double now = cui_time(ui);
-    bool twice = what && !strcmp(last, what) && now - at < 0.35;
-    yc_snprintf(last, sizeof last, "%s", twice || !what ? "" : what);   /* a third click starts over */
-    at = now;
-    return twice;
 }
 
 static bool icon_control(cui_ctx *ui, const char *id, int icon, float size, const char *tip, bool on, bool plain) {
@@ -536,16 +490,16 @@ static void limits_text(const char *agent, char *out, size_t cap) {
     /* U14: made again only when the limits, the agent or the language changed; not parsed each frame */
     static char made_key[96], made[96];
     static uint64_t made_ver;
-    static int made_locale = -1;
+    static unsigned made_words;
     static bool made_ready;
     bool ready = r && r->state == RS_READY && r->blob;
-    if (ready == made_ready && (!ready || r->ver == made_ver) && made_locale == yc_tr_locale() && !strcmp(made_key, key)) {
+    if (ready == made_ready && (!ready || r->ver == made_ver) && made_words == yc_tr_revision() && !strcmp(made_key, key)) {
         yc_snprintf(out, cap, "%s", made);
         return;
     }
     made_ready = ready;
     made_ver = ready ? r->ver : 0;
-    made_locale = yc_tr_locale();
+    made_words = yc_tr_revision();
     yc_snprintf(made_key, sizeof made_key, "%s", key);
     out[0] = 0;
     limits_detail[0] = 0;
@@ -601,6 +555,7 @@ typedef struct {
     char crumbs[STATUS_CRUMBS][128];
     int ncrumbs;
     bool lock, locked;
+    bool tools;                   /* the tools menu: the toolbox's and the plugins' commands */
     bool terminal, terminal_on;   /* the terminal's switch (a thread to open it in), and whether it shows */
     int running_item;             /* the item that counts running agents, -1 none: a click lists them */
     int branch_item;              /* the branch, -1 none: drawn with its icon and a chevron, a click opens the branch card */
@@ -654,14 +609,15 @@ static void paint_status(cui_ctx *ui, cui_rect bar, void *user) {
     if (s->hover == SB_USAGE) cui_draw_rect(ui,pill,CUI_CORNERS(UI_RADIUS_ROW),ui_c(p->hover));
     cui_draw_icon(ui,CUI_ICON_CHART_BAR,pill,15,ui_c(s->hover==SB_USAGE ? p->text : p->text_muted));
     sb_hits[SB_USAGE]=pill;
-#if defined(__APPLE__) || defined(_WIN32)
-    right -= STATUS_SLOT + STATUS_GAP;
-    slot = right - STATUS_SLOT;
-    pill.x = slot - CRUMB_PAD;
-    if (s->hover == SB_TOOLS) cui_draw_rect(ui, pill, CUI_CORNERS(UI_RADIUS_ROW), ui_c(p->hover));
-    cui_draw_icon(ui, CUI_ICON_BRIEFCASE, pill, 15, ui_c(s->hover == SB_TOOLS ? p->text : p->text_muted));
-    sb_hits[SB_TOOLS] = pill;
-#endif
+    sb_hits[SB_TOOLS] = (cui_rect){ 0, 0, 0, 0 };
+    if (s->tools) {   /* while a plugin has something in it */
+        right -= STATUS_SLOT + STATUS_GAP;
+        slot = right - STATUS_SLOT;
+        pill.x = slot - CRUMB_PAD;
+        if (s->hover == SB_TOOLS) cui_draw_rect(ui, pill, CUI_CORNERS(UI_RADIUS_ROW), ui_c(p->hover));
+        cui_draw_icon(ui, CUI_ICON_BRIEFCASE, pill, 15, ui_c(s->hover == SB_TOOLS ? p->text : p->text_muted));
+        sb_hits[SB_TOOLS] = pill;
+    }
     right -= STATUS_SLOT + STATUS_GAP;
     sb_hits[SB_TERMINAL] = (cui_rect){ 0, 0, 0, 0 };
     if (s->terminal) {   /* the terminal's switch, by the gear */
@@ -768,6 +724,8 @@ static void status_bar(cui_ctx *ui) {
         s.running_item = s.nitems;
         TRF(s.items[s.nitems++], sizeof s.items[0], status_running, TN("n", busy));
     }
+    const char *tools = ui_tools_name();
+    s.tools = tools != NULL;
     if (ui_term_root()) { s.terminal = true; s.terminal_on = ui_term_shown(); }   /* the terminal panel's switch */
     if (tab && tab->kind == TAB_FILE && tab->path) {
         if (branch) { s.branch_item = s.nitems; yc_snprintf(s.items[s.nitems++], sizeof s.items[0], "%s", branch); }
@@ -791,7 +749,8 @@ static void status_bar(cui_ctx *ui) {
             s.locked = d.read_only;
         }
     } else if (t) {
-        yc_snprintf(s.crumbs[s.ncrumbs++], sizeof s.crumbs[0], "%s", tab && tab->kind == TAB_DIFF ? TR(common_changes) : tab && tab->kind == TAB_FORGE ? TR(forge_title) : t->title ? t->title : TR(common_thread));
+        if (tab && tab->kind == TAB_PANEL) ui_panel_title(tab->path, s.crumbs[s.ncrumbs++], sizeof s.crumbs[0]);
+        else yc_snprintf(s.crumbs[s.ncrumbs++], sizeof s.crumbs[0], "%s", tab && tab->kind == TAB_DIFF ? TR(common_changes) : tab && tab->kind == TAB_FORGE ? TR(forge_title) : t->title ? t->title : TR(common_thread));
         if (t->branch) { s.branch_item = s.nitems; yc_snprintf(s.items[s.nitems++], sizeof s.items[0], "%s", t->branch); }
         /* a thread: its agent, model, how much of the context is used, and how long this turn has run */
         if (t->agent) {
@@ -847,11 +806,9 @@ static void status_bar(cui_ctx *ui) {
         if (r.clicked) { ui_usage_page_part(0); ui_settings_open(SET_PAGE_USAGE); }
     }
     if (s.hover == SB_GEAR) kit_tooltip_rect(ui, TR(settings_title), UI_K_SETTINGS, sb_hits[SB_GEAR]);
-#if defined(__APPLE__) || defined(_WIN32)
-    if (s.hover == SB_TOOLS) kit_tooltip_rect(ui, TR(toolbox_name), UI_K_NONE, sb_hits[SB_TOOLS]);
+    if (s.hover == SB_TOOLS) kit_tooltip_rect(ui, tools, UI_K_NONE, sb_hits[SB_TOOLS]);
     if (r.clicked && s.hover == SB_TOOLS) cui_popover_toggle(ui,"status-tools");
-    kit_menu(ui,"status-tools",.anchor=sb_hits[SB_TOOLS],.placement=CUI_PLACE_TOP_END) { ui_toolbox_menu(ui,NULL); }
-#endif
+    kit_menu(ui,"status-tools",.anchor=sb_hits[SB_TOOLS],.placement=CUI_PLACE_TOP_END) { ui_tools_menu(ui,NULL); }
     if (r.clicked && s.hover == SB_GEAR) ui_settings_open(-1);
     if (r.clicked && s.hover == SB_LOCK) ui_editor_toggle_lock();
     if (s.hover == SB_TERMINAL) kit_tooltip_rect(ui, TR(cmd_terminal), UI_K_TERMINAL, sb_hits[SB_TERMINAL]);

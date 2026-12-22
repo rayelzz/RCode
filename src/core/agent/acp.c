@@ -216,6 +216,7 @@ static void on_stderr(uv_stream_t *s, ssize_t nread, const uv_buf_t *buf) {
     if (nread > 0) {
         size_t n = (size_t)nread;
         if (r->h.on_raw) r->h.on_raw(r, buf->base, n, r->u);
+        if (r->h.on_log) r->h.on_log(r, buf->base, n, r->u);
         if (n >= YC_STDERR_TAIL) { memcpy(r->err_tail, buf->base + n - (YC_STDERR_TAIL - 1), YC_STDERR_TAIL - 1); r->err_len = YC_STDERR_TAIL - 1; }
         else {
             if (r->err_len + n >= YC_STDERR_TAIL) {
@@ -399,4 +400,13 @@ void yc_rpc_kill(yc_rpc *r) {
     if (!r->in_closed) { r->in_closed = true; uv_close((uv_handle_t *)&r->in, on_close); }   /* EOF on the agent's stdin */
     kill_group(r, SIGTERM);
     uv_timer_start(&r->kill_timer, on_kill_timer, 3000, 0);
+}
+
+static void on_end_timer(uv_timer_t *t) { yc_rpc_kill(t->data); }
+
+void yc_rpc_end(yc_rpc *r, int grace_ms) {
+    if (r->exited || r->killing || r->in_closed) return;
+    r->in_closed = true;
+    uv_close((uv_handle_t *)&r->in, on_close);
+    uv_timer_start(&r->kill_timer, on_end_timer, (uint64_t)grace_ms, 0);
 }

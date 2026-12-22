@@ -27,6 +27,7 @@
 #include "os/notify.h"
 #include "os/tray.h"
 #include "ui/lang/tr.h"
+#include "ui/tray/plugin_menu.h"
 #include "ui/tray/tray.h"
 #if defined(__APPLE__) || defined(_WIN32)
 #include "ui/tray/tool_menu.h"
@@ -43,11 +44,13 @@ extern const unsigned char yc_tray_template[], yc_tray_color[];   /* packaging/i
 #define TRAY_THREADS 4096   /* the threads it keeps (id, title, waiting, running); past it newer ones are not known */
 #define TRAY_BOTS 64
 #define GROUP_ROWS 8        /* a group's rows in the menu; past it "N more…" */
-#define MENU_MAX 64
+#define MENU_MAX 160
+#define PLUGIN_ROWS 24      /* a plugin's commands in its menu; past it left to the window */
+#define PLUGIN_MENUS 8
 #define TITLE_CHARS 40      /* a title longer: its middle left out */
 #define DEAD_WAIT 2.0       /* seconds a window killed by "Restart the window" has to end before another starts */
 
-enum { ID_OPEN = 1, ID_MORE, ID_PAUSE, ID_LOGIN, ID_SETTINGS, ID_QUIT, ID_REOPEN, ID_RESTART, ID_THREAD = 100 };
+enum { ID_OPEN = 1, ID_MORE, ID_PAUSE, ID_LOGIN, ID_SETTINGS, ID_QUIT, ID_REOPEN, ID_RESTART, ID_THREAD = 100, ID_PLUGIN = 200 };   /* ID_PLUGIN + the command's place in plugin_menu.h's list */
 
 static struct { int64_t id; char title[160]; int waiting, status; bool archived, sub; } th[TRAY_THREADS];
 static int nth;
@@ -99,29 +102,8 @@ static int bot_at(int64_t id, bool add) {
     return nbots++;
 }
 
-#ifdef RCODE_C99_TOOLS
-#include "os/tools.h"
-#include "os/tool_markup.h"
-static void tool_action(const char *action,const char *text,const char *source) {
-    if (quitting || core_gone) return;
-    yc_msg *m=yc_msg_new(CMD_TOOLBOX);
-    m->s1=yc_strdup(action); m->s2=yc_strdup(text); m->s3=yc_strdup(source);
-    if (!strcmp(action,"selected")) yc_tools_anchor(&m->i1,&m->i2,&m->i3);
-    lk->send(m);
-}
-
-static void clip_image(const void *data,size_t size,const char *source) {
-    if (quitting || core_gone) return;
-    yc_msg *m=yc_msg_new(CMD_TOOLBOX);
-    m->s1=yc_strdup("clipImage"); m->s2=yc_strdup("image"); m->s3=yc_strdup(source);
-    m->blob=yc_strndup(data,size); m->nblob=size;
-    lk->send(m);
-}
-
-static bool pref(yyjson_val *root,const char *key,bool fallback) {
-    yyjson_val *v=yyjson_obj_get(root,key);
-    return yyjson_is_bool(v) ? yyjson_get_bool(v) : fallback;
-}
+#ifdef _WIN32
+static bool tools_on = true;    /* the toolbox built in */
 #endif
 
 static void settings(const char *json) {
@@ -137,18 +119,15 @@ static void settings(const char *json) {
     yyjson_val *shown = yyjson_obj_get(root, "app.trayIcon");   /* (absent: its default, on) */
     bool show = !yyjson_is_bool(shown) || yyjson_get_bool(shown);
     if (show != icon_shown) { icon_shown = show; if (!test_file) yc_tray_show(show); }
-#ifdef RCODE_C99_TOOLS
-    if (json && !test_file && !getenv("RCODE_NO_TOOLS")) {
-        if (!pref(root,"toolbox.enabled",true)) yc_tools_unwatch();
-        else yc_tools_watch(pref(root,"toolbox.selection",true),pref(root,"toolbox.clipboard",true),pref(root,"toolbox.plain",false),clip_image,
-            yyjson_get_str(yyjson_obj_get(root,"toolbox.exclude")),yyjson_get_str(yyjson_obj_get(root,"toolbox.bindings")),tool_action);
-    }
+#ifdef _WIN32
+    yyjson_val *tools = yyjson_obj_get(root, "plugins.toolbox");   /* default: on */
+    tools_on = !yyjson_is_bool(tools) || yyjson_get_bool(tools);
 #endif
     yyjson_doc_free(d);
 }
 
 static void open_window(const char *arg);
-#if defined(__APPLE__) || defined(_WIN32)
+#ifdef _WIN32
 enum { TOOL_BASE = 20 };
 #endif
 static void window_lost(int work);
@@ -176,17 +155,9 @@ static void apply(const yc_msg *m) {
         bots[i].bits = m->i3;
         break;
     case EV_BOT_GONE: if ((i = bot_at((int64_t)m->ver, false)) >= 0) bots[i] = bots[--nbots]; break;
-    case EV_TOOLBOX:
-        if (m->s1 && !strcmp(m->s1,"wake")) open_window(m->s2 && !strcmp(m->s2,"permissions") ? "--open-permissions" : NULL);
-#ifdef RCODE_C99_TOOLS
-        else if (m->s1 && !strcmp(m->s1,"desktop") && m->s2 && !test_file)
-        {
-            if (!strcmp(m->s2,"pinImage")) yc_tools_pin(m->s3);
-            else yc_tools_desktop(m->s2,m->s3,m->s4,tool_action);
-        }
-#endif
-        break;
     case EV_SETTINGS: settings(m->s1); break;
+    case EV_PLUGIN_COMMANDS: plugin_menu_take(m->s1, 0); break;
+    case EV_PLUGIN_ASK: if (m->s1 && !strcmp(m->s1, "wake")) open_window(NULL); return;
     case EV_HELLO: hello = true; break;
     case EV_CLIENTS: {
         bool was_lost = win.lost;
@@ -304,12 +275,33 @@ static void build(void) {
         ROW(.label = TR(tray_pause_all), .id = ID_PAUSE, .checked = paused_all);
     }
     ROW(.separator = true);
-#if defined(__APPLE__) || defined(_WIN32)
-    ROW(.label = TR(toolbox_name), .submenu = true);
-    for (int i=0;i<TOOL_MENU_COUNT && n < MENU_MAX-6;i++)
-        ROW(.label=yc_tr(tool_menu[i].label),.id=TOOL_BASE+i,.child=true);
-    ROW(.separator = true);
+#ifdef _WIN32
+    if (tools_on) {
+        const tool_command *c;
+        ROW(.label = TR(toolbox_name), .submenu = true);
+        for (int i=0;(c=tool_command_at(TOOL_IN_MENU,i)) && n < MENU_MAX-6;i++)
+            ROW(.label=yc_tr(c->menu_title),.id=TOOL_BASE+i,.child=true);
+        ROW(.separator = true);
+    }
 #endif
+    const plugin_item *cmds;
+    int nc = plugin_commands(&cmds), menus = 0;
+    for (int i = 0; i < nc && menus < PLUGIN_MENUS; i++) {   /* a menu a plugin, its commands in it (they come one plugin after the other) */
+        if (!(cmds[i].where & PLUGIN_IN_MENU)) continue;
+        const char *of = cmds[i].plugin;
+        menus++;
+        yc_snprintf(text[n].label, sizeof text[n].label, "%s", plugin_text(cmds[i].name));
+        ROW(.label = text[n].label, .submenu = true);
+        int k = 0;
+        for (; i < nc && !strcmp(cmds[i].plugin, of); i++) {
+            if (!(cmds[i].where & PLUGIN_IN_MENU) || k++ >= PLUGIN_ROWS || n >= MENU_MAX - 6) continue;
+            yc_snprintf(text[n].label, sizeof text[n].label, "%s", plugin_text(cmds[i].title));
+            yc_snprintf(text[n].detail, sizeof text[n].detail, "%s", cmds[i].shortcut);
+            ROW(.label = text[n].label, .detail = text[n].detail[0] ? text[n].detail : NULL, .id = ID_PLUGIN + i, .child = true);
+        }
+        i--;
+    }
+    if (menus) ROW(.separator = true);
     ROW(.label = TR(tray_login), .id = ID_LOGIN, .checked = yc_autostart_get(NULL));
     ROW(.label = TR(tray_settings), .id = ID_SETTINGS);
     ROW(.separator = true);
@@ -390,20 +382,25 @@ static bool confirm(const char *title, const char *text) {
 
 static void clicked(int id) {
 #ifdef _WIN32
-    if (id>=TOOL_BASE && id<TOOL_BASE+TOOL_MENU_COUNT) {
-        char *arg=yc_printf("--open-tool=%s",tool_menu[id-TOOL_BASE].action);
+    const tool_command *tool=id>=TOOL_BASE && id<TOOL_BASE+TOOL_COMMANDS ? tool_command_at(TOOL_IN_MENU,id-TOOL_BASE) : NULL;
+    if (tool) {
+        char *arg=yc_printf("--open-tool=%s",tool->id);
         open_window(arg);
         free(arg);
         return;
     }
-#elif defined(__APPLE__)
-    if (id>=TOOL_BASE && id<TOOL_BASE+TOOL_MENU_COUNT) {
-        yc_msg *m=yc_msg_new(CMD_TOOLBOX);
-        m->s1=yc_strdup(tool_menu[id-TOOL_BASE].action);
-        lk->send(m);
+#endif
+    const plugin_item *cmds;
+    if (id >= ID_PLUGIN) {
+        if (id - ID_PLUGIN < plugin_commands(&cmds)) {
+            yc_msg *m = yc_msg_new(CMD_PLUGIN);
+            m->i1 = YC_PLUGIN_RUN;
+            m->s1 = yc_strdup(cmds[id - ID_PLUGIN].plugin);
+            m->s2 = yc_strdup(cmds[id - ID_PLUGIN].id);
+            lk->send(m);
+        }
         return;
     }
-#endif
     if (id == ID_OPEN || id == ID_MORE) open_window(NULL);
     else if (id >= ID_THREAD && id < ID_THREAD + THREAD_SLOTS && menu_threads[id - ID_THREAD]) {
         char *arg = yc_printf("--open-thread=%lld", (long long)menu_threads[id - ID_THREAD]);
@@ -505,9 +502,7 @@ int ui_tray_resident(void) {
     }
     if (!lk->start(test_file ? NULL : yc_tray_wake)) return yc_core_resident_status();   /* another core has the data folder: 3 */
     if (!test_file) yc_tray_on_reopen(reopened);
-#ifndef RCODE_C99_TOOLS
     if (!test_file) yc_autostart_follow(window_exe);   /* the app moved since it was set: set again for here */
-#endif
     yc_msg *h = yc_msg_new(CMD_HELLO);
     h->i1 = YC_PROTO_VERSION;
     h->i2 = (int)yc_self_pid();
@@ -518,9 +513,6 @@ int ui_tray_resident(void) {
         uv_thread_t t;
         uv_thread_create(&t, ticker, NULL);
         yc_tray_run(woken);
-#ifdef RCODE_C99_TOOLS
-        yc_tools_unwatch();
-#endif
     }
     lk->stop();   /* the core asked to quit (when it has not), its thread waited for */
     return 0;
