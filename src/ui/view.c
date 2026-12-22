@@ -219,7 +219,7 @@ static void pane_leaf(cui_ctx *ui, int leaf) {
     else if (tab && tab->kind == TAB_FILE) ui_editor_view_idle(ui, tab);
     else if (tab)
         cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
-            kit_text(ui, TR(common_changes), .tone = KIT_TONE_DIM);
+            kit_text(ui, tab->kind == TAB_FORGE ? TR(forge_title) : TR(common_changes), .tone = KIT_TONE_DIM);
         }
     ui_editor_use(ui_pane_focused());
 }
@@ -242,6 +242,7 @@ static void main_content(cui_ctx *ui) {
         }
     } else if (tab && tab->kind==TAB_FILE) ui_file_view(ui);
     else if (tab && tab->kind == TAB_DIFF) ui_diff_tab(ui);
+    else if (tab && tab->kind == TAB_FORGE) ui_forge_tab(ui);
 }
 
 /* The link to a core process down or stuck (research/ycode-core拆分设计.html 11, 14): a strip at the top of the window,

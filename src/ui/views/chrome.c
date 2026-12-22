@@ -791,7 +791,7 @@ static void status_bar(cui_ctx *ui) {
             s.locked = d.read_only;
         }
     } else if (t) {
-        yc_snprintf(s.crumbs[s.ncrumbs++], sizeof s.crumbs[0], "%s", tab && tab->kind == TAB_DIFF ? TR(common_changes) : t->title ? t->title : TR(common_thread));
+        yc_snprintf(s.crumbs[s.ncrumbs++], sizeof s.crumbs[0], "%s", tab && tab->kind == TAB_DIFF ? TR(common_changes) : tab && tab->kind == TAB_FORGE ? TR(forge_title) : t->title ? t->title : TR(common_thread));
         if (t->branch) { s.branch_item = s.nitems; yc_snprintf(s.items[s.nitems++], sizeof s.items[0], "%s", t->branch); }
         /* a thread: its agent, model, how much of the context is used, and how long this turn has run */
         if (t->agent) {

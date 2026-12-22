@@ -72,6 +72,7 @@ int main(void) {
     test_path_under();
     test_cmdshim();
     test_wtname();
+    test_forge();
     test_lint();
     test_suggest();
     test_editing();

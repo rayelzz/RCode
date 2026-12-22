@@ -77,6 +77,7 @@ YC_RES_COMPUTE(yc_res_bgout);        /* core/state.c (F5) */
 YC_RES_COMPUTE(yc_res_log);          /* core/git/history.c (F7) */
 YC_RES_COMPUTE(yc_res_blame);        /* core/git/history.c: the editor's current line blame */
 YC_RES_COMPUTE(yc_res_commit);
+YC_RES_COMPUTE(yc_res_forge);        /* core/git/forge.c: pull requests and issues, by gh */
 YC_RES_COMPUTE(yc_res_stashes);
 YC_RES_COMPUTE(yc_res_wtcan);        /* (worktree step 3: can one be made here) */      /* (F7's stash) */
 YC_RES_COMPUTE(yc_res_conflicts);

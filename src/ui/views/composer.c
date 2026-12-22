@@ -136,7 +136,7 @@ static void drop_untold(ui_thread *t) {
         if (t->attach_tok[i] && !strstr(ui_draft(t), t->attach_tok[i])) detach(t, i);
 }
 
-static char *attachments_json(ui_thread *t) {
+char *ui_composer_files_json(const ui_thread *t) {
     if (!t->nattach) return NULL;
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *arr = yyjson_mut_arr(d);
@@ -214,7 +214,7 @@ char *ui_composer_outgoing(ui_thread *t) { return outgoing(t, ui_draft(t)); }
 
 void ui_fork_payload(ui_thread *t, yc_msg *m, const char *question) {
     t->fork_draft = ui_composer_outgoing(t);
-    m->s2 = attachments_json(t);
+    m->s2 = ui_composer_files_json(t);
     if (*question) {
         m->s1 = outgoing(t, question);
         m->s3 = ui_named_in(question);
@@ -223,7 +223,7 @@ void ui_fork_payload(ui_thread *t, yc_msg *m, const char *question) {
 
 /* 只清理已确认的那一版。等待期间新输入的文字、引用和附件都保留。 */
 void ui_fork_consume(ui_thread *t, ui_thread *x) {
-    char *now = ui_composer_outgoing(t), *files = attachments_json(t);
+    char *now = ui_composer_outgoing(t), *files = ui_composer_files_json(t);
     yc_msg *m = t->fork_pending;
     bool same = !strcmp(now, t->fork_draft) && !strcmp(files ? files : "", m->s2 ? m->s2 : "");
     free(now); free(files);
@@ -1368,7 +1368,7 @@ static bool link_down(void) {
 /* while a turn runs: queued for after it, or steered into it (PREF_FOLLOWUP; Cmd+Enter the other way) */
 static void follow_up(ui_thread *t, bool other) {
     if (consume_prefix(t) || link_down()) return;
-    char *files = attachments_json(t);
+    char *files = ui_composer_files_json(t);
     bool want_steer = (ui_pref(PREF_FOLLOWUP) == 1) != other;
     prompt_cmd(t, ui_draft(t), files, want_steer);
     free(files);
@@ -1389,7 +1389,7 @@ static void send(ui_thread *t) {
     if (link_down()) return;
     const ui_agent *agent = model_agent(t->agent_next ? t->agent_next : t->agent);
     if (agent && agent->disabled) { ui_model_picker_open(false); return; }
-    char *files = attachments_json(t);
+    char *files = ui_composer_files_json(t);
     if (t->is_draft) {   /* its first message: the thread is made with it, and the draft goes */
         ui_send_draft(t, files);
         free(files);

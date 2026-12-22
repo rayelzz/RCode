@@ -25,7 +25,7 @@ static void start(cui_ctx *ui, int mode, yc_wall_action action, const char *path
     if (w->job) return;
     w->tried = true;
     w->enable = action == YC_WALL_CHOOSE && ui_wallpaper_transparency() == 100;
-    w->job = yc_wall_start(mode, action, path);
+    w->job = yc_wall_start(mode, action, path, cui_image_supports(ui, CUI_TEXTURE_ASTC_4X4));
     if (!w->job) failed = mode;
     cui_request_wakeup(ui, .016f);
 }
@@ -39,8 +39,8 @@ static void upload(cui_ctx *ui, int mode) {
         return;
     }
     w->job = NULL;
-    cui_texture tex = image.pixels ? cui_image_create(ui, image.w, image.h, image.pixels) : 0;
-    free(image.pixels);
+    cui_texture tex = image.pixels ? cui_image_create_ex(ui, image.w, image.h, image.astc ? CUI_TEXTURE_ASTC_4X4 : CUI_TEXTURE_RGBA8, image.pixels) : 0;
+    yc_wall_image_free(&image);
     if (!tex) { failed = mode; return; }
     if (failed == mode) failed = -1;
     if (w->texture) cui_image_destroy(ui, w->texture);
@@ -94,7 +94,7 @@ void ui_wallpaper_release(cui_ctx *ui) {
         if (walls[i].job) {
             yc_wall_image image;
             yc_wall_finish(walls[i].job, true, &image);
-            free(image.pixels);
+            yc_wall_image_free(&image);
         }
         if (walls[i].texture) cui_image_destroy(ui, walls[i].texture);
         walls[i] = (wallpaper){0};

@@ -12,7 +12,7 @@ SIZES=${YCODE_SHOT_SIZES:-"1400x900 1100x600 900x700"}
 WANT=11   # LAYOUTSHOTS' pictures
 
 capture() {
-    local out=$1 bin=${2:-$ROOT/build/ycode} work size log
+    local out=$1 bin=${2:-$ROOT/build-dev/debug/ycode} work size log
     work=$(mktemp -d "${TMPDIR:-/tmp}/ycode-shots.XXXXXX")
     for size in $SIZES; do
         rm -rf "$work/proj" "$work/data" && mkdir -p "$work/proj/src" "$work/data" "$out/$size"

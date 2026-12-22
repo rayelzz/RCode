@@ -296,6 +296,22 @@ static void paint_gallery(cui_ctx *ui, cui_rect r, void *user) {
     cui_draw_rect_border(ui, panel, CUI_CORNERS(12), g->bg, g->border, 1);
     for (int i = 0; i < GALLERY; i++) kit_tile_paint(ui, &g->t[i], (cui_rect){ panel.x + 28 + i * 64, panel.y + 28, 40, 40 });
 }
+#define THREADDRAFT_HEAD "kept draft 中文 ✓ "
+/* YCODE_SELFTEST_THREADDRAFT=2: the thread's composer as the restart left it (session.c "thread_drafts"), then cleared */
+static void threaddraft_check(ui_thread *t) {
+    char path[1024];
+    yc_snprintf(path, sizeof path, "%s/README.md", getenv("YCODE_SELFTEST"));
+    const char *d = ui_draft_text(t);
+    size_t n = strlen(d);
+    bool text = !strncmp(d, THREADDRAFT_HEAD, sizeof THREADDRAFT_HEAD - 1) && n > 16000 && yc_utf8_cut(d, n, n) == n;
+    bool quote = t->nquotes == 1 && !strcmp(t->quotes[0].text, "a quoted line") && t->quotes[0].seq == 1;
+    bool file = t->nattach == 1 && yc_path_same(t->attach[0], path);
+    fprintf(stderr, "selftest: threaddraft kept=%d text=%d quote=%d file=%d (%zu bytes)\n", text && quote && file, text, quote, file, n);
+    ui_draft(t)[0] = 0;
+    ui_composer_sent(t);   /* (its files and quotes go) */
+    ui_session_flush();
+}
+
 static void gallery_frame(cui_ctx *ui) {
     #define G_(st) TILE_BIT(st)
     static const unsigned parts[GALLERY] = { 0, G_(TILE_REVIEW), G_(TILE_RUNNING), G_(TILE_REVIEW), G_(TILE_WAITING), G_(TILE_ERROR), 0,
@@ -497,7 +513,12 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
         break;
     case 1:
         if (getenv("YCODE_SELFTEST_REUSE") && (M.nthreads || yc_now() - S.step_t < 3)) {   /* continue the newest existing thread */
-            if (M.nthreads && yc_now() - S.step_t > 1) { ui_select_thread(M.threads[0]->id); next(2); }
+            if (M.nthreads && yc_now() - S.step_t > 1) {
+                const char *td = getenv("YCODE_SELFTEST_THREADDRAFT");
+                if (td && !strcmp(td, "2")) threaddraft_check(M.threads[0]);
+                ui_select_thread(M.threads[0]->id);
+                next(2);
+            }
             break;   /* none after 3 s (a fresh data folder, the benchmarks'): a new one, below */
         }
         {   /* the agent asked for must be in the catalog: the core would quietly start the default one, a real model */
@@ -9086,7 +9107,7 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
                     m->project = n ? n->project : 0;
                     m->s1 = yc_strdup("mock-codex");
                     m->s2 = yc_strdup("hello");
-                    m->s4 = yc_strdup("{\"mode\":\"untrusted\"}");
+                    m->s4 = yc_strdup("{\"mode\":\"read-only\"}");
                     yc_core_send(m);
                     at = yc_now(); phase = 2; break;
                 }
@@ -9137,7 +9158,7 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
                 lost = lines >= 2 && fresh_good >= 1 && good == lines;
                 yc_snprintf(path, sizeof path, "%s/mock-codex-starts", data);
                 log = yc_read_file(path, 1 << 16, &n);
-                codex = log && strstr(log, "approval=untrusted resume") && !strstr(log, "approval=on-request");
+                codex = log && strstr(log, "sandbox=read-only resume") && !strstr(log, "sandbox=workspace-write");
                 free(log);
                 if (!claude || !lost || !codex) fprintf(stderr, "selftest: keepopts starts: claude lines=%d good=%d resumed=%d fresh=%d codex=%d\n", lines, good, resumed_good, fresh_good, codex);
                 yc_snprintf(path, sizeof path, "%s/mock-acp-slowcfg", data);   /* ACP: two options asked, answered late */
@@ -9411,6 +9432,31 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
                 ui_session_flush();
             }
             clear_env("YCODE_SELFTEST_FOLDS");
+            S.step_t = yc_now() - 0.5;
+            break;
+        }
+        if (getenv("YCODE_SELFTEST_THREADDRAFT") && t && t->id > 0 && yc_now() - S.step_t > 1.5) {
+            /* a thread's composer kept across a restart (session.c "thread_drafts"). =1: text (16 KB, CJK at the cut), a quote
+             * and a file written in, saved, the time state_json takes with it; =2 (the next run): all back, then cleared */
+            const char *head = THREADDRAFT_HEAD;
+            char path[1024];
+            yc_snprintf(path, sizeof path, "%s/README.md", getenv("YCODE_SELFTEST"));
+            if (!strcmp(getenv("YCODE_SELFTEST_THREADDRAFT"), "1")) {
+                char *d = ui_draft(t);
+                size_t n = (size_t)yc_snprintf(d, UI_DRAFT_CAP, "%s", head);
+                while (n + 3 < UI_DRAFT_CAP - 1) { memcpy(d + n, "字", 3); n += 3; }
+                d[n] = 0;
+                ui_composer_add_quote(t, "a quoted line", 1, 1);
+                char *fj = yc_printf("[\"%s\"]", path);
+                ui_composer_attach_json(t, fj);
+                free(fj);
+                double t0 = yc_now();
+                for (int k = 0; k < 10; k++) { ui_draft(t)[n - 3 * (k % 2)] = 0; ui_session_flush(); }
+                ui_draft(t)[n] = 0;
+                ui_session_flush();
+                fprintf(stderr, "selftest: threaddraft set thread=%lld bytes=%zu flush_ms=%.3f\n", (long long)t->id, n, (yc_now() - t0) * 100);
+            }   /* =2: looked at as the run starts (threaddraft_check), before its first prompt takes the composer */
+            clear_env("YCODE_SELFTEST_THREADDRAFT");
             S.step_t = yc_now() - 0.5;
             break;
         }
@@ -10789,6 +10835,146 @@ void selftest_frame(cui_ctx *ui, cui_app *app) {
             fprintf(stderr, "selftest: question form=%d went_on=%d fits=%d held=%d skipped=%d hidden=%d\n", form, went_on, fits, back_ok, skipped, hidden);
             fprintf(stderr, "selftest: question reply=%s\n", reply);
             clear_env("YCODE_SELFTEST_QUESTION");
+            S.step_t = yc_now() - 1.0;
+            break;
+        }
+        if (getenv("YCODE_SELFTEST_FORGE") && yc_now() - S.step_t > 1.5) {
+            /* the pull requests and issues of the folder's repository (views/forge.c, core/git/forge.c), gh's stand-in
+             * answering (tests/fake_gh.py in YCODE_TEST_BIN). =1: the list (more than it holds), a search, the issues; a page of
+             * 40 comments, only those in view built, its checks and its patch; a comment sent and shown, one refused kept in
+             * its box; a merge of another commit refused, then of the one shown. =2, a start after it: the page back in its tab,
+             * the comment refused still in its box. =login: gh not signed in. Shots forge-list, -page, -checks, -diff, -merge
+             * (or -login) */
+            static int phase, rows, found, issues, notes, built, checks, lines, said, kept, moved, merged, after;
+            static double at;
+            static int64_t root;
+            int r, n, b, c, l;
+            bool can;
+            ui_forge_test(&r, &n, &b, &c, &l, &can);
+            const char *toast = M.toast_text ? M.toast_text : "";
+#define FORGE_SHOT(name, to) do { if (yc_now() - at < 1.0) { cui_request_redraw(ui); break; } shot(name); at = yc_now(); S.step_t = at - 1.2; phase = to; } while (0)
+            if (phase == 0) {
+                root = ui_session_root();
+                if (!strcmp(getenv("YCODE_SELFTEST_FORGE"), "2")) {
+                    bool back = false;
+                    for (int i = 0; i < M.ntabs; i++) back |= M.tabs[i].kind == TAB_FORGE && M.tabs[i].path && !strcmp(M.tabs[i].path, "pr#58");
+                    fprintf(stderr, "selftest: forge back=%d draft=%d\n", back, !strcmp(ui_forge_test_draft(root, "issue#101"), "refuse this"));
+                    clear_env("YCODE_SELFTEST_FORGE");
+                    S.step_t = yc_now() - 1.0;
+                    break;
+                }
+                if (getenv("YCODE_WINDOW")) M.sidebar_shown = false;   /* (a small window: the page, not the side bar over it) */
+                ui_tab_open_forge(root);
+                ui_forge_test_go(root, NULL);   /* (a tab an earlier run left on a page) */
+                at = yc_now(); phase = strcmp(getenv("YCODE_SELFTEST_FORGE"), "login") ? 1 : 90; break;
+            }
+            if (phase == 1) { if (STILL_WAITING(r == 0, at, 15)) break; rows = r; at = yc_now(); phase = 2; break; }
+            if (phase == 2) { FORGE_SHOT("forge-list", 20); break; }
+            if (phase == 20) { ui_forge_test_list(root, 0, 0, "request 6:"); at = yc_now(); phase = 3; break; }
+            if (phase == 3) { if (STILL_WAITING(r != 0 && r != 1, at, 15)) break; if (!r && yc_now() - at < 10) break; found = r; ui_forge_test_list(root, 1, 0, ""); at = yc_now(); phase = 4; break; }
+            if (phase == 4) { if (STILL_WAITING(r != 3, at, 15)) break; issues = r; ui_forge_test_go(root, "pr#60"); at = yc_now(); phase = 5; break; }
+            if (phase == 5) { if (STILL_WAITING(n == 0, at, 15)) break; at = yc_now(); phase = 6; break; }
+            if (phase == 6) { notes = n; built = b; FORGE_SHOT("forge-page", 21); break; }
+            if (phase == 21) { ui_forge_test_part(root, 1); at = yc_now(); phase = 7; break; }
+            if (phase == 7) { checks = c; FORGE_SHOT("forge-checks", 22); break; }
+            if (phase == 22) { ui_forge_test_part(root, 2); at = yc_now(); phase = 8; break; }
+            if (phase == 8) { if (STILL_WAITING(l == 0, at, 15)) break; at = yc_now(); phase = 9; break; }
+            if (phase == 9) { lines = l; FORGE_SHOT("forge-diff", 23); break; }
+            if (phase == 23) { ui_forge_test_go(root, "pr#58"); ui_forge_test_comment(root, "pr#58", "looks **good**", true); at = yc_now(); phase = 10; break; }
+            if (phase == 10) {   /* sent: its box empty, the comment on the page */
+                if (STILL_WAITING(n != 3 || ui_forge_test_draft(root, "pr#58")[0], at, 20)) break;
+                said = n == 3;
+                ui_forge_test_comment(root, "issue#101", "refuse this", true);
+                at = yc_now(); phase = 11; break;
+            }
+            if (phase == 11) {
+                if (STILL_WAITING(!strstr(toast, "locked"), at, 20)) break;
+                kept = strstr(toast, "locked") && !strcmp(ui_forge_test_draft(root, "issue#101"), "refuse this");
+                ui_forge_test_merge(root, false, "00000000000000000000000000000000000000ff", 58, 's');
+                at = yc_now(); phase = 12; break;
+            }
+            if (phase == 12) {
+                if (STILL_WAITING(!strstr(toast, "core-forge-moved"), at, 20)) break;
+                moved = !strcmp(toast, YC_T("core-forge-moved"));
+                at = yc_now(); phase = 13; break;
+            }
+            if (phase == 13) { if (STILL_WAITING(!can, at, 20)) break; ui_forge_test_merge(root, true, "000000000000000000000000000000000000003a", 58, 0); at = yc_now(); phase = 14; break; }
+            if (phase == 14) { FORGE_SHOT("forge-merge", 24); break; }
+            if (phase == 24) { ui_forge_test_merge(root, false, "000000000000000000000000000000000000003a", 58, 's'); at = yc_now(); phase = 15; break; }
+            if (phase == 15) {
+                if (STILL_WAITING(!strstr(toast, "core-forge-merged"), at, 20)) break;
+                merged = strstr(toast, "core-forge-merged") != NULL;
+                at = yc_now(); phase = 16; break;
+            }
+            if (phase == 16) { if (STILL_WAITING(can, at, 20)) break; after = !can; phase = 99; }
+            if (phase == 90) {
+                const ui_res *lr = ui_res_peek((yc_rkey){ RK_FORGE, root, 0, "pr\topen\t" });
+                if (STILL_WAITING(!lr || lr->state != RS_ERROR, at, 15)) break;
+                rows = lr && lr->error && strstr(lr->error, "gh auth login");   /* (in the window's language) */
+                at = yc_now(); phase = 91; break;
+            }
+            if (phase == 91) { FORGE_SHOT("forge-login", 92); if (phase != 92) break; }
+            if (phase == 92) fprintf(stderr, "selftest: forge login=%d\n", rows);
+            else fprintf(stderr, "selftest: forge rows=%d found=%d issues=%d notes=%d built=%d checks=%d lines=%d said=%d kept=%d moved=%d merged=%d after=%d\n",
+                         rows, found, issues, notes, built, checks, lines, said, kept, moved, merged, after);
+#undef FORGE_SHOT
+            clear_env("YCODE_SELFTEST_FORGE");
+            S.step_t = yc_now() - 1.0;
+            break;
+        }
+        if (getenv("YCODE_SELFTEST_CODEXPERM") && yc_now() - S.step_t > 1.5) {
+            /* 12-17: mock-codex asks for more than its sandbox gives (item/permissions/requestApproval: the network and a
+             * folder to write), then a command its network rules stopped: each a request with what it asks in its title
+             * (shot codex-permission), allowed once; the mock says what it was granted */
+            static int phase, asked, named, hosted;
+            static int64_t th;
+            static double at;
+            static int seen[4], nseen;
+            static char reply[1024];
+            ui_thread *w = th > 0 ? model_thread(th) : NULL;
+            if (phase == 0) {
+                if (!t) break;
+                int64_t was = t->id;
+                ui_create_thread(t->project, false);
+                th = -was;
+                at = yc_now(); phase = 1; break;
+            }
+            if (phase == 1) {
+                if (STILL_WAITING((!t || t->id == -th), at, 10)) break;
+                th = t ? t->id : 0;
+                if (th) { yc_msg *m = yc_msg_new(CMD_PROMPT); m->thread = th; m->s1 = yc_strdup("ask permissions"); yc_core_send(m); }
+                at = yc_now(); phase = 2; break;
+            }
+            if (phase == 2) {   /* each request as it comes: its title read, a shot of the first, then allowed once */
+                bool fresh = false;
+                for (int i = 0; w && i < w->nitems; i++) {
+                    ui_item *it = &w->items[i];
+                    if (it->kind != IT_PERMISSION || it->resolved) continue;
+                    bool known = false;
+                    for (int k = 0; k < nseen; k++) known |= seen[k] == it->seq;
+                    if (known) continue;
+                    if (nseen < 4) seen[nseen++] = it->seq;
+                    const char *shown = it->title ? yc_tr_core_rot(it->title) : "";
+                    asked++;
+                    if (strstr(shown, "/tmp/mock-cache") && strstr(it->title, "core-codex-ask-network-write")) named = 1;
+                    if (strstr(shown, "example.com") && strstr(shown, "curl")) hosted = 1;
+                    fresh = true;
+                }
+                if (fresh) { S.step_t = yc_now() - 1.2; phase = asked == 1 ? 21 : 22; break; }
+                bool done = asked >= 2 && w && !w->pending && !ui_thread_busy(w);
+                if (STILL_WAITING(!done, at, 20)) break;
+                for (int i = w ? w->nitems - 1 : -1; i >= 0 && !reply[0]; i--)
+                    if (w->items[i].kind == IT_TEXT && w->items[i].text.len) yc_snprintf(reply, sizeof reply, "%.*s", (int)w->items[i].text.len, w->items[i].text.p);
+                phase = 3;
+            }
+            if (phase == 21 || phase == 22) {
+                if (phase == 21) shot("codex-permission");
+                allow_all(w);
+                at = yc_now(); phase = 2; break;
+            }
+            fprintf(stderr, "selftest: codexperm asked=%d named=%d hosted=%d\n", asked, named, hosted);
+            fprintf(stderr, "selftest: codexperm reply=%s\n", reply);
+            clear_env("YCODE_SELFTEST_CODEXPERM");
             S.step_t = yc_now() - 1.0;
             break;
         }

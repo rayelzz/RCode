@@ -514,6 +514,7 @@ void ui_git_tools(cui_ctx *ui, int64_t root) {
         if (kit_menu_item(ui,L("显示与排序","View and sort"),.shortcut="›")) ui_side_more(ui,root,"",display_items);
         if (!M.diff_turn && M.ndiff && kit_menu_item(ui,TR(common_changes),.shortcut="›")) ui_side_more(ui,root,"",change_items);
         if (kit_menu_item(ui,L("历史与储藏","History and stashes"))) ui_history_open(root);
+        if (kit_menu_item(ui,TR(forge_title))) ui_tab_open_forge(root);
         if (kit_menu_item(ui,L("远程仓库","Remotes"),.shortcut="›")) ui_side_more(ui,root,"",remote_items);
         ui_side_item(ui,root,SIDE_TAG,L("新建标签…","New tag…"),NULL,NULL,L("标签名","Tag name"));
         ui_side_item(ui,root,SIDE_PRUNE,L("清理失效工作树…","Prune worktrees…"),NULL,NULL,NULL);

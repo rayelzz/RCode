@@ -49,6 +49,7 @@ const (
 	EV_TOOLBOX
 	EV_FORKED
 	EV_REMOTE
+	EV_SIDEBAR
 	EV_KINDS
 )
 const (
@@ -146,6 +147,8 @@ const (
 	CMD_FORK
 	CMD_REMOTE
 	CMD_HTML_THEME
+	CMD_SIDEBAR
+	CMD_FORGE
 )
 const (
 	RK_NONE = iota + 0
@@ -204,6 +207,7 @@ const (
 	RK_UPDATE
 	RK_PROMPTS
 	RK_HTML
+	RK_FORGE
 	RK_KINDS
 )
 const (

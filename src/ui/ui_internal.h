@@ -40,6 +40,7 @@
  *     workspace.c   工作台会话区与编辑面板
  *     importview.c  "Import sessions": Claude Code's and Codex's own sessions (RK_IMPORTS), made threads
  *     history.c     a file's merge conflicts resolved; the recent commits and one's patch (F7)
+ *     forge.c       the repository's pull requests and issues (TAB_FORGE): the list, a page, a comment, a merge
  *     bots.c        bots: the dialog that makes one, its draft opened once its folder is there; its automations; the tray started
  *     botmemory.c   a bot's memory: the lines waiting for the owner, the facts (edited, forgotten), the changes (undone)
  *     botpage.c     the bot page: its conversation beside its panel (chats, activity, memory, automations, settings)
@@ -466,6 +467,7 @@ bool ui_test_stop_dialog(bool answer);       /* self test */
 void ui_revert_test_info(int *since, bool *files);   /* self test: the revert dialog's A11 state */
 void ui_revert_test_close(void);           /* YC_REVERT_NATIVE, YC_REVERT_FRESH (a new session, G28), 0 not */
 bool ui_composer_attach_json(ui_thread *t, const char *files_json);
+char *ui_composer_files_json(const ui_thread *t);   /* its files as ui_composer_attach_json reads them, NULL none; malloc'd */
 bool ui_composer_edit_queued(cui_ctx *ui, ui_thread *t, const struct ui_queued *q);
 void ui_composer_add_quote(ui_thread *t, const char *text, int seq, int turn);   /* a passage of item seq (turn's) as a chip over the text */
 void ui_composer_reply(ui_thread *t, const ui_item *item, int turn);
@@ -1198,6 +1200,22 @@ bool ui_setup_test_asked(void);
 void ui_conflicts_open(int64_t root, const char *path);   /* history.c (F7): a file's conflicts, resolved one by one */
 void ui_conflicts_dialog(cui_ctx *ui);
 int ui_conflicts_test_built(void);
+void ui_forge_init(void);                               /* forge.c: pull requests and issues */
+void ui_forge_tab(cui_ctx *ui);                         /* the tab in front (TAB_FORGE) */
+void ui_forge_title(const ui_tab *t, char *out, size_t cap);
+void ui_forge_done(const yc_msg *m);                    /* EV_GIT_DONE of a CMD_FORGE */
+void ui_forge_reset(void);                              /* another core answers now */
+void ui_forge_save(void *doc, void *obj);       /* the comments not sent, into the session's JSON (as ui_notes_save) */
+void ui_forge_load(void *val);
+void ui_patch_line(cui_ctx *ui, const char *s, int len);   /* a patch's line in its color, 18 high */
+void ui_forge_test(int *rows, int *notes, int *built, int *checks, int *lines, bool *can_merge);
+void ui_forge_test_go(int64_t root, const char *page);
+void ui_forge_test_part(int64_t root, int part);
+void ui_forge_test_list(int64_t root, int kind, int closed, const char *query);
+void ui_forge_test_comment(int64_t root, const char *page, const char *text, bool send_it);
+const char *ui_forge_test_draft(int64_t root, const char *page);
+void ui_forge_test_merge(int64_t root, bool dialog_only, const char *oid, int number, int how);
+void ui_tab_open_forge(int64_t root);                   /* tabs.c */
 void ui_history_open(int64_t root);                     /* the recent commits, one's patch */
 const char *ui_editor_test_blame(void);                 /* editor/blame.c: the caret line's blame summary last frame, "" none */
 void ui_history_dialog(cui_ctx *ui);

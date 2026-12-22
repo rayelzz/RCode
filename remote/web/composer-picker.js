@@ -31,11 +31,14 @@ const permissionModes={
   acceptEdits:['pen-line','接受编辑','自动接受文件编辑，其他操作按需确认。'],
   default:['shield-check','询问','需要授权的操作会先请你确认。'],
   ask:['lock','询问','需要授权的操作会先请你确认。'],
-  untrusted:['lock','询问','需要授权的操作会先请你确认。'],
-  'on-request':['shield-check','按需确认','在工作区内执行，需要额外权限时询问。'],
-  never:['shield-off','全自动','在工作区限制内自动执行，不请求额外权限。'],
+  'read-only':['lock','只读','只读取文件，修改或联网前先询问。'],
+  'workspace-write':['shield-check','按需确认','在工作区内执行，需要额外权限时询问。'],
   bypassPermissions:['shield-off','完全访问','允许执行命令和编辑，无需确认。']
 };
+// Codex 自带的三档预设；后三个是旧会话里存着的值，按最接近的预设显示。
+permissionModes['danger-full-access']=permissionModes.never=permissionModes.bypassPermissions;
+permissionModes['on-request']=permissionModes['workspace-write'];
+permissionModes.untrusted=permissionModes['read-only'];
 const permissionInfo=o=>Object.hasOwn(permissionModes,o.value)?permissionModes[o.value]:['shield-check',cleanOption(o),'使用当前模型提供的权限规则。'];
 function optionsOf(t){
   const create=t===S.create||!!t.onPick,agent=create?t.agent:t.next||t.agent;

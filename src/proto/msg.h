@@ -59,7 +59,7 @@ enum {
                           "project", "user", "plugin", "skill" or "other"; the same kept for its agent (RK_AGENTOPTS "cmds:<agent>") */
     EV_CHECKPOINTS,    /* thread, i1 turns with checkpoints, i2 YC_REVERT_* (how it can go back), i3 the last handoff's turn (0 none) */
     EV_TRUNCATE,       /* thread, seq: items from seq on are gone (after a revert); ver the items' version */
-    EV_GIT_DONE,       /* project, thread the root it was done in, i1 ok, i2 the CMD_GIT_* it answers, s1 message */
+    EV_GIT_DONE,       /* project, thread the root it was done in, i1 ok, i2 the CMD_GIT_* it answers, s1 message; a CMD_FORGE's too: i3 its op, seq its request */
     EV_TERM_DATA,      /* thread: the root (EV_PROJECT i1, EV_THREAD i3) whose shell it is, not a thread; i3 the terminal (0..YC_TERMS-1), seq its shell's generation (CMD_TERM_OPEN's), s1 bytes (i1 of them),
                           ver the offset of the first of them in the shell's output (CMD_TERM_ACK answers with offsets) */
     EV_TERM_EXIT,      /* thread the root, i3 the terminal, seq its generation, i1 exit status; s1 why it never ran (a YC_T text: its
@@ -287,6 +287,7 @@ enum {
     CMD_REMOTE,       /* s1 操作，s2 请求号，s3 预期版本；act 的 blob 是一条完整命令 */
     CMD_HTML_THEME,   /* 当前查看端的颜色表，只用于后台预览 */
     CMD_SIDEBAR,      /* thread 是工作目录，s1 是逐行路径，s2 参数，s3 分支，s4 第二参数 */
+    CMD_FORGE,        /* a comment on a pull request or an issue, a pull request merged (proto/forge.h); EV_GIT_DONE */
 
     /* new kinds go at the end (both enums): a core and a client of different builds number them the same (YC_PROTO_VERSION) */
 };
@@ -512,6 +513,7 @@ enum {
                           a record each, "thread \t text \x1e" (a \x1e inside the text made a space), YC_PROMPTS_MAX of them and
                           YC_PROMPT_BYTES of each at most (longer: left out), no text twice; invalidated as one is sent */
     RK_HTML,           /* 已发布的交互页，id 为会话，n 为条目序号，path 为附件编号 */
+    RK_FORGE,          /* id a root, path what: the repository's pull requests and issues, by gh (proto/forge.h) */
     RK_KINDS
 };
 #define YC_PROMPTS_MAX 300

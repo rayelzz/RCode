@@ -83,7 +83,7 @@ void ui_pairs_load(yyjson_val *root) {
     count = 0;
     size_t i, n;
     yyjson_val *k, *v;
-    yyjson_obj_foreach(values, i, n, k, v) {
+    if (yyjson_is_obj(values)) yyjson_obj_foreach(values, i, n, k, v) {
         if (count == MAX_PAIRS) break;
         const char *id = yyjson_get_str(k);
         if (strncmp(id, "@local-", 7) || strlen(id) >= sizeof own[0].id) continue;

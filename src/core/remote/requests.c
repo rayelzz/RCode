@@ -230,6 +230,7 @@ static bool writable(const rc_peer *p, const yc_msg *c, yc_thread *t) {
         case CMD_QUIT: case CMD_RAISE: case CMD_TOOLBOX: case CMD_UPDATE: case CMD_REVEAL: case CMD_THEMES_REVEAL:
         case CMD_SETTINGS_SET: case CMD_AGENT_ACCOUNT: case CMD_USAGE: case CMD_QUOTA_TEST:
         case CMD_TERM_INPUT: case CMD_TERM_RESIZE: case CMD_BYE: case CMD_HELLO: case CMD_REMOTE: return false;
+        case CMD_FORGE: return c->thread>0;
         case CMD_SIDEBAR: return c->i1>=SIDE_COPY && c->i1<=SIDE_PRUNE && c->thread>0;
         case CMD_SAVE_FILE: return c->s2 && rc_hex(c->s3,64);
         default: return c->kind > CMD_NONE && c->kind < CMD_REMOTE;

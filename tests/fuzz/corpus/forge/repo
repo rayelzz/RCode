@@ -1,0 +1,2 @@
+repo
+{"nameWithOwner": "a/b", "url": "https://github.com/a/b", "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false, "viewerPermission": "ADMIN", "viewerDefaultMergeMethod": "SQUASH", "hasIssuesEnabled": true}

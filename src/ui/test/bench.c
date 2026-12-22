@@ -11,7 +11,7 @@
  *   thread   the thread with the most items in the database (bench.sh chat: 10,000 items; research/bench/
  *            thread/run.sh): from its tab opening to every entry in and a frame built (and the slowest
  *            frame meanwhile), then scrolled 400 points a frame, then the memory
- *   memory   what the process holds, the open file loaded and the window idle
+ *   memory   what the process holds, the open file loaded and the window idle (memory-drawing: while it draws)
  *   open     a large file from its tab opening to its first lines on screen
  *   maxterm  A's terminal maximized and restored 8 times (its 160 ms each way): every frame meanwhile
  *   maxpanel C's panel (a file open in it) maximized and restored 8 times: every frame meanwhile
@@ -478,7 +478,12 @@ bool ui_bench_step(cui_ctx *ui) {
     } else if (!strcmp(what, "memory")) {
         if (B.phase == 0) { B.t0 = now; B.phase = 1; }
         if (now - B.t0 < 2.0) return false;   /* idle a moment first */
-        fprintf(stderr, "bench: memory %.1f MB\n", resident_mb());
+        /* the self test wakes the window ten times a second, so it is still drawing here, and Metal's driver lends a process that
+         * draws a pool of its own (97 MB on an M4 Pro, whatever is drawn) that it takes back 1.4 s after the last frame: read
+         * again after 2.5 s with no frame, which is what an idle window holds */
+        double drawing = resident_mb();
+        uv_sleep(2500);
+        fprintf(stderr, "bench: memory %.1f MB\nbench: memory-drawing %.1f MB\n", resident_mb(), drawing);
         if (getenv("YCODE_BENCH_HOLD")) { fprintf(stderr, "bench: holding pid %d\n", (int)getpid()); uv_sleep((unsigned)atoi(getenv("YCODE_BENCH_HOLD")) * 1000); }   /* K10: looked at from outside (footprint) */
     } else if (!strcmp(what, "open")) {   /* from the tab opening (selftest.c) to the editor having its lines */
         if (!ui_editor_shows()) return false;

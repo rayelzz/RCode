@@ -346,7 +346,7 @@ typedef struct {
 /* 顺序随窗口保存，分区编号保持稳定。 */
 enum { BENCH_BOTS, BENCH_THREADS, BENCH_FILES, BENCH_OUTLINE, BENCH_SECTIONS };
 
-enum { TAB_FILE = 1, TAB_DIFF = 2 };   /* 沿用存档编号，旧的会话和草稿不再占用标签。 */
+enum { TAB_FILE = 1, TAB_DIFF = 2, TAB_FORGE = 3 };   /* 沿用存档编号，旧的会话和草稿不再占用标签。 */
 enum { TAB_PSEUDO_TERM = 100 };   /* drawn like a tab, not one of M.tabs (tabs.c ui_tabs_pseudo) */
 enum { FILE_MODE_SOURCE = 0, FILE_MODE_SPLIT, FILE_MODE_PREVIEW };
 #define UI_MAX_TABS 64   /* tabs open at once; past it a new one is not opened, a restored session keeps the first */
@@ -354,7 +354,7 @@ typedef struct {
     int kind;                     /* TAB_* */
     int64_t thread;               /* TAB_DIFF: the thread whose turn it shows, 0 the root's working tree */
     int64_t root;                 /* the folder it is of (TAB_FILE's only key; set for every tab) */
-    char *path;                   /* TAB_FILE: relative to the root's folder */
+    char *path;                   /* TAB_FILE: relative to the root's folder; TAB_FORGE: the page shown ("pr#12"), NULL its list */
     bool preview;                 /* opened with one click: the next preview replaces it */
     int mode;                     /* a file that previews: FILE_MODE_* */
     int pane;                     /* the leaf of the pane tree it is in (panes.c) */

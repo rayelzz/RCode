@@ -1543,6 +1543,7 @@ const ui_paths *model_file_index(int64_t root, int prio, uint64_t *ver) {
 
 void model_res_kinds(void) {
     ui_usage_kinds();   /* batch 13 */
+    ui_forge_init();
     ui_res_kind_set(RK_MARKS, &(ui_res_kind){ .decode = marks_decode, .free_data = marks_free });
     ui_res_kind_set(RK_BLAME, &(ui_res_kind){ .decode = blame_decode, .free_data = blame_free });
     ui_res_kind_set(RK_PROBLEMS, &(ui_res_kind){ .decode = problems_decode, .free_data = problems_free });
@@ -1878,6 +1879,7 @@ void model_apply(yc_msg *m) {
                 for (int k = 0; k < M.threads[i]->nitems; k++) M.threads[i]->items[k].ver = 0;
         for (int i = 0; i < M.nthreads; i++)
             if (M.threads[i]->fork_pending) yc_core_send(yc_msg_clone(M.threads[i]->fork_pending));
+        if (was && m->ver != was) ui_forge_reset();
         if (was && m->ver != was)
             for (int i = 0; i < M.nsubs; i++)
                 for (int k = 0; k < M.subs[i]->nitems; k++) M.subs[i]->items[k].ver = 0;
@@ -1911,6 +1913,7 @@ void model_apply(yc_msg *m) {
             else { yc_replace(&M.toast_text, m->s1); M.toast_tone = 2; }
             break;
         }
+        if (m->i2 == CMD_FORGE) { ui_forge_done(m); break; }
         M.git_busy = false;
         M.git_net = false;
         yc_replace(&M.toast_text, m->s1);

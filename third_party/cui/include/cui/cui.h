@@ -151,7 +151,9 @@ typedef enum cui_accent {
     CUI_ACCENT_COUNT
 } cui_accent;
 
-typedef enum cui_texture_format { CUI_TEXTURE_R8 = 1, CUI_TEXTURE_RGBA8 = 4 } cui_texture_format;
+/* CUI_TEXTURE_ASTC_4X4: LDR blocks of 16 bytes for 4x4 pixels, a quarter of RGBA8, sampled as they are; only where
+ * the renderer says so (texture_supported, cui_image_supports) */
+typedef enum cui_texture_format { CUI_TEXTURE_R8 = 1, CUI_TEXTURE_RGBA8 = 4, CUI_TEXTURE_ASTC_4X4 = 5 } cui_texture_format;
 typedef uintptr_t cui_texture;
 
 /* How CUI talks to a renderer. The built-in renderers fill this in for you
@@ -162,6 +164,7 @@ typedef struct cui_renderer_iface {
     cui_texture (*texture_create)(void *user, int w, int h, cui_texture_format fmt, const void *pixels);
     void (*texture_update)(void *user, cui_texture tex, int x, int y, int w, int h, const void *pixels, int stride);
     void (*texture_destroy)(void *user, cui_texture tex);
+    bool (*texture_supported)(void *user, cui_texture_format fmt);   /* optional; NULL: R8 and RGBA8 only */
 } cui_renderer_iface;
 
 typedef struct cui_allocator {
@@ -1335,6 +1338,10 @@ CUI_API int cui_pattern_meter_ex(cui_ctx *ui, const char *id, const cui_meter_pa
 
 /* Images */
 CUI_API cui_texture cui_image_create(cui_ctx *ui, int w, int h, const void *rgba);
+/* A still picture kept compressed in the GPU's memory: data is fmt's own, tightly packed. 0 where the renderer does
+ * not take fmt (ask cui_image_supports first). cui_image_update does not apply to a compressed one. */
+CUI_API bool cui_image_supports(cui_ctx *ui, cui_texture_format fmt);
+CUI_API cui_texture cui_image_create_ex(cui_ctx *ui, int w, int h, cui_texture_format fmt, const void *data);
 /* Update a rectangle within an existing RGBA8 texture and request a redraw. stride is
  * the byte distance between source rows: at least w * 4, or 0 for tightly packed. */
 CUI_API void cui_image_update(cui_ctx *ui, cui_texture tex, int x, int y, int w, int h, const void *rgba, int stride);

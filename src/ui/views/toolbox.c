@@ -516,7 +516,7 @@ static void voice_options(cui_ctx *ui,const char **labels) {
         }
     }
     kit_setting_end(ui);
-    yyjson_obj_foreach(rules,i,n,key,value) {
+    if (yyjson_is_obj(rules)) yyjson_obj_foreach(rules,i,n,key,value) {
         const char *id=yyjson_get_str(key);
         if (!yyjson_is_str(value)) continue;
         int active=0;
@@ -715,7 +715,7 @@ void ui_toolbox_end_recording(void) {
 static const char *binding(yyjson_val *map,const char *action) {
     size_t i,n;
     yyjson_val *k,*v;
-    yyjson_obj_foreach(map,i,n,k,v) {
+    if (yyjson_is_obj(map)) yyjson_obj_foreach(map,i,n,k,v) {
         const char *name=yyjson_get_str(v);
         if (name && !strcmp(name,action)) return yyjson_get_str(k);
     }

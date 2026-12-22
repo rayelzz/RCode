@@ -125,6 +125,7 @@ static int find_tab(int kind, int64_t thread, int64_t root, const char *path) {
         ui_tab *t = &M.tabs[i];
         if (t->kind != kind) continue;
         if (kind == TAB_DIFF && t->thread == thread && (thread || t->root == root)) return i;
+        if (kind == TAB_FORGE && t->root == root) return i;   /* one a folder, whatever page it shows */
         if (kind == TAB_FILE && t->root == root && t->path && path && !strcmp(t->path, path)) return i;
     }
     return -1;
@@ -202,6 +203,16 @@ void ui_tab_open_diff(int64_t thread, int64_t root) {
     M.panel_term = false;
     int i = find_tab(TAB_DIFF, t ? thread : 0, root, NULL);
     if (i < 0) i = add_tab(TAB_DIFF, t ? thread : 0, root, NULL, false);
+    ui_tab_activate(i);
+}
+
+/* the root's repository on GitHub: its pull requests and issues (forge.c) */
+void ui_tab_open_forge(int64_t root) {
+    if (!root) return;
+    M.panel_open = true;
+    M.panel_term = false;
+    int i = find_tab(TAB_FORGE, 0, root, NULL);
+    if (i < 0) i = add_tab(TAB_FORGE, 0, root, NULL, false);
     ui_tab_activate(i);
 }
 
@@ -283,6 +294,7 @@ typedef struct {
 
 static void tab_title(const ui_tab *t, char *out, size_t cap) {
     if (t->kind == TAB_DIFF) yc_snprintf(out, cap, "%s", TR(common_changes));
+    else if (t->kind == TAB_FORGE) ui_forge_title(t, out, cap);
     else {
         const char *slash = t->path ? strrchr(t->path, '/') : NULL;
         yc_snprintf(out, cap, "%s", slash ? slash + 1 : t->path ? t->path : "");
@@ -305,6 +317,7 @@ static void paint_tab(cui_ctx *ui, cui_rect r, void *user) {
     cui_color muted = ui_c(p->text_muted);
     if (t->kind == TAB_FILE) ui_icon_file(ui, ix, cy, t->file, p->dark);
     else if (t->kind == TAB_DIFF) ui_icon_git(ui, ix + 6, cy, 1.0f, ui_c(p->accent));
+    else if (t->kind == TAB_FORGE) ui_icon_branch(ui, ix + 6, cy, ui_c(p->accent));
     else if (t->kind == TAB_PSEUDO_TERM) ui_icon_terminal(ui, ix + 6, cy, t->active ? ui_c(p->text) : muted);
     float tx = ix + 12 + 7, right = r.x + r.w - 6 - 16 - 6;
     cui_push_clip(ui, (cui_rect){ tx, r.y, right - tx, r.h });

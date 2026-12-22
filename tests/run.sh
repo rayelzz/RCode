@@ -372,6 +372,15 @@ out2=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/da
 if grep -q "selftest: folds set project=1" <<<"$out" && grep -q "selftest: folds kept=1" <<<"$out2" && grep -q "selftest: passed" <<<"$out$out2" && ! grep -q Sanitizer <<<"$out$out2"
 then echo "ok    folds kept across a restart"
 else echo "FAIL  folds kept across a restart"; grep "selftest: folds\|Sanitizer\|ERROR\|timeout at step" <<<"$out$out2" | head -5; keep_out $LINENO; fail=1; fi
+# a thread's composer kept across a restart (session.c "thread_drafts"): its text (16 KB, CJK), a quote and a file
+# written in and not sent; the second run puts them back
+out=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
+      YCODE_SELFTEST_FILE=src/main.c YCODE_SELFTEST_THREADDRAFT=1 "$BIN" 2>&1)
+out2=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
+      YCODE_SELFTEST_FILE=src/main.c YCODE_SELFTEST_THREADDRAFT=2 "$BIN" 2>&1)
+if grep -q "selftest: threaddraft set thread=[1-9]" <<<"$out" && grep -q "selftest: threaddraft kept=1" <<<"$out2" && grep -q "selftest: passed" <<<"$out$out2" && ! grep -q Sanitizer <<<"$out$out2"
+then echo "ok    a thread's unsent message kept across a restart"
+else echo "FAIL  a thread's unsent message kept across a restart"; grep "selftest: threaddraft\|Sanitizer\|ERROR\|timeout at step" <<<"$out$out2" | head -5; keep_out $LINENO; fail=1; fi
 # panes: ⌘\\ splits, a click focuses the other pane, the divider drags, a tab dropped on a pane's edge splits it, an empty pane goes
 for n in 1 2 3; do echo "tab $n" > "$WORK/proj/src/tab$n.txt"; done
 out=$(env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
@@ -2548,6 +2557,33 @@ if grep -q "selftest: question form=1 went_on=1 .* hidden=1" <<<"$out" \
    && grep -q "selftest: passed" <<<"$out" && ! grep -q Sanitizer <<<"$out"
 then echo "ok    the agent's questions as a form (Codex, a secret)"
 else echo "FAIL  the agent's questions as a form (Codex)"; grep "selftest: question\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out" | head -5; keep_out $LINENO; fail=1; fi
+# Codex asking for more than its sandbox gives (item/permissions/requestApproval: the network and a folder to write), then a
+# command its network rules stopped: each a request naming what it asks (the paths, the host), allowed once and granted
+# as asked for the turn. Shot codex-permission
+out=$(env YCODE_AGENT=mock-codex YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
+      YCODE_SELFTEST_FILE=README.md YCODE_SELFTEST_CODEXPERM=1 "$BIN" 2>&1)
+if grep -q "selftest: codexperm asked=2 named=1 hosted=1" <<<"$out" \
+   && grep -qF 'selftest: codexperm reply=granted: {"permissions": {"fileSystem": {"entries": [{"access": "write", "path": {"path": "/tmp/mock-cache", "type": "path"}}]}, "network": {"enabled": true}}, "scope": "turn"} | {"decision": "accept"}' <<<"$out" \
+   && grep -q "selftest: passed" <<<"$out" && ! grep -q Sanitizer <<<"$out"
+then echo "ok    Codex asks for more permissions; the host a command needs named"
+else echo "FAIL  Codex asks for more permissions"; grep "selftest: codexperm\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out" | head -5; keep_out $LINENO; fail=1; fi
+# a repository's pull requests and issues (core/git/forge.c, views/forge.c), gh's stand-in answering (tests/fake_gh.py; no
+# network, no real repository): the list and a search, a page with its comments, checks and patch, a comment sent and one
+# refused, a merge of a commit that moved refused and then done; a start after it has the page and the refused comment
+# back; gh not signed in says what to do. Shots forge-list, -page, -checks, -diff, -merge, -login
+fresh
+run "base for the pull requests"
+rm -rf "$WORK/ghbin" && mkdir -p "$WORK/ghbin" && cp "$ROOT/tests/fake_gh.py" "$WORK/ghbin/gh" && chmod +x "$WORK/ghbin/gh"
+forge() {   # forge <1|2|login>
+    env YCODE_AGENT=mock YCODE_SELFTEST="$WORK/proj" RCODE_DATA_DIR="$WORK/data" YCODE_SHOT_DIR="$WORK/shots" YCODE_SELFTEST_REUSE=1 \
+        YCODE_TEST_BIN="$WORK/ghbin" YCODE_SELFTEST_FILE=README.md YCODE_SELFTEST_FORGE="$1" "$BIN" 2>&1
+}
+out=$(forge 1); out2=$(forge 2); touch "$WORK/ghbin/login"; out3=$(forge login)
+if grep -q "selftest: forge rows=50 found=1 issues=3 notes=41 built=[1-9] checks=4 lines=141 said=1 kept=1 moved=1 merged=1 after=1" <<<"$out" \
+   && grep -q "selftest: forge back=1 draft=1" <<<"$out2" && grep -q "selftest: forge login=1" <<<"$out3" \
+   && [ "$(grep -c "selftest: passed" <<<"$out$out2$out3")" = 3 ] && ! grep -q Sanitizer <<<"$out$out2$out3"
+then echo "ok    pull requests and issues: list, checks, comment, merge, restart, not signed in"
+else echo "FAIL  pull requests and issues"; grep "selftest: forge\|Sanitizer\|ERROR\|timeout at step\|gave up" <<<"$out$out2$out3" | head -5; keep_out $LINENO; fail=1; fi
 # the agents' catalog and the person's picks (research/ycode-agent选择与能力探测.html; catalog.c): mock-codex never ran here,
 # its draft has its models and levels from the probe (no turn; mock-claude's started with no settings of the person's
 # read); "small" has no levels, "default" its own; a level picked and sent is the next draft's; a switch after talking

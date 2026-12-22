@@ -162,17 +162,6 @@ static void index_patch(const ui_res *r) {
     H.lines[H.nlines] = (int)r->n;
 }
 
-static void patch_line(cui_ctx *ui, int k) {
-    const char *s = H.patch + H.lines[k];
-    int len = H.lines[k + 1] - H.lines[k];
-    if (len > 0 && s[len - 1] == '\n') len--;
-    char text[400];
-    yc_snprintf(text, sizeof text, "%.*s", len < 399 ? len : 399, s);
-    int tone = s[0] == '+' && strncmp(s, "+++", 3) ? KIT_TONE_ADDED : s[0] == '-' && strncmp(s, "---", 3) ? KIT_TONE_DELETED
-             : !strncmp(s, "@@", 2) ? KIT_TONE_ACCENT : !strncmp(s, "diff ", 5) || !strncmp(s, "commit ", 7) ? KIT_TONE_TEXT : KIT_TONE_MUTED;
-    cui_box(ui, .width = CUI_FILL, .height = CUI_PX(PATCH_ROW)) { kit_text(ui, text, .small = true, .mono = true, .nowrap = true, .tone = tone); }
-}
-
 static void stash_cmd(int op, const char *arg) {
     yc_msg *m = yc_msg_new(CMD_GIT_STASH);
     m->ver = (uint64_t)H.root;
@@ -241,7 +230,7 @@ void ui_history_dialog(cui_ctx *ui) {
             if (!p->blob) H.nlines = 0;
             float h = (float)H.nlines * PATCH_ROW < 460 ? (float)H.nlines * PATCH_ROW : 460;
             cui_virtual_list(ui, "patch", H.nlines, PATCH_ROW, CUI_PX(h), &first, &last) {
-                for (int k = first; k < last; k++) patch_line(ui, k);
+                for (int k = first; k < last; k++) ui_patch_line(ui, H.patch + H.lines[k], H.lines[k + 1] - H.lines[k]);
             }
         } else {
             if (!log->blob) kit_skeleton(ui, "log-wait", 6, 34, 0, KIT_AT_ONCE(cui_time(ui)));

@@ -69,16 +69,17 @@ static float label(cui_ctx *ui, cui_rect r, const char *text, float size, cui_co
     return width_of(ui, fit, size);
 }
 
-/* 权限档位使用真实的配置值。Codex 的 never 仍受工作区限制。 */
+/* 权限档位使用真实的配置值。Codex 的三档是它自带的预设；never、on-request、untrusted 是旧会话里存着的值，按最接近的预设显示。 */
 typedef struct { const char *icon, *name, *detail; } permission;
 static permission mode_of(const ui_choice *c) {
     const char *v = c->value;
     if (!strcmp(v,"plan")) return (permission){CUI_ICON_LOCK, TR(composer_plan), TR(composer_plan_tip)};
     if (!strcmp(v,"acceptEdits")) return (permission){CUI_ICON_PENCIL, TR(composer_edits), TR(composer_edits_tip)};
-    if (!strcmp(v,"bypassPermissions")) return (permission){CUI_ICON_UNLOCK, TR(composer_full), TR(composer_full_tip)};
-    if (!strcmp(v,"never")) return (permission){CUI_ICON_UNLOCK, TR(composer_auto), TR(composer_auto_tip)};
-    if (!strcmp(v,"on-request")) return (permission){CUI_ICON_SHIELD, TR(composer_request), TR(composer_request_tip)};
-    if (!strcmp(v,"untrusted") || !strcmp(v,"ask") || !strcmp(v,"default"))
+    if (!strcmp(v,"bypassPermissions") || !strcmp(v,"danger-full-access") || !strcmp(v,"never"))
+        return (permission){CUI_ICON_UNLOCK, TR(composer_full), TR(composer_full_tip)};
+    if (!strcmp(v,"workspace-write") || !strcmp(v,"on-request")) return (permission){CUI_ICON_SHIELD, TR(composer_request), TR(composer_request_tip)};
+    if (!strcmp(v,"read-only") || !strcmp(v,"untrusted")) return (permission){CUI_ICON_LOCK, TR(composer_read), TR(composer_read_tip)};
+    if (!strcmp(v,"ask") || !strcmp(v,"default"))
         return (permission){!strcmp(v,"default") ? CUI_ICON_SHIELD : CUI_ICON_LOCK, TR(composer_ask), TR(composer_ask_tip)};
     return (permission){CUI_ICON_SHIELD, yc_tr_core_rot(c->name), c->description ? yc_tr_core_rot(c->description) : TR(composer_mode_tip)};
 }

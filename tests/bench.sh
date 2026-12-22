@@ -84,7 +84,7 @@ for w in "${WANT[@]}"; do
     maxterm|maxpanel)   # maximized and restored 16 times, a terminal with 40,000 lines in it: the time between frames
         out=$(run YCODE_BENCH=$w YCODE_BENCH_TERM=1 YCODE_SELFTEST_TIMEOUT=120 YCODE_SELFTEST_FILE=src/sqlite3.c)
         check "$w" "$(value_of "$w-gap" "$out")" 20 "ms between frames, p95"; sed 's/^bench: /      /' <<<"$out" ;;
-    memory) out=$(run YCODE_BENCH=memory YCODE_SELFTEST_FILE=src/lines.txt); check memory "$(value_of memory "$out")" 150 MB ;;
+    memory) out=$(run YCODE_BENCH=memory YCODE_SELFTEST_FILE=src/lines.txt); check memory "$(value_of memory "$out")" 150 MB; record memory-drawing "$(grep memory-drawing <<<"$out")" ;;
     scroll) out=$(run YCODE_BENCH=scroll YCODE_SELFTEST_FILE=src/sqlite3.c); check scroll "$(value_of scroll "$out")" 2 "ms p95"; sed 's/^bench: /      /' <<<"$out" ;;
     type)   out=$(run YCODE_BENCH=type YCODE_SELFTEST_FILE=src/sqlite3.c); check type "$(value_of type "$out")" 4 "ms p95"; sed 's/^bench: /      /' <<<"$out" ;;
     typefind) out=$(run YCODE_BENCH=typefind YCODE_SELFTEST_FILE=src/sqlite3.c); check typefind "$(value_of typefind "$out")" 4 "ms p95 (the find bar open)"; sed 's/^bench: /      /' <<<"$out" ;;

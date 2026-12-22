@@ -179,7 +179,7 @@ bool ui_tile_photo_open(void) { return photo.open; }
 void ui_tile_photo_release(cui_ctx *ui) {
     if (photo.job) yc_wall_finish(photo.job, true, &photo.image);
     if (photo.tex) cui_image_destroy(ui, photo.tex);
-    free(photo.image.pixels);
+    yc_wall_image_free(&photo.image);
     memset(&photo, 0, sizeof photo);
 }
 
@@ -187,7 +187,7 @@ static void start(cui_ctx *ui, int64_t project, const char *path) {
     ui_tile_photo_release(ui);
     photo.project = project;
     photo.open = true;
-    photo.job = yc_wall_start(false, YC_WALL_PREVIEW, path);
+    photo.job = yc_wall_start(false, YC_WALL_PREVIEW, path, false);
     cui_request_wakeup(ui, 0);
 }
 

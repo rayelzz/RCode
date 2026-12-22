@@ -14,6 +14,9 @@
  * state with its folder's path (root ids are the core's, made again each run). Version 2 files kept
  * the others by project: each comes back as its project's folder.
  *
+ * What was written in a composer and not sent is the window's too: a new conversation's by its project's folder ("drafts"),
+ * a thread's by its id ("thread_drafts").
+ *
  * The folds (the thread list's groups, the bots' panel, the Git view's and the branch card's groups) are
  * the window's too: kept at the top level ("folds").
  *
@@ -29,6 +32,10 @@
 #define MAX_KEPT 64      /* roots whose state is kept besides the live one; past it the oldest goes */
 #define FOLDS_MAX 16              /* one view's folds */
 #define NAV_MAX 64       /* places back and forward remembers; past it the oldest goes */
+#define THREAD_DRAFTS_MAX 64              /* threads' composers kept across runs ("thread_drafts"); past it those of the threads
+                                           * worked on longest ago are not kept (they stay in this run's memory) */
+#define THREAD_DRAFTS_BYTES (128u << 10)  /* their texts and quotes together (each text UI_DRAFT_CAP at most); past it likewise.
+                                           * Bounds the once-a-second state_json: 16 KB of it about 0.5 ms (Debug, ASan) */
 
 typedef struct { int kind; int64_t thread, root; char *path; } place;   /* a tab shown: a file's by root and path */
 
@@ -168,6 +175,80 @@ static char *live_state_json(void) {
     return json;
 }
 
+/* 12-16: what was written in a thread's composer and not sent (its text, files and quotes), by thread id, so closing the
+ * window (or its crash, within the second) loses none of it. The newest worked on first, THREAD_DRAFTS_* at most */
+static bool thread_draft_written(const ui_thread *t) {
+    if (t->id <= 0 || t->is_draft) return false;
+    if (t->nattach || t->nquotes) return true;
+    for (const char *s = ui_draft_text(t); *s; s++) if (*s != ' ' && *s != '\n' && *s != '\t' && *s != '\r') return true;
+    return false;
+}
+
+static int newest_first(const void *a, const void *b) {
+    const ui_thread *x = *(ui_thread *const *)a, *y = *(ui_thread *const *)b;
+    if (x->updated != y->updated) return x->updated < y->updated ? 1 : -1;
+    return x->id < y->id ? 1 : x->id > y->id ? -1 : 0;
+}
+
+static void write_thread_drafts(yyjson_mut_doc *d, yyjson_mut_val *root) {
+    ui_thread *pick[THREAD_DRAFTS_MAX * 4];   /* the written ones (a few, as a rule): past this many the rest are not looked at */
+    int n = 0;
+    for (int i = 0; i < M.nthreads && n < (int)(sizeof pick / sizeof *pick); i++)
+        if (thread_draft_written(M.threads[i])) pick[n++] = M.threads[i];
+    if (!n) return;
+    yc_qsort(pick, (size_t)n, sizeof *pick, newest_first);
+    yyjson_mut_val *arr = yyjson_mut_arr(d);
+    size_t bytes = 0;
+    for (int i = 0, kept = 0; i < n && kept < THREAD_DRAFTS_MAX; i++) {
+        ui_thread *t = pick[i];
+        size_t size = strlen(ui_draft_text(t));
+        for (int q = 0; q < t->nquotes; q++) size += strlen(t->quotes[q].text);
+        if (bytes + size > THREAD_DRAFTS_BYTES) continue;   /* (a smaller one further on may still fit) */
+        bytes += size;
+        kept++;
+        yyjson_mut_val *o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_int(d, o, "id", t->id);
+        yyjson_mut_obj_add_strcpy(d, o, "text", ui_draft_text(t));
+        char *files = ui_composer_files_json(t);
+        if (files) yyjson_mut_obj_add_strcpy(d, o, "files", files);
+        free(files);
+        if (t->nquotes) {
+            yyjson_mut_val *qs = yyjson_mut_arr(d);
+            for (int q = 0; q < t->nquotes; q++) {
+                yyjson_mut_val *qo = yyjson_mut_obj(d);
+                yyjson_mut_obj_add_strcpy(d, qo, "text", t->quotes[q].text);
+                yyjson_mut_obj_add_int(d, qo, "seq", t->quotes[q].seq);
+                yyjson_mut_obj_add_int(d, qo, "turn", t->quotes[q].turn);
+                yyjson_mut_arr_append(qs, qo);
+            }
+            yyjson_mut_obj_add_val(d, o, "quotes", qs);
+        }
+        yyjson_mut_arr_append(arr, o);
+    }
+    yyjson_mut_obj_add_val(d, root, "thread_drafts", arr);
+}
+
+/* those back, each in its thread when it is still there and its composer still empty (a file gone meanwhile: said when sent) */
+static void read_thread_drafts(yyjson_val *arr) {
+    size_t idx, max;
+    yyjson_val *o;
+    yyjson_arr_foreach(arr, idx, max, o) {
+        int64_t id = yyjson_get_sint(yyjson_obj_get(o, "id"));
+        ui_thread *t = id > 0 ? model_thread(id) : NULL;
+        if (!t || t->is_draft || ui_draft_text(t)[0] || t->nattach || t->nquotes) continue;
+        const char *text = yyjson_get_str(yyjson_obj_get(o, "text"));
+        if (text) yc_snprintf(ui_draft(t), UI_DRAFT_CAP, "%s", text);
+        ui_composer_attach_json(t, yyjson_get_str(yyjson_obj_get(o, "files")));   /* (after the text: a picture's placeholder is looked for in it) */
+        bool focus = t->want_focus;
+        size_t qi, qmax;
+        yyjson_val *q;
+        yyjson_arr_foreach(yyjson_obj_get(o, "quotes"), qi, qmax, q)
+            ui_composer_add_quote(t, yyjson_get_str(yyjson_obj_get(q, "text")), (int)yyjson_get_int(yyjson_obj_get(q, "seq")),
+                                  (int)yyjson_get_int(yyjson_obj_get(q, "turn")));
+        t->want_focus = focus;   /* (a quote added asks for the keyboard; one put back does not) */
+    }
+}
+
 static char *state_json(void) {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(d);
@@ -212,6 +293,7 @@ static char *state_json(void) {
         yyjson_mut_arr_append(drafts, o);
     }
     yyjson_mut_obj_add_val(d, root, "drafts", drafts);
+    write_thread_drafts(d, root);
     yyjson_mut_val *where = yyjson_mut_arr(d);   /* each project's last "where it runs" (a new worktree, from what) */
     for (int i = 0; i < M.nprojects; i++) {
         const ui_project *pr = &M.projects[i];
@@ -236,6 +318,7 @@ static char *state_json(void) {
     yyjson_mut_obj_add_val(d, root, "last", last);
     write_folds(d, root);
     ui_notes_save(d, root);   /* F8: the diff notes */
+    ui_forge_save(d, root);   /* the comments being written on pull requests and issues */
     char *ok = ui_term_approvals();   /* the run configurations agreed to */
     if (ok && *ok) yyjson_mut_obj_add_strcpy(d, root, "run_approved", ok);
     free(ok);
@@ -277,9 +360,9 @@ static void read_state(yyjson_val *root, int64_t of) {
         int kind = (int)yyjson_get_int(yyjson_obj_get(t, "kind"));
         int64_t thread = yyjson_get_sint(yyjson_obj_get(t, "thread"));
         const char *path = yyjson_get_str(yyjson_obj_get(t, "path"));
-        if (kind == TAB_FILE || (kind == TAB_DIFF && thread < 0)) thread = 0;   /* the root's (version 3: a project's browse thread's diff) */
+        if (kind == TAB_FILE || kind == TAB_FORGE || (kind == TAB_DIFF && thread < 0)) thread = 0;   /* the root's (version 3: a project's browse thread's diff) */
         ui_thread *th = model_thread(thread);
-        bool ok = kind == TAB_FILE ? path != NULL : kind == TAB_DIFF && (!thread || (th && th->root == of));
+        bool ok = kind == TAB_FILE ? path != NULL : kind == TAB_FORGE || (kind == TAB_DIFF && (!thread || (th && th->root == of)));
         if (!ok || !of || M.ntabs >= UI_MAX_TABS) continue;   /* the tab strip holds UI_MAX_TABS */
         int64_t troot = th ? th->root : of;
         int same = -1;   /* one there already (read twice: the start's early restore and its own): not a second */
@@ -451,6 +534,7 @@ static void go_to(const place *p) {
     if (at >= 0) ui_tab_activate(at);
     else if (p->kind == PLACE_THREAD) ui_select_thread(p->thread);
     else if (p->kind == TAB_FILE) ui_tab_open_file(p->root, p->path, false);
+    else if (p->kind == TAB_FORGE) ui_tab_open_forge(p->root);
     else ui_tab_open_diff(p->thread, p->root);
     S.going = true;
 }
@@ -564,6 +648,7 @@ void ui_session_restore(const char *json) {
     if ((v = yyjson_obj_get(root, "bench_page_width")) && yyjson_is_num(v)) M.bench_page_width = (float)yyjson_get_num(v);
     ui_term_approvals_load(yyjson_get_str(yyjson_obj_get(root, "run_approved")));
     ui_notes_load(yyjson_obj_get(root, "notes"));   /* F8 */
+    ui_forge_load(yyjson_obj_get(root, "forge_drafts"));
     read_folds(yyjson_obj_get(root, "folds"));
     int64_t project = yyjson_get_sint(yyjson_obj_get(root, "project"));
     const char *live = yyjson_get_str(yyjson_obj_get(root, "root_path"));
@@ -584,6 +669,7 @@ void ui_session_restore(const char *json) {
         dr->draft_wt_carry = yyjson_get_bool(yyjson_obj_get(o, "wt_carry"));
         yc_replace(&dr->draft_wt_at, yyjson_get_str(yyjson_obj_get(o, "wt_at")));
     }
+    read_thread_drafts(yyjson_obj_get(root, "thread_drafts"));
     yyjson_val *where = yyjson_obj_get(root, "where");
     yyjson_arr_foreach(where, idx, max, o) {
         const char *path = yyjson_get_str(yyjson_obj_get(o, "path"));

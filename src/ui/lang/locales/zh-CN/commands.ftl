@@ -69,6 +69,7 @@ cmd-settings = 打开设置
 cmd-zoom-in = 放大界面
 cmd-zoom-out = 缩小界面
 cmd-zoom-reset = 界面恢复原始大小
+cmd-forge = 查看 PR 和 Issue
 cmd-usage = 用量统计
 cmd-light = 外观：浅色
 cmd-dark = 外观：深色

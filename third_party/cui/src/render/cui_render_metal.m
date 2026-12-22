@@ -129,16 +129,18 @@ struct cui_gpu_renderer {
 
 static CUIMetalWindow *cui__mtl_win(const cui_gpu_renderer *r) { return (__bridge CUIMetalWindow *)r->win; }
 
-/* ---- textures: R8 for the glyph atlas, RGBA8 for images ---- */
+/* ---- textures: R8 for the glyph atlas, RGBA8 for images, ASTC 4x4 for large still ones ---- */
 
 static id<MTLTexture> cui__mtl_tex_make(id<MTLDevice> device, int w, int h, cui_texture_format fmt, const void *pixels) {
-    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt == CUI_TEXTURE_R8 ? MTLPixelFormatR8Unorm : MTLPixelFormatRGBA8Unorm
+    bool astc = fmt == CUI_TEXTURE_ASTC_4X4;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:astc ? MTLPixelFormatASTC_4x4_LDR
+                                                                                : fmt == CUI_TEXTURE_R8 ? MTLPixelFormatR8Unorm : MTLPixelFormatRGBA8Unorm
                                                                                  width:(NSUInteger)w height:(NSUInteger)h mipmapped:NO];
     d.usage = MTLTextureUsageShaderRead;
     id<MTLTexture> t = [device newTextureWithDescriptor:d];
     if (t && pixels) {
-        NSUInteger bpp = fmt == CUI_TEXTURE_R8 ? 1 : 4;
-        [t replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0 withBytes:pixels bytesPerRow:(NSUInteger)w * bpp];
+        NSUInteger row = astc ? ((NSUInteger)w + 3) / 4 * 16 : (NSUInteger)w * (fmt == CUI_TEXTURE_R8 ? 1 : 4);
+        [t replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0 withBytes:pixels bytesPerRow:row];
     }
     return t;
 }
@@ -159,7 +161,7 @@ static void cui__mtl_tex_update(void *user, cui_texture tex, int x, int y, int w
     if (!tex || w <= 0 || h <= 0 || !pixels) return;
     @autoreleasepool {
         id<MTLTexture> t = cui__mtl_win(user).textures[@((uintptr_t)tex)];
-        if (!t) return;
+        if (!t || t.pixelFormat == MTLPixelFormatASTC_4x4_LDR) return;
         /* replaceRegion writes at once, and is not ordered after frames on the GPU: a frame still
          * drawing may sample this texture, so the copy waits for the last one (no wait if it is done) */
         [cui__mtl_win(user).last waitUntilCompleted];
@@ -287,6 +289,12 @@ cui_gpu_renderer *cui_gpu_create(void *window, bool vsync) {
     }
 }
 
+/* Apple's GPUs sample ASTC; an Intel Mac's do not */
+static bool cui__mtl_tex_supported(void *user, cui_texture_format fmt) {
+    if (fmt == CUI_TEXTURE_ASTC_4X4) return [cui__mtl_win(user).device supportsFamily:MTLGPUFamilyApple2];
+    return fmt == CUI_TEXTURE_R8 || fmt == CUI_TEXTURE_RGBA8;
+}
+
 cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r) {
     cui_renderer_iface i;
     memset(&i, 0, sizeof i);
@@ -295,6 +303,7 @@ cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r) {
     i.texture_create = cui__mtl_tex_create;
     i.texture_update = cui__mtl_tex_update;
     i.texture_destroy = cui__mtl_tex_destroy;
+    i.texture_supported = cui__mtl_tex_supported;
     return i;
 }
 

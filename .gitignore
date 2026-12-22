@@ -99,6 +99,7 @@
 !/packaging/icons/png/[0-9]*.png
 !/packaging/icons/wallpapers/light.svg
 !/packaging/icons/wallpapers/dark.svg
+!/packaging/icons/wallpapers/*.svg.zst
 !/packaging/icons/wallpapers/light.jpg
 !/packaging/icons/wallpapers/dark.jpg
 !/packaging/icons/project-glass.alpha.zst

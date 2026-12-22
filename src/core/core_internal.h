@@ -57,6 +57,8 @@
  *     worktree.c      a thread's own worktree made on the pool (registered, cancellable, rolled back on failure); a thread's branch
  *     wtname.c        a worktree's branch named from the first message (pure)
  *     storage.c       the storage page's worktrees and loose folders, sizes, keep/delete/restore, the auto clean
+ *     forge.c         a repository's pull requests and issues by gh (RK_FORGE), a comment, a merge (CMD_FORGE)
+ *     forgeparse.c    gh's JSON made into the client's records, why it failed (pure: fuzz_forge)
  *     history.c       the recent commits, a commit's patch, a file's conflicts and resolving one, the stashes (F7)
  *   bot/              bots (docs/design/bot/bot.md)
  *     bot.c           a bot's record and folder (a project of its own): made, deleted, its AGENTS.md before each turn
@@ -93,7 +95,7 @@
  *     update.c        RK_UPDATE, CMD_UPDATE: the daily check, the download and its checks, putting it in place at the end
  *
  * Below the core: proto/ (msg.c: yc_msg and the queues; wire.c: a message as bytes; items.c: a thread's index, pages and
- * cut outputs), base/ (util.c: strings, buffers,
+ * cut outputs; forge.c: the records of RK_FORGE), base/ (util.c: strings, buffers,
  * paths, the data dir), text/ (regex.c, searchmatch.c, rx.c, linediff.c), syntax/ (definition.c), and
  * os/: env.c (the login shell's environment), proc_*.c (short commands with captured output),
  * pty_*.c (forkpty, ConPTY; paused while the UI is behind), trash_*.c (the system trash, the file manager), selfupdate_*.c
@@ -424,6 +426,7 @@ void yc_auto_delete(int64_t id);                /* CMD_AUTOMATION_DELETE */
 void yc_auto_run_now(int64_t id);               /* CMD_AUTOMATION_RUN */
 int64_t yc_bot_now(void);                       /* the bots' clock (YCODE_NOW_OFFSET moves it on, for the self tests) */
 void yc_conflict_take_cmd(int64_t root, const char *rel, int which, int how);
+void yc_forge_cmd(int64_t root, const char *folder, const yc_msg *c);   /* git/forge.c: CMD_FORGE */
 void yc_stash_cmd(int64_t root, int op, const char *s1);   /* git/history.c: CMD_GIT_STASH */
 void yc_storage_command(int op, int64_t id, const char *path, int value);   /* git/storage.c: CMD_STORAGE */
 /* agent/roles.c (batch 8, docs/design/roles/roles.md) */

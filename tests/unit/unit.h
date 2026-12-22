@@ -43,6 +43,7 @@ char *unit_tmpdir(char *buf, size_t cap, const char *prefix);
 void unit_rmtree(const char *dir);
 #define CHECK(cond) do { unit_checks++; if (!(cond)) { unit_failures++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
+void test_forge(void);
 void test_regex(void);
 void test_tooldetail(void);
 void test_fonts(void);

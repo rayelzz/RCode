@@ -4,9 +4,10 @@
 # Windows and Linux sources compile-checked. Exit 1 on the first failing one. tools/hooks/pre-push runs it.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BUILD=${BUILD:-$ROOT/build}
+BUILD=${BUILD:-$ROOT/build-dev/debug}
 cd "$ROOT"
 step() { local name=$1; shift; local t0=$SECONDS out; if out=$("$@" 2>&1); then echo "ok    $name ($((SECONDS - t0)) s)"; else echo "FAIL  $name"; tail -20 <<<"$out"; exit 1; fi; }
+[ -f "$BUILD/CMakeCache.txt" ] || step "configure" cmake -S . -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug -DYCODE_ASAN=ON
 step "build" cmake --build "$BUILD" -j8 --target ycode ycode_unit
 step "unit tests" sh -c "'$BUILD/ycode_unit' | tail -1 | grep -q ' 0 failed'"
 step "layers" sh -c '[ -z "$(tools/check-deps.sh)" ]'

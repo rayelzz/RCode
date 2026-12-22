@@ -50,7 +50,7 @@ static void decode(const ui_res *r) {
         x->bot = !yyjson_is_false(yyjson_obj_get(o, "bot"));
     }
     yyjson_val *ag = yyjson_obj_get(root, "agents"), *k, *v;
-    yyjson_obj_foreach(ag, i, n, k, v) {
+    if (yyjson_is_obj(ag)) yyjson_obj_foreach(ag, i, n, k, v) {
         if (RL.nagents == AGENT_CHOICES) break;
         yc_snprintf(RL.agent_id[RL.nagents], sizeof RL.agent_id[0], "%s", yyjson_get_str(k));
         const char *sk = yyjson_get_str(yyjson_obj_get(v, "skill"));

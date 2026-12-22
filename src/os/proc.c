@@ -127,6 +127,11 @@ char **yc_run_env_extra(char **argv, char **extra_env) {
             if (!yc_env_get("GIT_SSH_COMMAND") && !yc_env_get("GIT_SSH")) env[k++] = "GIT_SSH_COMMAND=ssh -o BatchMode=yes";
         }
     }
+    if (argv && argv[0] && !strcmp(yc_basename(argv[0]), "gh")) {   /* nobody can answer it, and its words are read */
+        env[k++] = "GH_PROMPT_DISABLED=1";
+        env[k++] = "GH_NO_UPDATE_NOTIFIER=1";
+        env[k++] = "NO_COLOR=1";
+    }
     for (int i = 0; i < n; i++) env[k++] = extra_env[i];
     env[k] = NULL;
     return env;

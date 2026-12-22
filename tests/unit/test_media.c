@@ -8,6 +8,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <zstd.h>
 
 static uint8_t *px_alloc(void *u, size_t n) { (void)u; return malloc(n); }
 static void px_release(void *u, uint8_t *p, size_t n) { (void)u; (void)n; free(p); }
@@ -55,6 +56,14 @@ void test_media(void) {
         free(data); free(other);
     }
 #endif
+    for (int i = 0; i < 2; i++) {   /* the wallpapers built in are the .svg.zst: the same picture as the .svg they come from */
+        const char *name = i ? "dark" : "light";
+        char *plain = yc_printf("%s/packaging/icons/wallpapers/%s.svg", YCODE_SOURCE_DIR, name), *small = yc_printf("%s.zst", plain);
+        size_t pn = 0, sn = 0;
+        char *p = yc_read_file(plain, 1 << 20, &pn), *z = yc_read_file(small, 1 << 20, &sn), *back = malloc(pn + 1);
+        CHECK(p && z && back && ZSTD_decompress(back, pn + 1, z, sn) == pn && !memcmp(back, p, pn));
+        free(p); free(z); free(back); free(plain); free(small);
+    }
     char *path = yc_printf("%s/tests/unit/data/images/t.png", YCODE_SOURCE_DIR);
     size_t n = 0;
     char *png = yc_read_file(path, 1 << 20, &n);

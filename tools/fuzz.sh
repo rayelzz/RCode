@@ -2,7 +2,7 @@
 # Fuzzes the code that parses outside input (tests/fuzz). Usage:
 #   tools/fuzz.sh [seconds per target] [target ...]    default: 60 s, every target
 # Needs a clang with libFuzzer: Homebrew's LLVM (brew install llvm), or set CC.
-# New inputs collect in build-fuzz/corpus/<target>; a crash leaves crash-* there
+# New inputs collect in build-dev/fuzz/corpus/<target>; a crash leaves crash-* there
 # and stops. To keep an input as a regression seed, copy it to tests/fuzz/corpus/<target>.
 #   tools/fuzz.sh replay    runs only the seeds, once each (fast; any clang)
 set -eu
@@ -10,13 +10,13 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SECONDS_EACH=60
 if [ "${1:-}" = replay ]; then SECONDS_EACH=0; shift; elif [[ "${1:-}" =~ ^[0-9]+$ ]]; then SECONDS_EACH=$1; shift; fi
 TARGETS=("$@")
-[ ${#TARGETS[@]} -eq 0 ] && TARGETS=(fuzz_jsonl fuzz_wire fuzz_git fuzz_driver fuzz_syntax fuzz_synlang fuzz_text fuzz_docsync fuzz_search fuzz_runconfig fuzz_import fuzz_tooldetail fuzz_http fuzz_rx fuzz_symbols fuzz_definition fuzz_fontface fuzz_term fuzz_image fuzz_mindmap fuzz_mermaid fuzz_markdown fuzz_models fuzz_modelmeta fuzz_wtinclude fuzz_lint fuzz_checkers fuzz_cron fuzz_conflict fuzz_csv fuzz_gitpath fuzz_envfile fuzz_theme fuzz_mcpimport fuzz_cmdshim fuzz_memlines fuzz_suggest fuzz_msgcard fuzz_roles fuzz_skillmd fuzz_usage fuzz_quota fuzz_textjob fuzz_update)
+[ ${#TARGETS[@]} -eq 0 ] && TARGETS=(fuzz_jsonl fuzz_wire fuzz_git fuzz_driver fuzz_syntax fuzz_synlang fuzz_text fuzz_docsync fuzz_search fuzz_runconfig fuzz_import fuzz_tooldetail fuzz_http fuzz_rx fuzz_symbols fuzz_definition fuzz_fontface fuzz_term fuzz_image fuzz_mindmap fuzz_mermaid fuzz_markdown fuzz_models fuzz_modelmeta fuzz_wtinclude fuzz_lint fuzz_checkers fuzz_cron fuzz_conflict fuzz_csv fuzz_gitpath fuzz_envfile fuzz_theme fuzz_mcpimport fuzz_cmdshim fuzz_memlines fuzz_suggest fuzz_msgcard fuzz_roles fuzz_skillmd fuzz_usage fuzz_quota fuzz_forge fuzz_textjob fuzz_update)
 
 CC=${CC:-}
 if [ -z "$CC" ]; then
     for c in /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang clang; do command -v "$c" >/dev/null && { CC=$c; break; }; done
 fi
-BUILD=$ROOT/build-fuzz
+BUILD=$ROOT/build-dev/fuzz
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER="$CC" -DYCODE_FUZZ=ON >/dev/null
 cmake --build "$BUILD" -j8 --target "${TARGETS[@]}" >/dev/null
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}   # leak checking on macOS is unreliable; Linux CI can turn it on

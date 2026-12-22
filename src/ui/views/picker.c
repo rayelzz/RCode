@@ -149,6 +149,7 @@ static void c_settings(cui_ctx *ui) { (void)ui; ui_settings_open(-1); }
 static void c_zoom_in(cui_ctx *ui) { (void)ui; ui_zoom_step(1); }
 static void c_zoom_out(cui_ctx *ui) { (void)ui; ui_zoom_step(-1); }
 static void c_zoom_reset(cui_ctx *ui) { (void)ui; ui_zoom_step(0); }
+static void c_forge(cui_ctx *ui) { (void)ui; ui_tab_open_forge(ui_session_root()); }
 static void c_usage(cui_ctx *ui) { (void)ui; ui_usage_page_part(0); ui_settings_open(SET_PAGE_USAGE); }   /* batch 13 */
 static void c_agents(cui_ctx *ui) { (void)ui; ui_cmd(CMD_REFRESH_AGENTS, 0, 0, NULL, NULL, 0, 0); }
 
@@ -177,6 +178,7 @@ static const struct { int name; int keys; void (*run)(cui_ctx *); int group; } c
     { TR_cmd_view_files, UI_K_VIEW_FILES, c_view_files, MG_VIEW },
     { TR_cmd_view_search, UI_K_VIEW_SEARCH, c_view_search, MG_VIEW },
     { TR_cmd_view_git, UI_K_VIEW_GIT, c_view_git, MG_VIEW },
+    { TR_cmd_forge, UI_K_NONE, c_forge, MG_VIEW },
     { TR_cmd_save, UI_K_SAVE, c_save, MG_FILE },
     { TR_cmd_find, UI_K_FIND, c_find, MG_EDIT },
     { TR_cmd_replace, UI_K_REPLACE, c_replace, MG_EDIT },

@@ -9,13 +9,13 @@
 # References: tests/pixel/ref/<scene>-<dark|light>.png, from Winc's
 #   WINC_SNAPSHOT_DIR=<dir> cargo test -p winc-app --lib snapshot::shots -- --ignored
 # (Winc: https://github.com/DEEIX-AI/Winc, Apache-2.0). Diff images go to
-# $YCODE_PIXEL_OUT (default build/pixel): blue L1, red L2, yellow L3.
+# $YCODE_PIXEL_OUT (default build-dev/pixel): blue L1, red L2, yellow L3.
 # Each run starts one hidden ycode with the mock agent; no model is used.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-BIN=${YCODE_BIN:-$ROOT/build/ycode}
-PIXDIFF=${PIXDIFF:-$ROOT/build/pixdiff}
-OUT=${YCODE_PIXEL_OUT:-$ROOT/build/pixel}
+BIN=${YCODE_BIN:-$ROOT/build-dev/debug/ycode}
+PIXDIFF=${PIXDIFF:-$ROOT/build-dev/debug/pixdiff}
+OUT=${YCODE_PIXEL_OUT:-$ROOT/build-dev/pixel}
 REF=$ROOT/tests/pixel/ref
 SCENES=("$@")
 [ ${#SCENES[@]} -eq 0 ] && SCENES=(tabs)

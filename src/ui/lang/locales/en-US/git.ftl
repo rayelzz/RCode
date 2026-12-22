@@ -107,3 +107,90 @@ history-stash-drop-sure = Drop it?
 history-stash-title = Stash { $id }
 history-show = Show
 history-back = Back to the list
+
+# Pull requests and issues (views/forge.c)
+forge-title = Pull requests and issues
+forge-pr-n = PR #{ $n }
+forge-issue-n = Issue #{ $n }
+forge-prs = Pull requests
+forge-issues = Issues
+forge-open = Open
+forge-closed = Closed
+forge-search = Search, then press Return
+forge-failed = GitHub's content could not be read
+forge-stale = Refreshing failed, this is what was there before: { $why }
+forge-retry = Retry
+forge-retrying = Trying again
+forge-none-prs = No pull requests
+forge-none-issues = No issues
+forge-none-open = This repository has none open.
+forge-none-closed = This repository has none closed.
+forge-none-found = Nothing matches “{ $words }”.
+forge-more = Only the { $n } most recent are shown. Search for older ones.
+forge-back = Back to the list
+forge-on-github = Open on GitHub
+forge-state-open = Open
+forge-state-draft = Draft
+forge-state-merged = Merged
+forge-state-closed = Closed
+forge-approved = Approved
+forge-changes-asked = Changes requested
+forge-review-needed = Review required
+forge-reviewed = Reviewed
+forge-dismissed = Review dismissed
+forge-review-lines = See the remarks on the code on GitHub.
+forge-by = Opened by { $who }
+forge-branches = { $head } → { $base }
+forge-size = { $files ->
+    [one] { $files } file
+   *[other] { $files } files
+  }, +{ $added } −{ $removed }
+forge-talk = Conversation
+forge-checks = Checks
+forge-checks-bad = Checks: { $n } failed
+forge-checks-wait = Checks: { $n } running
+forge-diff = Changes
+forge-n-failed = { $n } failed
+forge-n-waiting = { $n } running
+forge-n-passed = { $n } passed
+forge-n-skipped = { $n } skipped
+forge-check-passed = Checks passed
+forge-no-checks = This pull request has no checks
+forge-no-body = No description.
+forge-cut-notes = See the { $n } older comments on GitHub.
+forge-cut-checks = { $n } more checks are not listed: see them on GitHub.
+forge-comment-hint = Write a comment, Markdown works
+forge-comment = Comment
+forge-merge = Merge…
+forge-merge-title = Merge pull request #{ $n }
+forge-merge-into = Merges { $head } into { $base } on GitHub. Local files and branches stay as they are.
+forge-merge-now = Merge
+forge-merge-anyway = Merge anyway
+forge-method-merge = Merge commit
+forge-method-squash = Squash
+forge-method-rebase = Rebase
+forge-merge-failing = { $n ->
+    [one] { $n } check failed.
+   *[other] { $n } checks failed.
+  }
+forge-merge-waiting = { $n ->
+    [one] { $n } check is still running.
+   *[other] { $n } checks are still running.
+  }
+forge-merge-changes = A reviewer asked for changes.
+forge-can = Ready to merge
+forge-can-bad = Can be merged, but checks failed
+forge-conflict = It conflicts with { $base }: resolve that before merging.
+forge-blocked = The repository's rules do not allow merging yet. A review or a required check may be missing.
+forge-behind = It needs the new commits of { $base } first.
+forge-deciding = GitHub is working out whether it can be merged.
+forge-is-draft = Still a draft: mark it ready for review on GitHub before merging.
+forge-no-diff = No changes to show.
+forge-diff-cut = The changes are large: only the first part is shown.
+forge-file-n = { $n }/{ $all }
+forge-file-prev = Previous file
+forge-file-next = Next file
+forge-check-failed = Failed
+forge-check-waiting = Running
+forge-check-ok = Passed
+forge-check-skipped = Skipped
