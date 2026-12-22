@@ -151,10 +151,10 @@ static void prepare(void *arg) {
     if (preview && image->pixels) {
         /* 裁剪只需一份有上限的预览，原图不写入数据目录。 */
         uint32_t w, h;
-        uint8_t *small = yc_image_shrink(image->pixels, image->w, image->h, 2048, &w, &h);
-        if (small) {
+        uint8_t *scaled = yc_image_shrink(image->pixels, image->w, image->h, 2048, &w, &h);
+        if (scaled) {
             yc_wall_image_free(image);
-            image->pixels = small;
+            image->pixels = scaled;
             image->w = (int)w;
             image->h = (int)h;
         }
