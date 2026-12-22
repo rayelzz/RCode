@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rcode VERSION 0.1.1 LANGUAGES C)
+project(rcode VERSION 0.1.2 LANGUAGES C)
 # 已有构建目录首次重新配置时沿用原来的构建选项。显式传入的新选项优先。
 foreach(option_name ASAN MACOS_BUNDLE FUZZ X11_WAKE)
     if(DEFINED YCODE_${option_name} AND NOT DEFINED RCODE_${option_name})
